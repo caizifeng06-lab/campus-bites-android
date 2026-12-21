@@ -12,6 +12,8 @@ from urllib.parse import urlencode
 from wsgiref.util import setup_testing_defaults
 
 import server
+from test_support import fixture, migrate
+from test_public import get
 import catalog_store as store
 
 
@@ -27,9 +29,9 @@ class ImportTest(unittest.TestCase):
                 c.executescript(server.SCHEMA)
                 c.execute("""INSERT INTO users(name,uid,salt,password_hash,role,snapshot)
                              VALUES('saved','uid',X'00',X'00','student','existing')""")
-            server.initialize(db)
-            server.initialize(db)
-            rows = server.catalog()[1]
+            fixture(self, db)
+            migrate.run(db)
+            rows = migrate.rows()
             first = rows[0]
             changed = dict(first, price=11, url="https://example.org/updated", id=uid())
             revised = [changed] + rows[1:]
@@ -38,23 +40,22 @@ class ImportTest(unittest.TestCase):
                 self.assertEqual(c.execute("SELECT snapshot FROM users").fetchone()[0], "existing")
                 self.assertEqual((count(), store.current(c)), (545, 1))
                 with self.assertRaises(RuntimeError), c:
-                    self.assertEqual(store.import_seeds(c, revised), 2)
+                    self.assertEqual(migrate.load(c, revised)["version"], 2)
                     raise RuntimeError("simulated rollback")
                 self.assertEqual((count(), store.current(c)), (545, 1))
                 with c:
-                    self.assertEqual(store.import_seeds(c, revised), 2)
-                    self.assertEqual(store.import_seeds(c, revised), 2)
+                    self.assertEqual(migrate.load(c, revised)["version"], 2)
+                    self.assertEqual(migrate.load(c, revised)["version"], 2)
                 self.assertEqual(count(), 545)
                 aliases = c.execute("SELECT legacy FROM menu_ids WHERE offer_id=?", (first["id"],))
                 self.assertEqual({r[0] for r in aliases}, {changed["id"], first["id"]})
-                updated = next(store.select_items(c, first["campus"], store.today(), "午餐", first["id"]))
+                updated = next(store.select_items(c, first["campus"], "2026-12-21", "午餐", first["id"]))
                 self.assertEqual((updated["price"], updated["url"]), (11, changed["url"]))
                 self.assertEqual(updated["id"], first["id"])
-                bindings = dict(c.execute("SELECT legacy,offer_id FROM menu_ids"))
-                baseline = server.stable_baseline(bindings, ("new", revised))
-                public = server.menus("limit=1", baseline)
+                public = get(self,server.application(db),"/v1/menus",limit=1)
                 self.assertEqual(public["total"], 545)
                 self.assertEqual(public["items"][0]["id"], updated["id"])
+                self.assertEqual(public["items"][0]["priceCents"],1100)
 
 
 class CatalogTest(unittest.TestCase):
@@ -62,6 +63,7 @@ class CatalogTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.db = Path(folder.name) / "campus.sqlite3"
+        fixture(self,self.db)
         self.app = server.application(self.db)
         self.auth = {}
         # These tests exercise token lookup. Registration and scrypt are covered in test_sync.
@@ -89,7 +91,7 @@ class CatalogTest(unittest.TestCase):
         return obj
 
     def page(self, period="午餐", day=None, campus="粤海"):
-        return self.send("catalog", query=urlencode(dict(period=period, day=day or store.today(), campus=campus)))
+        return self.send("catalog", query=urlencode(dict(period=period, day=day or "2026-12-21", campus=campus)))
 
     def item(self, row, **kwargs):
         return next(i for i in self.page(**kwargs)["items"] if i["id"] == row["id"])
@@ -97,7 +99,7 @@ class CatalogTest(unittest.TestCase):
     def proposal(self, op="新增", item=None, **updates):
         values = dict(item or dict(id=uid(), name="蔬菜饭", campus="粤海", place="测试食堂", stall="01号",
                                    price=12, kind="校内", revision=0))
-        values.update(checked=store.today(), period="午餐")
+        values.update(checked="2026-12-21", period="午餐")
         values.update(updates)
         return dict(operation=op, item=values, id=uid(), proof="当日午餐窗口价目牌与配料表")
 

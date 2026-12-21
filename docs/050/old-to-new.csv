@@ -1,0 +1,60 @@
+﻿0.4 表列,类型,0.5 保留位置,处理
+users.name,TEXT,users.name,按 uid 认领，凭据不导出，名称只作登录标识
+users.uid,TEXT,users.uid,按 uid 认领，凭据不导出，名称只作登录标识
+users.salt,BLOB,users.salt,按 uid 认领，凭据不导出，名称只作登录标识
+users.password_hash,BLOB,users.password_hash,按 uid 认领，凭据不导出，名称只作登录标识
+users.role,TEXT,users.role,按 uid 认领，凭据不导出，名称只作登录标识
+users.revision,INTEGER,users.revision,旧整包水位，停写后保留用于迁移去重
+users.snapshot,TEXT,users.snapshot,S2 按 UID 拆项，旧样例及非法行隔离，空值保留删除语义
+sessions.digest,BLOB,sessions.digest,令牌摘要与过期时间，切换时失效旧会话
+sessions.owner,TEXT,sessions.owner,令牌摘要与过期时间，切换时失效旧会话
+sessions.expires,INTEGER,sessions.expires,令牌摘要与过期时间，切换时失效旧会话
+receipts.owner,TEXT,receipts.owner,封存旧版请求回执，不能当作新版请求号
+receipts.request_id,TEXT,receipts.request_id,封存旧版请求回执，不能当作新版请求号
+receipts.digest,BLOB,receipts.digest,封存旧版请求回执，不能当作新版请求号
+receipts.revision,INTEGER,receipts.revision,封存旧版请求回执，不能当作新版请求号
+menu_head.singleton,INTEGER,menu_head.singleton,只增版本，发布与审核同事务
+menu_head.version,INTEGER,menu_head.version,只增版本，发布与审核同事务
+menu_scopes.owner,TEXT,menu_scopes.owner,保留校区授权，变更立即重新判权
+menu_scopes.campus,TEXT,menu_scopes.campus,保留校区授权，变更立即重新判权
+menu_places.id,TEXT,menu_places.id,保留校区与地点关系，区分校内和周边
+menu_places.campus,TEXT,menu_places.campus,保留校区与地点关系，区分校内和周边
+menu_places.name,TEXT,menu_places.name,保留校区与地点关系，区分校内和周边
+menu_windows.id,TEXT,menu_windows.id,窗口未明确时不合并推断
+menu_windows.place_id,TEXT,menu_windows.place_id,窗口未明确时不合并推断
+menu_windows.stall,TEXT,menu_windows.stall,窗口未明确时不合并推断
+menu_windows.state,TEXT,menu_windows.state,窗口未明确时不合并推断
+menu_windows.epoch,INTEGER,menu_windows.epoch,复业更新代次，旧核实不再可用
+menu_dishes.id,TEXT,menu_dishes.id,名称分类沿用，不重算历史 ID
+menu_dishes.name,TEXT,menu_dishes.name,名称分类沿用，不重算历史 ID
+menu_dishes.category,TEXT,menu_dishes.category,名称分类沿用，不重算历史 ID
+menu_offers.id,TEXT,menu_offers.id,稳定 ID，历史版本优先，按窗口与规格识别
+menu_offers.window_id,TEXT,menu_offers.window_id,稳定 ID，历史版本优先，按窗口与规格识别
+menu_offers.dish_id,TEXT,menu_offers.dish_id,稳定 ID，历史版本优先，按窗口与规格识别
+menu_offers.spec,TEXT,menu_offers.spec,稳定 ID，历史版本优先，按窗口与规格识别
+menu_offers.seed,TEXT,menu_offers.seed,历史公开来源与参考价，保留未知，不能作为当餐核实
+menu_offers.revision,INTEGER,menu_offers.revision,稳定 ID，历史版本优先，按窗口与规格识别
+menu_ids.legacy,TEXT,menu_ids.legacy,旧编号只指向一个规范供给，歧义拒绝
+menu_ids.offer_id,TEXT,menu_ids.offer_id,旧编号只指向一个规范供给，歧义拒绝
+menu_changes.id,TEXT,menu_changes.id,保留学生证据、审核人、结果与采纳版本
+menu_changes.owner,TEXT,menu_changes.owner,保留学生证据、审核人、结果与采纳版本
+menu_changes.campus,TEXT,menu_changes.campus,保留学生证据、审核人、结果与采纳版本
+menu_changes.request,TEXT,menu_changes.request,保留学生证据、审核人、结果与采纳版本
+menu_changes.epoch,INTEGER,menu_changes.epoch,保留学生证据、审核人、结果与采纳版本
+menu_changes.record,TEXT,menu_changes.record,保留学生证据、审核人、结果与采纳版本
+menu_changes.reviewer,TEXT,menu_changes.reviewer,保留学生证据、审核人、结果与采纳版本
+menu_changes.version,INTEGER,menu_changes.version,保留学生证据、审核人、结果与采纳版本
+menu_checks.offer_id,TEXT,menu_checks.offer_id,当餐结论，按日期、餐次和窗口代次核对，变更前值留审计
+menu_checks.day,TEXT,menu_checks.day,当餐结论，按日期、餐次和窗口代次核对，变更前值留审计
+menu_checks.period,TEXT,menu_checks.period,当餐结论，按日期、餐次和窗口代次核对，变更前值留审计
+menu_checks.epoch,INTEGER,menu_checks.epoch,当餐结论，按日期、餐次和窗口代次核对，变更前值留审计
+menu_checks.status,TEXT,menu_checks.status,当餐结论，按日期、餐次和窗口代次核对，变更前值留审计
+menu_checks.cents,INTEGER,menu_checks.cents,分为单位，缺价不得选入
+menu_checks.tags,TEXT,menu_checks.tags,当餐结论，按日期、餐次和窗口代次核对，变更前值留审计
+menu_checks.known_free,TEXT,menu_checks.known_free,当餐结论，按日期、餐次和窗口代次核对，变更前值留审计
+menu_checks.verified_at,INTEGER,menu_checks.verified_at,当餐结论，按日期、餐次和窗口代次核对，变更前值留审计
+menu_checks.evidence_id,TEXT,menu_checks.evidence_id,当餐结论，按日期、餐次和窗口代次核对，变更前值留审计
+PhotoCatalog.kt,映射,media_assets + offer_media,供给精确绑定、出处、许可及审核
+JPEG 与示意 PNG,对象,media_blobs + media_releases,按摘要入库、图片审核、撤图和版本
+szu.json 与 nearby.json,来源,menu_sources + menu_ids,按旧 ID 逐项对账，不回写人工版本
+本机字典与规则,配置,config_sites + config_releases,显式安装后按作用域读取和发布

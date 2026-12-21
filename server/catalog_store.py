@@ -1,20 +1,14 @@
 """Shared, meal-specific campus menu. Mutations run in the caller's BEGIN IMMEDIATE."""
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
 import json
 import re
 import time
 import unicodedata
 import uuid
-from urllib.parse import parse_qsl
 
-CAMPUSES = ("粤海", "丽湖")
-PERIODS = ("早餐", "午餐", "晚餐", "夜宵")
 WINDOW = ("窗口关闭", "窗口暂停", "窗口复业")
 SUPPLY = ("新增", "核实供应", "价格变更", "重新供应")
-TAGS = ("清淡", "家常", "浓味", "香辣", "少油", "甜口")
-ALLERGENS = ("花生", "香菜", "牛肉", "海鲜", "鸡蛋", "猪肉")
 AMBIGUOUS = re.compile(r"^[一二三四五六0-9]+楼$|[、,，/]|[一二三四五六七八九十0-9]号?[-至~—和及][一二三四五六七八九十0-9]|教师窗口|花宝街|广式夜茶")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS menu_head (
@@ -66,8 +60,10 @@ class Problem(Exception):
         super().__init__(code)
 
 
-def today():
-    return datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+if __package__:
+    from . import policy, media, venue
+else:
+    import policy, media, venue
 
 
 def dump(value):
@@ -87,11 +83,11 @@ def keys(item):
     return venue, identity(venue, item["stall"]), identity(item["name"], item.get("category", "其他"))
 
 
-def insert_offer(conn, item, version):
-    venue, window, dish = keys(item)
-    conn.execute("INSERT OR IGNORE INTO menu_places VALUES(?,?,?)", (venue, item["campus"], item["place"]))
+def insert_offer(conn, item, version, use_live=False):
+    place_id, window, dish = venue.keys(conn,item) if use_live else keys(item)
+    conn.execute("INSERT OR IGNORE INTO menu_places VALUES(?,?,?)", (place_id, item["campus"], item["place"]))
     conn.execute("INSERT OR IGNORE INTO menu_windows(id,place_id,stall) VALUES(?,?,?)",
-                 (window, venue, item["stall"]))
+                 (window, place_id, item["stall"]))
     conn.execute("INSERT OR IGNORE INTO menu_dishes VALUES(?,?,?)", (dish, item["name"], item["category"]))
     conn.execute("INSERT INTO menu_offers VALUES(?,?,?,?,?,?)",
                  (item["id"], window, dish, item["spec"], dump(item), version))
@@ -143,43 +139,50 @@ def import_seeds(conn, rows):
     return current(conn)
 
 
-def select_items(conn, campus, day, period, uid=None):
-    query = """SELECT o.id,o.seed,o.revision,w.state,c.status,c.cents,c.tags,c.known_free,c.verified_at
+def select_items(conn, campus, day, period, uid=None, include_nearby=False):
+    """Single authoritative offer projection shared by every read and write."""
+    query = """SELECT o.id,o.seed,o.revision,o.spec,w.state,w.epoch,w.id AS wid,w.stall,
+        p.name AS place,p.campus,d.name,d.category,c.status,c.cents,c.tags,c.known_free,c.verified_at
         FROM menu_offers o JOIN menu_windows w ON o.window_id=w.id
-        JOIN menu_places p ON w.place_id=p.id
+        JOIN menu_places p ON w.place_id=p.id JOIN menu_dishes d ON o.dish_id=d.id
         LEFT JOIN menu_checks c ON c.offer_id=o.id AND c.epoch=w.epoch AND c.day=? AND c.period=?
-        WHERE p.campus=?"""
-    params = [day, period, campus]
+        LEFT JOIN menu_retired r ON r.offer_id=o.id
+        WHERE r.offer_id IS NULL"""
+    params = [day, period]
+    if campus is not None:
+        query += " AND p.campus=?"
+        params.append(campus)
     if uid is not None:
         query += " AND o.id=?"
         params.append(uid)
-    active = day == today()
+    scopes = {}
     for row in conn.execute(query + " ORDER BY o.rowid", params):
         item = json.loads(row["seed"])
-        if item["kind"] != "校内":
+        if item["kind"] != "校内" and not include_nearby:
             continue
-        item.update(revision=row["revision"], status=row["state"] or "待核实",
-                    tags=[], knownFree=[], verifiedAt=0, checked="", period="")
-        if active and not row["state"] and row["status"]:
-            item.update(status=row["status"], period=period, checked=day, verifiedAt=row["verified_at"],
-                        tags=json.loads(row["tags"]), knownFree=json.loads(row["known_free"]))
-            if row["cents"] is not None:
-                item["price"] = row["cents"] / 100
+        for key in ("name","place","stall","spec","campus","category"):
+            item[key] = row[key]
+        window = row["wid"] if (item["kind"] == "校内" and row["stall"]
+                                  and not AMBIGUOUS.search(row["stall"])) else None
+        if row["campus"] not in scopes:
+            scopes[row["campus"]] = policy.get(conn,row["campus"])
+        cfg = scopes[row["campus"]]
+        photo = media.lookup(conn,row["id"]) if cfg["flags"]["showImages"] and cfg["imageMode"]!="none" else None
+        if photo and cfg["imageMode"]=="photo" and photo["kind"]!="本店实拍":
+            photo = None
+        venue.decorate(conn,item)
+        item.update(revision=row["revision"],status=row["state"] or "待核实",windowId=window,
+                    epoch=row["epoch"],tags=[],knownFree=[],verifiedAt=0,checked="",period="",
+                    expiresAt=0,media=photo)
+        if (not row["state"] and row["status"]
+                and policy.active(conn,row["campus"],day,period,row["verified_at"])):
+            config = policy.get(conn,row["campus"])
+            item.update(status=row["status"],period=period,checked=day,verifiedAt=row["verified_at"],
+                        tags=json.loads(row["tags"]),knownFree=json.loads(row["known_free"]))
+            item["price"] = row["cents"]/100 if row["cents"] is not None else None
+            item["expiresAt"] = policy.expires(conn,row["campus"],row["verified_at"])
+        item["priceCents"] = None if item["price"] is None else round(item["price"]*100)
         yield item
-
-
-def public(conn, query):
-    pairs = parse_qsl(query, strict_parsing=True, max_num_fields=3, errors="strict")
-    params = dict(pairs)
-    if (set(params) != {"day", "period", "campus"} or params["campus"] not in CAMPUSES
-            or params["period"] not in PERIODS):
-        raise Problem(400, "bad_query")
-    try:
-        if date.fromisoformat(params["day"]).isoformat() != params["day"]:
-            raise ValueError
-    except ValueError:
-        raise Problem(400, "bad_query") from None
-    return dict(params, version=current(conn), items=list(select_items(conn, **params)))
 
 
 def field(value, limit, optional=False):
@@ -203,11 +206,15 @@ def labels(value, allowed):
     return value
 
 
-def from_request(op, item):
+def from_request(conn, op, item):
+    config = policy.get(conn)
     if (op not in (*WINDOW, *SUPPLY, "暂停供应") or type(item) is not dict
-            or item.get("kind", "校内") != "校内" or item.get("campus") not in CAMPUSES
-            or item.get("period") not in PERIODS or type(item.get("revision")) is not int
+            or item.get("kind", "校内") != "校内" or item.get("campus") not in config["campuses"]
+            or type(item.get("revision")) is not int
             or not 0 <= item["revision"] <= 2**31-1 or type(item.get("checked")) is not str):
+        raise Problem(400, "bad_change")
+    config = policy.get(conn,item["campus"])
+    if item.get("period") not in config["periods"]:
         raise Problem(400, "bad_change")
     values = dict(id=identifier(item.get("id")), name=field(item.get("name"), 80),
                   place=field(item.get("place"), 80), stall=field(item.get("stall", ""), 100, True),
@@ -220,18 +227,23 @@ def from_request(op, item):
         price = item.get("price")
         if type(price) not in (int, float) or not 0 <= price <= 999.99 or round(price, 2) != price:
             raise Problem(400, "bad_price")
-        values.update(price=price, status="供应", tags=labels(item.get("tags", []), TAGS),
-                      knownFree=labels(item.get("knownFree", []), ALLERGENS))
+        values.update(price=price, status="供应", tags=labels(item.get("tags", []), config["tags"]),
+                      knownFree=labels(item.get("knownFree", []), config["allergens"]))
     return values
 
 
+def window_id(conn, item):
+    row = conn.execute("SELECT window_id FROM menu_offers WHERE id=?",(item["id"],)).fetchone()
+    return row[0] if row else venue.keys(conn,item)[1]
+
+
 def window_state(conn, item):
-    row = conn.execute("SELECT state,epoch FROM menu_windows WHERE id=?", (keys(item)[1],)).fetchone()
+    row = conn.execute("SELECT state,epoch FROM menu_windows WHERE id=?", (window_id(conn,item),)).fetchone()
     return (row["state"], row["epoch"]) if row else ("", 0)
 
 
 def target(conn, op, item):
-    if item["checked"] != today():
+    if item["checked"] != policy.today(conn,item["campus"]) or item["period"] != policy.current_period(conn,item["campus"]):
         raise Problem(409, "stale_day")
     old = next(select_items(conn, item["campus"], item["checked"], item["period"], item["id"]), None)
     if op == "新增":
@@ -240,7 +252,7 @@ def target(conn, op, item):
             raise Problem(409, "changed")
         if conn.execute("""SELECT 1 FROM menu_offers o JOIN menu_dishes d ON d.id=o.dish_id
                         WHERE o.window_id=? AND d.name=? AND o.spec=?""",
-                        (keys(item)[1], item["name"], item["spec"])).fetchone():
+                        (venue.keys(conn,item)[1], item["name"], item["spec"])).fetchone():
             raise Problem(409, "duplicate_offer")
     elif old is None or any(item[k] != old[k] for k in ("name", "place", "stall", "spec", "revision")):
         raise Problem(409, "changed")
@@ -259,7 +271,7 @@ def create(conn, user, body):
     key = identifier(body.get("id"))
     proof = field(body.get("proof"), 160)
     op = body.get("operation")
-    values = from_request(op, body.get("item"))
+    values = from_request(conn, op, body.get("item"))
     request = dump([op, proof, values])
     row = conn.execute("SELECT * FROM menu_changes WHERE id=?", (key,)).fetchone()
     if row:
@@ -267,7 +279,7 @@ def create(conn, user, body):
             raise Problem(409, "request_id_reused")
         return json.loads(row["record"])
     old, epoch = target(conn, op, values)
-    item = dict(old or dict(kind="校内", category="其他", date=today(), source="校园维护组",
+    item = dict(old or dict(kind="校内", category="其他", date=policy.today(conn,values["campus"]), source="校园维护组",
                             url="", price=None))
     item.update(values, verifiedAt=0)
     record = dict(id=key, author="维护者" if user["role"] == "maintainer" else "学生",
@@ -281,20 +293,20 @@ def create(conn, user, body):
 def publish(conn, key, op, item, epoch):
     version = bump(conn)
     if op in WINDOW:
-        wid = keys(item)[1]
+        wid = window_id(conn,item)
         conn.execute("UPDATE menu_windows SET state=?,epoch=epoch+1 WHERE id=?",
                      ("" if op == "窗口复业" else op, wid))
         conn.execute("UPDATE menu_offers SET revision=? WHERE window_id=?", (version, wid))
     else:
         if op == "新增":
             seed = {k: item[k] for k in ("id","name","place","campus","stall","kind","spec","category","source","url","date")}
-            insert_offer(conn, dict(seed, price=None), version)
+            insert_offer(conn, dict(seed, price=None), version, use_live=True)
         else:
             conn.execute("UPDATE menu_offers SET revision=? WHERE id=?", (version, item["id"]))
         cents = round(item["price"]*100) if item["price"] is not None else None
         conn.execute("""INSERT OR REPLACE INTO menu_checks VALUES(?,?,?,?,?,?,?,?,?,?)""",
                      (item["id"], item["checked"], item["period"], epoch, item["status"], cents,
-                      dump(item["tags"]), dump(item["knownFree"]), int(time.time()), key))
+                      dump(item["tags"]), dump(item["knownFree"]), policy.now(), key))
     return version
 
 

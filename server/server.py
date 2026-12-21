@@ -11,18 +11,15 @@ import re
 import secrets
 import sqlite3
 import time
-import uuid
 from contextlib import closing
-from functools import cache
 from http import HTTPStatus
 from pathlib import Path
-from urllib.parse import parse_qsl
 from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 if __package__:
-    from . import catalog_store
+    from . import catalog_store, import_schema, media, policy, public_api, venue
 else:
-    import catalog_store
+    import catalog_store, import_schema, media, policy, public_api, venue
 
 Problem = catalog_store.Problem
 
@@ -30,7 +27,6 @@ DEFAULT_DB = Path(os.getenv("LOCALAPPDATA", Path.home())) / "CampusBites" / "syn
 SESSION_SECONDS = 8 * 3600
 MAX_BODY = 2 * 1024 * 1024
 USER = r"[a-z0-9_]{3,24}"
-ASSETS = Path(__file__).resolve().parents[1] / "app/src/main/assets"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     name TEXT PRIMARY KEY, uid TEXT UNIQUE NOT NULL, salt BLOB NOT NULL,
@@ -62,9 +58,8 @@ def connect(path):
 def initialize(path):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with closing(connect(path)) as conn, conn:
-        conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + catalog_store.SCHEMA)
-        catalog_store.import_seeds(conn, catalog()[1])
-        return dict(conn.execute("SELECT legacy,offer_id FROM menu_ids"))
+        conn.executescript("BEGIN IMMEDIATE;\n" + "\n".join((
+            SCHEMA, catalog_store.SCHEMA, import_schema.SCHEMA, media.SCHEMA, policy.SCHEMA, venue.SCHEMA)))
 
 
 def credentials(name, password):
@@ -79,9 +74,12 @@ def derive(password, salt):
                           maxmem=64 * 1024 * 1024, dklen=32)
 
 
-def create_user(conn, name, password, role="student", campus="粤海"):
+def create_user(conn, name, password, role="student", campus=None):
     credentials(name, password)
-    if role == "maintainer" and campus not in catalog_store.CAMPUSES:
+    if role == "maintainer":
+        campuses = policy.get(conn)["campuses"]
+        campus = campus or campuses[0]
+    if role == "maintainer" and campus not in campuses:
         raise Problem(400, "bad_campus")
     salt = secrets.token_bytes(16)
     try:
@@ -145,51 +143,6 @@ def modify(conn, user, method, body):
     return dict(revision=head + 1, replay=False)
 
 
-@cache
-def catalog():
-    items = {}
-    for filename, kind in (("szu.json", "校内"), ("nearby.json", "周边")):
-        for row in json.loads((ASSETS / filename).read_text(encoding="utf-8")):
-            # Match Domain.kt decodeMenu / Java UUID.nameUUIDFromBytes.
-            price = "null" if row["price"] is None else str(float(row["price"]))
-            key = "|".join([kind, row["campus"], row["place"], row["stall"],
-                            row["name"], row["spec"], row["url"], price])
-            uid = str(uuid.UUID(bytes=hashlib.md5(key.encode(), usedforsecurity=False).digest(), version=3))
-            items.setdefault(uid, dict(row, id=uid, kind=kind, status="待核实"))
-    version = hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()[:16]
-    return version, list(items.values())
-
-
-def stable_baseline(bindings, baseline):
-    """Use the same public IDs for discovery and meal confirmation after seed updates."""
-    rows = baseline[1]
-    if all(bindings[r["id"]] == r["id"] for r in rows):
-        return baseline
-    mapped = {bindings[r["id"]]: dict(r, id=bindings[r["id"]]) for r in rows}
-    version = hashlib.sha256(json.dumps(mapped, sort_keys=True).encode()).hexdigest()[:16]
-    return version, list(mapped.values())
-
-
-def menus(query, baseline=None):
-    pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=True, max_num_fields=6, errors="strict")
-    params = dict(pairs)
-    if (len(params) != len(pairs) or set(params) - {"kind", "campus", "place", "q", "offset", "limit"}
-            or any(not v.strip() or len(v) > 80 for v in params.values())
-            or params.get("kind", "校内") not in ("校内", "周边")
-            or params.get("campus", "粤海") not in ("粤海", "丽湖")):
-        raise Problem(400, "bad_query")
-    offset, limit = params.get("offset", "0"), params.get("limit", "30")
-    if not offset.isdecimal() or not limit.isdecimal() or not 1 <= int(limit) <= 100:
-        raise Problem(400, "bad_query")
-    offset, limit = int(offset), int(limit)
-    version, rows = baseline or catalog()
-    q = params.get("q", "").strip().casefold()
-    matches = [r for r in rows if all(r[k] == params[k] for k in ("kind", "campus", "place") if k in params)
-               and any(q in r[k].casefold() for k in ("name", "place", "stall", "category"))]
-    return dict(version=version, total=len(matches), offset=offset, limit=limit,
-                items=matches[offset:offset + limit])
-
-
 def route(conn, method, path, auth, body):
     if method == "POST" and path in ("/v1/register", "/v1/login"):
         require_fields(body, "user", "password")
@@ -223,7 +176,7 @@ def route(conn, method, path, auth, body):
 
 
 def application(db):
-    baseline = stable_baseline(initialize(db), catalog())
+    initialize(db)
 
     def handle(env, start_response):
         try:
@@ -233,20 +186,21 @@ def application(db):
                 raise Problem(413, "too_large")
             if length and env.get("CONTENT_TYPE", "").split(";")[0].strip().lower() != "application/json":
                 raise Problem(415, "json_required")
-            if method == "GET" and path == "/v1/menus":
-                result = menus(env.get("QUERY_STRING", ""), baseline)
-            else:
-                body = json.loads(env["wsgi.input"].read(length).decode()) if length else {}
-                with closing(connect(db)) as conn, conn:
-                    if method == "GET" and path == "/health":
-                        conn.execute("SELECT 1 FROM users LIMIT 1")
-                        result = {"status": "ok"}
-                    else:
-                        conn.execute("BEGIN" if method == "GET" else "BEGIN IMMEDIATE")
-                        if method == "GET" and path == "/v1/catalog":
-                            result = catalog_store.public(conn, env.get("QUERY_STRING", ""))
-                        else:
-                            result = route(conn, method, path, env.get("HTTP_AUTHORIZATION", ""), body)
+            body = json.loads(env["wsgi.input"].read(length).decode()) if length else {}
+            with closing(connect(db)) as conn, conn:
+                conn.execute("BEGIN" if method == "GET" else "BEGIN IMMEDIATE")
+                if method == "GET" and path == "/health":
+                    result = {"status": "ok", "initialized": bool(catalog_store.current(conn))}
+                elif method == "GET" and path.startswith("/v2/media/"):
+                    mime, data = media.fetch(conn,path)
+                    start_response("200 OK", [("Content-Type",mime), ("Content-Length",str(len(data))),
+                                             ("Cache-Control","no-store"),("X-Content-Type-Options","nosniff")])
+                    return [data]
+                elif method == "GET" and (path in ("/v1/menus","/v1/catalog","/v2/bootstrap",
+                                                    "/v2/compare") or path.startswith("/v2/offers/")):
+                    result = public_api.read(conn,path,env.get("QUERY_STRING",""))
+                else:
+                    result = route(conn, method, path, env.get("HTTP_AUTHORIZATION",""), body)
             status = 200
         except Problem as err:
             status, result = err.status, err.body
@@ -288,10 +242,10 @@ def main():
     commands.add_parser("serve")
     create = commands.add_parser("create-maintainer")
     create.add_argument("name")
-    create.add_argument("--campus", choices=catalog_store.CAMPUSES, default="粤海")
+    create.add_argument("--campus", required=True)
     grant = commands.add_parser("grant-campus")
     grant.add_argument("name")
-    grant.add_argument("--campus", choices=catalog_store.CAMPUSES, required=True)
+    grant.add_argument("--campus", required=True)
     args = cli.parse_args()
     if args.command == "serve":
         with service(args.db) as httpd:
@@ -305,6 +259,8 @@ def main():
         with closing(connect(args.db)) as conn, conn:
             if not conn.execute("SELECT 1 FROM users WHERE name=? AND role='maintainer'", (args.name,)).fetchone():
                 cli.error("Existing maintainer required")
+            if args.campus not in policy.get(conn)["campuses"]:
+                cli.error("Unknown campus")
             conn.execute("INSERT OR IGNORE INTO menu_scopes VALUES(?,?)", (args.name, args.campus))
     else:
         password = getpass.getpass("New local development password: ")

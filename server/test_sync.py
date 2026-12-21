@@ -8,6 +8,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 import server
+from test_support import migrate
 
 
 class SyncTest(unittest.TestCase):
@@ -15,6 +16,7 @@ class SyncTest(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.db = Path(cls.tmp.name) / "test.sqlite3"
+        migrate.run(cls.db)
         cls.http = server.service(cls.db, 0)
         cls.thread = threading.Thread(target=cls.http.serve_forever, daemon=True)
         cls.thread.start()
