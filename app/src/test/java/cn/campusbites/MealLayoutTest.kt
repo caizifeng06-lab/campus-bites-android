@@ -1,0 +1,37 @@
+package cn.campusbites
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk=[35],qualifiers="zh-rCN-w411dp-h914dp-xxhdpi")
+class MealLayoutTest {
+    @get:Rule val ui=createComposeRule()
+    private fun start(){
+        val b=Bites()
+        b.cfg=obj("flags" to obj("showReasons" to true,"showImages" to true),
+            "homeSections" to listOf("条件","首选","备选"),"day" to "2026-12-21")
+        b.f=MealScope("甲","2026-12-21","午餐")
+        fun sample(id:String)=obj("id" to id,"name" to "测试菜$id","place" to "一食堂",
+            "stall" to "03 号窗口","priceCents" to if(id=="1")1200 else 1300,"category" to "饭类","reasons" to listOf("偏好清淡","预算内"))
+        b.rank=obj("effective" to obj("budget" to 15),"items" to listOf(sample("1"),sample("2")))
+        ui.setContent { MealTheme { Box(Modifier.requiredSize(411.dp,772.dp)){Home(b)} } }
+    }
+    @Test fun immediatelyChooseWithoutAPhotoOrScrolling(){
+        start()
+        ui.onNodeWithText("就吃这个").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        ui.onNodeWithText("换一道").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        ui.onNodeWithText("午餐吃什么").assertIsDisplayed()
+        ui.onNodeWithText("测试菜1").assertIsDisplayed()
+        ui.onNodeWithText("3 元",substring=true).assertIsDisplayed()
+    }
+}

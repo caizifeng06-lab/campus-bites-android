@@ -65,6 +65,7 @@ private fun Account(b:Bites){
             }
         }
         Spacer(Modifier.height(14.dp))
+        AccountLine("就餐记录",Icons.Outlined.CalendarToday){b.go(Route.Records)}
         AccountLine("口味档案",Icons.Outlined.Tune,buildList{
             if(!profile.isNull("budget"))add("常用 "+profile.i("budget")+" 元")
             addAll(profile.strings("likes"))

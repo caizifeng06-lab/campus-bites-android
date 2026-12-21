@@ -114,7 +114,7 @@ fun AppRoot(b:Bites){
     Destinations(b.tab,{if(!b.busy)b.go(tabs[it])}){
         Column(Modifier.fillMaxSize()){
             if(b.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-            Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+            if(b.route!=Route.Home)Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
                 if(b.stack.size>1)IconButton(b::back,enabled=!b.busy){
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回",tint=Jade)
                 }else Text(if(b.member)"食间" else "游客",Modifier.padding(start=12.dp),

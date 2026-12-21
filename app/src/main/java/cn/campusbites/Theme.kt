@@ -76,6 +76,7 @@ fun Secondary(
 ) {
     OutlinedButton(
         onClick = action, enabled = enabled, shape = mealButtonShape, contentPadding = buttonInsets,
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = Ink),
         border = BorderStroke(1.dp, if (enabled) Color(0xFFCFC4BF) else palette.outlineVariant),
         modifier = modifier.defaultMinSize(minWidth = 48.dp).heightIn(min = 50.dp)
     ) { Text(text, textAlign = TextAlign.Center) }

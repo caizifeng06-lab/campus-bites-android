@@ -123,12 +123,12 @@ def render(out,head,sig,audit,results,pictures):
     resources=[('report.md','Markdown 报告'),('../candidate.apk','候选 APK'),('../SUITE/audit.json','包审计'),
                ('S5.md','双端与故障复测'),('handoff.md','两轮复测与课程修订'),('review.md','复验手册'),('migration.md','目录迁移'),
                ('private-migration.md','账号迁移'),('contract.json','验收原表')]
-    md=['# 食间 0.5.0（5）候选版验收记录','',*intro,'',
+    md=['# 食间 0.6.0（6）候选版验收记录','',*intro,'',
         ' · '.join(f'[{title}]({path})' for path,title in resources[1:]),'',
         '| 阶段 | 检查 | 预期 | 状态 | 观察 |','|---|---|---|---|---|']
     html=['<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
           '<title>食间 · 候选版验收记录</title><style>'+STYLE+'</style><main>',
-          '<header><small>CAMPUS BITES　 /　 0.5.0　 ·　 05</small><h1>食间 · 候选版验收记录</h1>',
+          '<header><small>CAMPUS BITES　 /　 0.6.0　 ·　 06</small><h1>食间 · 候选版验收记录</h1>',
           *['<p>'+esc(s)+'</p>' for s in intro[:5]],'</header><nav>',
           *[f'<a href="{p}">{t}</a>' for p,t in resources],'</nav>',*['<p>'+esc(s)+'</p>' for s in intro[5:]]]
     results['HANDOFF']='已核对前 24 项记录、签名与设备包、迁移回退和复验资料。报告链接和图像经生成器自检后才写入本项结果。'

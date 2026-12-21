@@ -261,7 +261,6 @@ private fun MealTab(index: Int, selected: Boolean, modifier: Modifier, open: () 
     val color = if (selected) Jade else Muted
     Column(
         modifier.heightIn(min = 56.dp).clip(RoundedCornerShape(15.dp))
-            .background(if (selected) Mint else Color.Transparent)
             .selectable(selected, onClick = open, role = Role.Tab)
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
