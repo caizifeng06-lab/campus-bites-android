@@ -1,0 +1,11 @@
+[Unit]
+Description=CampusBites private HTTP socket
+
+[Socket]
+ListenStream=/run/campus-bites.sock
+SocketUser=www
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

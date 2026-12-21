@@ -1,0 +1,39 @@
+[Unit]
+Description=CampusBites coursework API
+Requires=campus-bites.socket
+After=campus-bites.socket
+
+[Service]
+User=campusbites
+Group=campusbites
+WorkingDirectory=/opt/campus-bites/server
+ExecStart=/opt/campus-bites/venv/bin/gunicorn --workers 2 --timeout 20 --umask 077 wsgi:app
+Environment=PYTHONDONTWRITEBYTECODE=1
+StateDirectory=campus-bites
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=3
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+InaccessiblePaths=-/www -/srv -/etc/ssh
+MemoryMax=240M
+CPUQuota=90%
+TasksMax=24
+
+[Install]
+WantedBy=multi-user.target

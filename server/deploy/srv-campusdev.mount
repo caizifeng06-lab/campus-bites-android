@@ -1,0 +1,11 @@
+[Unit]
+Description=Bounded CampusBites development workspace
+
+[Mount]
+What=/var/lib/campusdev.img
+Where=/srv/campusdev
+Type=ext4
+Options=loop,nodev,nosuid,noatime
+
+[Install]
+WantedBy=multi-user.target

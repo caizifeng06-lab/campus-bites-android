@@ -15,3 +15,6 @@ screenshots/
 private/
 google-services.json
 study/local/
+*.pem
+*.sqlite*
+campus_bites_CZF

@@ -14,6 +14,14 @@ android {
         targetSdk 35
         versionCode 2
         versionName '0.2.0'
+        buildConfigField 'String', 'SYNC_BASE', '"https://api.qianban.cloud/campus-bites/v1/"'
+    }
+    buildTypes {
+        debug {
+            if (providers.gradleProperty('campusLocal').orNull == 'true') {
+                buildConfigField 'String', 'SYNC_BASE', '"http://10.0.2.2:8765/v1/"'
+            }
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -21,7 +29,7 @@ android {
     }
     kotlinOptions { jvmTarget = '17' }
     testOptions { unitTests.includeAndroidResources = true }
-    buildFeatures { compose true }
+    buildFeatures { compose true; buildConfig true }
 }
 
 dependencies {
