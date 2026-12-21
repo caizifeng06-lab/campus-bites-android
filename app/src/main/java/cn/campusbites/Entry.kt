@@ -91,7 +91,7 @@ private fun RiceBowl(modifier: Modifier) {
 }
 
 @Composable
-fun Welcome(login: () -> Unit, register: () -> Unit, guest: () -> Unit) {
+fun Welcome(login: () -> Unit, register: () -> Unit, guest: () -> Unit,signout:String="") {
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.TopCenter) {
         val height = maxHeight
         val compact = height < 570.dp || LocalDensity.current.fontScale >= 1.5f
@@ -124,7 +124,7 @@ fun Welcome(login: () -> Unit, register: () -> Unit, guest: () -> Unit) {
                 Spacer(Modifier.width(8.dp))
                 Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(17.dp))
             }
-            Text("可浏览和选餐，收藏与记录需要登录。", Modifier.fillMaxWidth(), color = Muted,
+            Text(signout.ifEmpty{"可浏览和选餐，收藏与记录需要登录。"}, Modifier.fillMaxWidth(), color = Muted,
                 style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
         }
     }

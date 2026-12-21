@@ -2,70 +2,154 @@ package cn.campusbites
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.FactCheck
+import androidx.compose.material.icons.automirrored.outlined.Rule
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun DishLine(b:Bites,item:J){
-    Row(Modifier.fillMaxWidth().clickable(enabled=!b.busy){b.go(Route.Detail,item)}.padding(vertical=8.dp),
-        horizontalArrangement=Arrangement.spacedBy(12.dp)){
-        CloudPhoto(item.optJSONObject("media"),Modifier.size(70.dp))
-        Column{
-            Text(item.s("name"),style=MaterialTheme.typography.titleMedium)
-            Text(item.money()+" · "+item.s("status"),color=Jade)
-            Text(item.location(),style=MaterialTheme.typography.bodySmall,color=Muted)
-        }
-    }
-}
-
-@Composable
-fun Marks(b:Bites,x:J){
-    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-        Secondary(if(x.id() in b.me.strings("favorites"))"已收藏" else "收藏",enabled=!b.busy){b.go(Route.Favorite,x)}
-        Secondary("避雷",enabled=!b.busy){b.go(Route.Block,x)}
-    }
-}
-
-@Composable
 fun Content(b:Bites){
-    val item=b.target.item
-    Column(Modifier.fillMaxSize().verticalScroll(b.scroll()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Text(b.route.title,style=MaterialTheme.typography.headlineMedium)
-        when(b.route){
-            Route.Home->{
-                Text("本餐条件")
-                Text(b.f.campus+" · "+b.f.period+" · ¥"+b.rank.o("effective").i("budget"))
-                Primary("换一批",enabled=!b.busy){b.batch()}
-                if(b.rank.rows().isEmpty())Text(b.rank.s("message"))
-                b.rank.rows().forEach{x->
-                    DishLine(b,x)
-                    Marks(b,x)
-                }
-                Secondary("比较"){b.go(Route.Compare)}
-                Secondary("退出"){b.logout()}
-            }
-            Route.Discover->b.menu.take(30).forEach{DishLine(b,it)}
-            Route.Compare->b.comparison.rows().forEach{DishLine(b,it)}
-            Route.Detail->if(item!=null){
-                DishLine(b,item)
-                Marks(b,item)
-                Secondary("确认吃过"){b.go(Route.Eat,item)}
-                Secondary("纠错"){b.go(Route.Correction,item)}
-            }
-            Route.Favorite,Route.Block->if(item!=null){
-                DishLine(b,item)
-                val favorite=b.route==Route.Favorite
-                val enable=item.id() !in b.me.strings(if(favorite)"favorites" else "blocked")
-                Primary("确认"+(if(enable)"" else "取消")+b.route.title,enabled=!b.busy){b.mark(item,favorite,enable)}
-            }
-            Route.Mine->{
-                Text(b.me.s("user"))
-                Secondary("退出登录"){b.logout()}
-            }
-            Route.Records->b.me.rows("meals").forEach{Text(it.s("name"))}
-            else->Text(b.me.s("user"))
+    when(b.route){
+        Route.Home,Route.Yesterday->Home(b)
+        Route.Profile->Profile(b)
+        Route.Discover,Route.Detail,Route.Compare->Discovery(b)
+        Route.Records,Route.Report,Route.Manual,Route.Eat,Route.Feedback->Journal(b)
+        Route.Correction,Route.Changes,Route.Review->Moderation(b)
+        Route.Mine->Account(b)
+        Route.History,Route.Marks->CollectionPage(b)
+        Route.Favorite,Route.Block->ConfirmMark(b)
+    }
+}
+
+@Composable
+private fun AccountLine(label:String,icon:ImageVector,detail:String="",action:()->Unit){
+    Row(Modifier.fillMaxWidth().heightIn(min=56.dp).clickable(role=Role.Button,onClick=action)
+        .padding(vertical=12.dp,horizontal=4.dp),verticalAlignment=Alignment.CenterVertically,
+        horizontalArrangement=Arrangement.spacedBy(12.dp)){
+        Icon(icon,null,Modifier.size(21.dp),tint=Jade)
+        Column(Modifier.weight(1f)){
+            Text(label,style=MaterialTheme.typography.titleMedium,color=Ink)
+            if(detail.isNotBlank())Text(detail,style=MaterialTheme.typography.bodySmall,color=Muted)
         }
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight,null,Modifier.size(19.dp),tint=Muted)
+    }
+}
+@Composable
+private fun Account(b:Bites){
+    val info=b.me
+    val maintainer=info.s("role")=="maintainer"
+    val scope=info.strings("scopes")
+    val profile=info.o("profile")
+    Column(Modifier.fillMaxSize().verticalScroll(b.scroll()).padding(horizontal=20.dp)){
+        Text("我的",Modifier.semantics{heading()},style=MaterialTheme.typography.headlineLarge,color=Ink)
+        Spacer(Modifier.height(18.dp))
+        Row(Modifier.fillMaxWidth().background(Mint,RoundedCornerShape(20.dp)).padding(16.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
+            Icon(Icons.Outlined.AccountCircle,null,Modifier.size(40.dp),tint=Jade)
+            Column(Modifier.weight(1f)){
+                Text(info.s("user"),style=MaterialTheme.typography.titleLarge,color=Ink)
+                Text(if(maintainer)"维护者 · "+scope.joinToString("、") else "学生 · "+b.f.campus,
+                    color=Jade,style=MaterialTheme.typography.bodySmall)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        AccountLine("口味档案",Icons.Outlined.Tune,buildList{
+            if(!profile.isNull("budget"))add("常用 "+profile.i("budget")+" 元")
+            addAll(profile.strings("likes"))
+            if(profile.strings("avoids").isNotEmpty())add("避开 "+profile.strings("avoids").joinToString("、"))
+        }.joinToString(" · ").ifEmpty{"常用预算、喜好与忌口"}){b.go(Route.Profile)}
+        AccountLine("收藏与避雷",Icons.Outlined.BookmarkBorder,
+            "收藏 "+info.strings("favorites").size+" · 避雷 "+info.strings("blocked").size){b.go(Route.Marks)}
+        AccountLine("推荐历史",Icons.Outlined.History){b.go(Route.History)}
+        AccountLine("反馈来源",Icons.Outlined.Forum){b.go(Route.Feedback)}
+        HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+        AccountLine("纠错进度",Icons.AutoMirrored.Outlined.FactCheck){b.go(Route.Changes)}
+        if(maintainer && b.f.campus in scope)AccountLine("审核",Icons.AutoMirrored.Outlined.Rule,b.f.campus){b.go(Route.Review)}
+        Spacer(Modifier.height(18.dp))
+        Secondary("退出登录",Modifier.fillMaxWidth()){b.logout()}
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun CollectionPage(b:Bites){
+    val history=b.route==Route.History
+    val index=remember(b.menu){b.menu.associateBy{it.id()}}
+    var confirm by remember{mutableStateOf(false)}
+    Column(Modifier.fillMaxSize().verticalScroll(b.scroll()).padding(horizontal=20.dp),
+        verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Text(b.route.title,style=MaterialTheme.typography.headlineMedium,color=Ink)
+        if(history){
+            val list=b.me.rows("history").sortedByDescending{it.optLong("at")}
+            if(list.isEmpty())Text("选定一道菜后，可以在这里回看。",color=Muted)
+            else if(!confirm)Secondary("清空历史"){confirm=true}
+            else {
+                Text("确认清空本人的推荐历史？就餐记录会保留。")
+                Primary("确认清空",enabled=!b.busy){
+                    b.save("history",obj("delete" to true),"已清空历史",Route.History)
+                    confirm=false
+                }
+                Secondary("取消"){confirm=false}
+            }
+            list.forEach{h->
+                Text(h.s("day")+" · "+h.s("period"),color=Muted,style=MaterialTheme.typography.bodySmall)
+                for(id in h.strings("ids")){
+                    val row=index[id]
+                    if(row!=null) AccountLine(row.s("name"),if(h.s("chosen")==id)Icons.Outlined.CheckCircle else Icons.Outlined.Restaurant,
+                        if(h.s("chosen")==id)"当时选定" else "当时备选"){b.go(Route.Detail,row)}
+                    else Text("其他校区或已下架",color=Muted)
+                }
+                HorizontalDivider()
+            }
+        }else for(kind in listOf("favorites","blocked")){
+            val favorite=kind=="favorites"
+            val names=b.me.strings(kind)
+            Text((if(favorite)"收藏" else "避雷")+" · "+names.size,color=Jade,style=MaterialTheme.typography.titleMedium)
+            if(names.isEmpty())Text(if(favorite)"在菜品旁点收藏，方便下次查找。" else "加入避雷的菜不会再被推荐。",color=Muted)
+            for(id in names){
+                val x=index[id]
+                if(x!=null){
+                    AccountLine(x.s("name"),Icons.Outlined.Restaurant,x.location()){b.go(Route.Detail,x)}
+                    Secondary(if(favorite)"取消收藏" else "解除避雷"){b.go(if(favorite)Route.Favorite else Route.Block,x)}
+                }else{
+                    Text("其他校区或已下架 · "+id.takeLast(6),color=Muted)
+                    var verify by remember(id,kind){mutableStateOf(false)}
+                    Secondary(if(verify)"确认移除" else "移除此标记",enabled=!b.busy){
+                        if(!verify)verify=true else b.save("marks",obj("offer" to id,"kind" to if(favorite)"favorite" else "blocked",
+                            "enabled" to false),"已移除标记",Route.Marks)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(22.dp))
+    }
+}
+
+@Composable
+private fun ConfirmMark(b:Bites){
+    val item=b.target.item?:return
+    val favorite=b.route==Route.Favorite
+    val enable=item.id() !in b.me.strings(if(favorite)"favorites" else "blocked")
+    Column(Modifier.fillMaxSize().verticalScroll(b.scroll()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+        Text(if(enable)"核对菜品" else "移除标记",color=Ink,style=MaterialTheme.typography.headlineMedium)
+        if(!item.isNull("media"))CloudPhoto(item.optJSONObject("media"),Modifier.fillMaxWidth().height(156.dp))
+        Text(item.s("name"),style=MaterialTheme.typography.titleLarge,color=Ink)
+        Text(item.location(),color=Muted)
+        Text(listOf(item.money(),item.s("spec"),item.s("status")).filter(String::isNotBlank).joinToString(" · "),color=Jade)
+        Text(if(favorite)"收藏只改变个人列表与推荐排序，不会增加就餐次数。" else
+            if(enable)"以后推荐时会跳过这道菜。可在“我的”里解除。" else "解除后，仍会按本人的预算与忌口筛选。",color=Muted)
+        Primary("确认"+(if(enable)"" else "取消")+b.route.title,Modifier.fillMaxWidth(),!b.busy){b.mark(item,favorite,enable)}
+        Secondary("取消",Modifier.fillMaxWidth(),!b.busy){b.back()}
     }
 }

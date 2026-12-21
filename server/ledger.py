@@ -277,7 +277,12 @@ def patch(conn, personal, area, data, now):
             need(set(data) == {"delete"})
             rows = [("history",h["id"],None) for h in personal["history"]]
             return rows,dict(removed=len(rows))
-        need(set(data)=={"day","period","ids","chosen"})
+        need(set(data)-{"context"}=={"day","period","ids","chosen"})
+        if "context" in data:
+            context=data["context"]
+            need(type(context) is dict and all(context.get(k)==data[k] for k in ("day","period")))
+            selected(conn,personal,dict(offer=data["chosen"],context=context),"meals")
+            data={k:v for k,v in data.items() if k!="context"}
         ids = data["ids"]
         need(type(ids) is list and 1<=len(ids)<=cfg["topN"] and all(isinstance(x,str) for x in ids))
         need(len(set(ids))==len(ids) and data["chosen"] in ["",*ids] and data["period"] in cfg["periods"])
@@ -414,6 +419,7 @@ def report(personal, query, today):
     items.sort(key=lambda m:(m["day"],m["at"]),reverse=True)
     return dict(count=len(items),meals=items,priceCents=sum(m["priceCents"] or 0 for m in items),
                 unpriced=sum(m["priceCents"] is None for m in items),
+                feedback=sum(bool(m["note"] or m["comment"] or m["action"] not in ("","仅记录")) for m in items),
                 liked=sum(m["rating"]=="喜欢" for m in items),undated=sum(not m["day"] for m in items),
                 groups={k:dict(Counter(bucket(m,k) for m in items if bucket(m,k)))
                         for k in ["category","period","source","day","name","rating","note","action"]})

@@ -28,7 +28,15 @@ def launch(ui):
         time.sleep(.1)
     raise AssertionError('cold start did not show entry or migration')
 
+def settled(ui,timeout=20):
+    end=time.monotonic()+timeout
+    while any('ProgressBar' in n['class'] for n in ui.nodes()):
+        if time.monotonic()>end:
+            raise TimeoutError('app busy')
+        time.sleep(.1)
+
 def find(ui,text,exact=True,scrolls=12):
+    settled(ui)
     last=None
     for rev in (False,True):
         for _ in range(scrolls):
@@ -49,7 +57,10 @@ def find(ui,text,exact=True,scrolls=12):
 def findtap(ui,text,exact=True,scrolls=12):
     n=find(ui,text,exact,scrolls)
     l,t,r,b=bounds(n)
+    if text not in ('登录','注册'):
+        print('tap',text,(l,t,r,b),flush=True)
     ui.tap_xy((l+r)//2,(t+b)//2)
+    settled(ui)
     return n
 
 def login(ui,user='studenta'):

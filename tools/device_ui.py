@@ -142,6 +142,9 @@ class UI:
             raise RuntimeError('UI '+op+' failed: '+result['error'])
         return result['data']
 
+    def focus(self,label):
+        return self._rpc("focus",label=label)
+
     def nodes(self):
         return self._rpc('nodes')
 

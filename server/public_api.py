@@ -63,7 +63,21 @@ def read(conn, path, query):
     if path == '/v2/bootstrap':
         if p.keys()-{'campus'}:
             raise Problem(400,'bad_query')
-        return {**cfg, **meta,'currentPeriod':policy.current_period(conn,campus)}
+        places={site:[] for site in cfg['campuses']}
+        delivery=set()
+        rows=conn.execute("""SELECT DISTINCT p.campus,p.name,json_extract(o.seed,'$.kind'),
+                    json_extract(o.seed,'$.delivery')
+                    FROM menu_places p JOIN menu_windows w ON w.place_id=p.id
+                    JOIN menu_offers o ON o.window_id=w.id
+                    LEFT JOIN menu_retired r ON r.offer_id=o.id
+                    WHERE r.offer_id IS NULL ORDER BY p.campus,p.name""")
+        for site,name,kind,hint in rows:
+            if kind=='校内' and site in places and name not in places[site]:
+                places[site].append(name)
+            if hint:
+                delivery.add((site,name))
+        return {**cfg, **meta,'currentPeriod':policy.current_period(conn,campus),
+                'places':places.get(campus,[]),'placesByCampus':places,'deliveryPlaces':len(delivery)}
 
     allowed={'campus','day','period',*PINS}
     if path == '/v1/menus':

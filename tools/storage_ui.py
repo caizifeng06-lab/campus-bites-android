@@ -10,7 +10,7 @@ import subprocess as sp
 import tarfile
 import time
 
-from client_lab import launch, login, findtap, PACKAGE, PASSWORD, requests
+from client_lab import launch, login, findtap, find, PACKAGE, PASSWORD, requests
 from lab import adb, avd_name
 import server
 import catalog_store as store
@@ -332,8 +332,8 @@ def nodisk(ui,db,apk,old):
     launch(ui)
     entry(ui,markers)
     login(ui)
-    ui.wait('已收藏')
-    ui.wait(marker)
+    find(ui,'已收藏')
+    find(ui,marker,False)
     ui.shot('nodisk-cloud-return')
     report['afterReauthentication'] = audit(ui,markers)
     report.update(confirmedFavorite=uid(1),mediaRequests=requests_for_picture(),

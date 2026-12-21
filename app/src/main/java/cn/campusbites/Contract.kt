@@ -59,7 +59,12 @@ data class MealScope(val campus:String="",val day:String="",val period:String=""
     val place:String?=null,val light:Boolean=false,val strict:Boolean=false,val yesterday:Boolean=false,
     val exclude:Set<String> = emptySet(), val skipped:List<String> = emptyList(),val seen:Set<String> = emptySet(),
     val action:String="rank",val previous:String=""){
-    fun enter(c:String,d:String,p:String)=if(c==campus && d==day && p==period)this else MealScope(c,d,p)
+    fun enter(c:String,d:String,p:String)=when {
+        d!=day -> MealScope(c,d,p,exclude=exclude)
+        c!=campus || p!=period -> copy(campus=c,period=p,place=place.takeIf{c==campus},
+            skipped=emptyList(),seen=emptySet(),action="rank",previous="")
+        else -> this
+    }
     fun request()=obj("campus" to campus,"day" to day,"period" to period,"light" to light,
         "strict" to strict,"exclude" to exclude,"yesterday" to yesterday,"skipped" to skipped,
         "seen" to seen,"action" to action).apply {
@@ -72,4 +77,24 @@ data class MealScope(val campus:String="",val day:String="",val period:String=""
         pins.forEach{put(it,config.get(it))}
         put("revision",item.getInt("revision"))
     }
+}
+
+// Use relative delays from the same service snapshot, independent of the device wall clock.
+fun refreshAfter(config:J,offers:List<J>):Long{
+    val now=config.optLong("server_time")
+    val seconds=Math.floorMod(now+(config.i("utcOffset")-config.i("dayStart"))*60L,86400L)
+    var earliest=86400L-seconds
+    val slots=config.o("slots")
+    for(key in slots.keys()){
+        val times=slots.optJSONArray(key)?:continue
+        for(i in 0 until times.length()){
+            val delta=times.optInt(i)*60L-seconds
+            if(delta>0)earliest=minOf(earliest,delta)
+        }
+    }
+    for(row in offers){
+        val end=row.optLong("expiresAt")
+        if(end>0)earliest=minOf(earliest,end-now)
+    }
+    return maxOf(1L,earliest)
 }

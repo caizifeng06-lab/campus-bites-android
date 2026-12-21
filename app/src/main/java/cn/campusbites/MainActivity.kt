@@ -12,6 +12,10 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,7 +33,7 @@ class MainActivity : ComponentActivity(){
         if(Build.VERSION.SDK_INT>=33) setRecentsScreenshotEnabled(false)
         window.decorView.apply {
             importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-            if(Build.VERSION.SDK_INT>=29) importantForContentCapture=View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+            if(Build.VERSION.SDK_INT>=30) importantForContentCapture=View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
             isSaveEnabled=false
         }
         var old by mutableIntStateOf(Upgrade.count(this))
@@ -46,7 +50,7 @@ class MainActivity : ComponentActivity(){
                         BackHandler(state.gate!=Gate.Welcome){state.back()}
                         key(state.epoch){
                             when(state.gate){
-                                Gate.Welcome->Welcome({state.auth()},{state.auth(true)},state::guest)
+                                Gate.Welcome->Welcome({state.auth()},{state.auth(true)},state::guest,state.signout)
                                 Gate.Login,Gate.Register->AuthPage(state.gate==Gate.Register,state.pending?.route?.title.orEmpty(),
                                     state.busy,state.error,state::cancel,{state.auth(state.gate!=Gate.Register)},state::submit)
                                 Gate.App->AppRoot(state)
@@ -87,7 +91,7 @@ fun AppRoot(b:Bites){
     if(b.failed){
         Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
             Column(Modifier.padding(24.dp).verticalScroll(remember{ScrollState(0)}),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                if(b.busy)CircularProgressIndicator() else{
+                if(b.busy){CircularProgressIndicator();Text("正在获取云端菜单…")} else{
                     Text(b.error,color=Ink)
                     Primary("重试"){b.refresh()}
                     Secondary("返回入口"){b.logout()}
@@ -96,14 +100,34 @@ fun AppRoot(b:Bites){
         }
         return
     }
+    LaunchedEffect(b.cfg,b.menu){
+        val snapshot=b.cfg
+        val delay=refreshAfter(snapshot,b.rank.rows()+b.menu)
+        kotlinx.coroutines.delay(delay*1000L)
+        while(b.busy)kotlinx.coroutines.delay(250)
+        if(snapshot===b.cfg && b.gate==Gate.App) b.refresh()
+    }
     Destinations(b.tab,{if(!b.busy)b.go(tabs[it])}){
         Column(Modifier.fillMaxSize()){
             if(b.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-            if(b.stack.size>1)TextButton(b::back,enabled=!b.busy){Text("返回")}
-            if(b.error.isNotBlank() || b.message.isNotBlank()){
+            Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+                if(b.stack.size>1)IconButton(b::back,enabled=!b.busy){
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回",tint=Jade)
+                }else Text(if(b.member)"食间" else "游客",Modifier.padding(start=12.dp),
+                    color=Jade,style=MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.weight(1f))
+                if(b.undoId.isNotEmpty())TextButton(b::undo,enabled=!b.busy && b.uncertain==null){Text("撤销修改")}
+                if(!b.member)TextButton(b::logout){Text("退出")}
+                IconButton(b::refresh,enabled=!b.busy){Icon(Icons.Outlined.Refresh,"刷新",tint=Jade)}
+            }
+            if(b.error.isNotBlank() || b.message.isNotBlank() || b.uncertain!=null){
                 Column(Modifier.fillMaxWidth().background(if(b.error.isBlank())Mint else MaterialTheme.colorScheme.errorContainer)
                     .padding(horizontal=18.dp,vertical=10.dp)){
-                    Text(b.error.ifBlank{b.message},Modifier.semantics{liveRegion=LiveRegionMode.Polite})
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        if(b.error.isNotBlank())Icon(Icons.Outlined.WarningAmber,null,tint=MaterialTheme.colorScheme.error)
+                        Text(b.error.ifBlank{b.message},Modifier.semantics{liveRegion=LiveRegionMode.Polite},
+                            style=MaterialTheme.typography.bodySmall)
+                    }
                     val retry=b.uncertain
                     if(retry!=null)Secondary("核对并重试",enabled=!b.busy){b.write(retry)}
                 }

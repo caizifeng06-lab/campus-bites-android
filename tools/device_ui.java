@@ -116,12 +116,40 @@ public final class device_ui extends Instrumentation {
         return n != null && APP.equals(str(n.getPackageName())) ? n : null;
     }
 
+    private boolean focus(AccessibilityNodeInfo n, String text) {
+        if(n==null)return false;
+        if(text.equals(str(n.getText())) || text.equals(str(n.getContentDescription()))){
+            for(AccessibilityNodeInfo target=n;target!=null;target=target.getParent()){
+                if(!target.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS))continue;
+                SystemClock.sleep(80);
+                target.refresh();
+                if(target.isAccessibilityFocused())return true;
+            }
+            return false;
+        }
+        for(int i=0;i<n.getChildCount();i++) if(focus(n.getChild(i),text))return true;
+        return false;
+    }
+
     private Object command(JSONObject request) throws Exception {
         String op = request.getString("op");
         AccessibilityNodeInfo root = root();
         if (root == null) {
             if ("nodes".equals(op)) return new JSONArray();
             throw new SecurityException();
+        }
+        if ("focus".equals(op)) {
+            AccessibilityServiceInfo settings=ui.getServiceInfo();
+            int saved=settings.flags;
+            settings.flags|=AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE;
+            ui.setServiceInfo(settings);
+            SystemClock.sleep(250);
+            try{return focus(root(),request.getString("label"));}
+            finally {
+                settings.flags=saved;
+                ui.setServiceInfo(settings);
+                SystemClock.sleep(250);
+            }
         }
         if ("nodes".equals(op) || "field".equals(op)) {
             JSONArray tree = new JSONArray();

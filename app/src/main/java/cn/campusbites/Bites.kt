@@ -32,7 +32,7 @@ private fun CloudError.messageForUi()=when(code){
         else->"服务异常，请稍后重试"
     }
 }
-data class Write(val resource:String,val payload:J,val success:String,val next:Route?)
+data class Write(val resource:String,val payload:J,val success:String,val next:Route?,val afterMeal:MealScope?=null,val selection:J?=null)
 
 class Bites:ViewModel(){
     var gate by mutableStateOf(Gate.Welcome)
@@ -43,6 +43,7 @@ class Bites:ViewModel(){
     var epoch by mutableIntStateOf(0)
     var error by mutableStateOf("")
     var message by mutableStateOf("")
+    var signout by mutableStateOf("")
     var failed by mutableStateOf(false)
     var cfg by mutableStateOf(J())
     var me by mutableStateOf(J())
@@ -59,6 +60,11 @@ class Bites:ViewModel(){
     fun scroll()=positions.getOrPut(route){ScrollState(0)}
     var undoId by mutableStateOf("")
     var uncertain by mutableStateOf<Write?>(null)
+    var discovery by mutableStateOf(DiscoveryState())
+    var chosen by mutableStateOf<J?>(null)
+    val places get()=cfg.strings("places")
+    fun placesFor(campus:String)=cfg.o("placesByCampus").strings(campus)
+    fun clearChoice(){chosen=null}
     private var returning=false
     private var autoPeriod=true
 
@@ -89,6 +95,7 @@ class Bites:ViewModel(){
     fun auth(register:Boolean=false){
         if(busy)return
         error=""
+        signout=""
         gate=if(register) Gate.Register else Gate.Login
     }
     fun cancel(){
@@ -105,9 +112,11 @@ class Bites:ViewModel(){
         returning=false
         pending=null
         autoPeriod=true
+        clearChoice()
+        discovery=DiscoveryState()
         failed=false
         cfg=J();me=J();f=MealScope();rank=J();menu=emptyList();comparison=J()
-        message="";error="";undoId="";uncertain=null
+        signout="";message="";error="";undoId="";uncertain=null
         stack=listOf(Target(Route.Home))
         positions.clear()
         gate=Gate.Welcome
@@ -117,12 +126,27 @@ class Bites:ViewModel(){
     fun logout(){
         val key=session
         reset()
-        if(key!=null) viewModelScope.launch(Dispatchers.IO){runCatching{CloudApi.call("/v1/logout",J(),key)}}
+        if(key!=null) {
+            signout="已清除当前会话，正在通知服务端"
+            val ticket=epoch
+            viewModelScope.launch {
+                val sent=withContext(Dispatchers.IO){runCatching{CloudApi.call("/v1/logout",J(),key)}.isSuccess}
+                if(ticket==epoch && gate==Gate.Welcome)
+                    signout=if(sent)"已安全退出" else "已退出，服务端暂未确认撤销"
+            }
+        }
     }
     private fun accept(p:Snapshot){
         if(p.scope.campus!=f.campus || p.scope.day!=f.day || p.scope.period!=f.period){
             positions.clear()
+            clearChoice()
+            discovery=DiscoveryState()
             comparison=J()
+        }
+        chosen?.let{old->
+            if(old.id() in p.me.strings("blocked") || p.rank.rows().none{
+                it.id()==old.id() && it.opt("revision")==old.opt("revision") && it.money()==old.money()
+            }) clearChoice()
         }
         cfg=p.cfg;me=p.me;rank=p.rank;f=p.scope;menu=p.menu
         failed=false
@@ -137,14 +161,14 @@ class Bites:ViewModel(){
             begin()
         }
     }
-    fun guest(){if(!busy)begin()}
+    fun guest(){if(!busy){signout="";begin()}}
     private fun begin(){
         gate=Gate.App
         returning=false
         val next=pending
         pending=null
         if(session==null && next?.route?.locked==true){
-            returning=true
+            returning=cfg.length()>0
             pending=next
             auth()
             return
@@ -168,7 +192,7 @@ class Bites:ViewModel(){
         CloudApi.clear()
         val key=session
         val want=f
-        val showMenu=tab==1 || route==Route.Marks
+        val showMenu=tab==1 || route==Route.Marks || route==Route.History
         val dest=target
         work({loadSnapshot(key,want,showMenu,autoPeriod)},::loadError){p->
             accept(p)
@@ -184,8 +208,34 @@ class Bites:ViewModel(){
         val manual=want.period!=f.period && want.period.isNotEmpty()
         work({loadSnapshot(key,want,showMenu)},::loadError){p->
             if(manual)autoPeriod=false
+            clearChoice()
             accept(p)
             stack=stack.take(1)
+        }
+    }
+    fun retryClock(){autoPeriod=true;refresh()}
+    fun resetScope(){change(MealScope(campus=f.campus,day=f.day,period=f.period,exclude=f.exclude))}
+    fun undoSkip(){
+        change(f.copy(skipped=f.skipped.dropLast(1),seen=emptySet(),previous="",action="rank"))
+    }
+    fun fetch(path:String,body:J?=null,done:(J)->Unit){
+        val key=session?:return
+        work({CloudApi.call(path,body,key)},done=done)
+    }
+    fun choose(item:J){
+        val c=cfg;val want=f;val key=session
+        if(uncertain!=null){error="请先核对上次提交";return}
+        work({readRank(c,want,key,item).rows().single()}){confirmed->
+            if(key==null){
+                chosen=confirmed
+                show(Target(Route.Home))
+            }else{
+                val ids=rank.rows().map{it.id()}.takeIf{item.id() in it}?:listOf(item.id())
+                val body=obj("day" to want.day,"period" to want.period,"ids" to ids,"chosen" to item.id(),
+                    "context" to want.context(c,item))
+                val payload=obj("base" to me.i("revision"),"data" to body,"requestId" to UUID.randomUUID().toString())
+                write(Write("history",payload,"",Route.Home,selection=confirmed))
+            }
         }
     }
     fun batch()=change(f.copy(action="batch",previous="",seen=f.seen+rank.rows().map{it.id()}))
@@ -229,7 +279,7 @@ class Bites:ViewModel(){
         val c=cfg
         val want=f
         val key=session
-        if(r==Route.Discover || r==Route.Marks){
+        if(r==Route.Discover || r==Route.Marks || r==Route.History){
             work({readMenu(c,want)},::loadError){menu=it;show(dest)}
         }else if(r==Route.Detail || r.needsItem){
             work({
@@ -268,16 +318,17 @@ class Bites:ViewModel(){
         save("marks",obj("offer" to item.id(),"kind" to kind,"enabled" to enable,"context" to f.context(cfg,item)),
             if(enable)"已"+label else "已取消"+label)
     }
-    fun save(resource:String,data:J,success:String,next:Route?=null){
+    fun save(resource:String,data:J,success:String,next:Route?=null,afterMeal:MealScope?=null){
         if(uncertain!=null){error="请先核对上次提交";return}
-        write(Write(resource,obj("base" to me.i("revision"),"requestId" to UUID.randomUUID().toString(),"data" to data),success,next))
+        write(Write(resource,obj("base" to me.i("revision"),"requestId" to UUID.randomUUID().toString(),"data" to data),success,next,afterMeal))
     }
     fun undo(){if(undoId.isNotEmpty())save("undo",obj("target" to undoId),"已撤销",Route.Home)}
     fun write(task:Write){
         val key=session?:return
         val id=task.payload.s("requestId")
-        val want=f
-        val catalog=tab==1 || route==Route.Marks
+        val before=f
+        val want=task.afterMeal?:before
+        val catalog=tab==1 || route==Route.Marks || route==Route.History
         val prior=me
         val verify=uncertain!=null
         work({
@@ -292,6 +343,8 @@ class Bites:ViewModel(){
                 try{receipt()}catch(v:CloudError){if(v.status==401)throw v else throw e}
             }
             require(result.s("requestId")==id && result.i("revision")>task.payload.i("base"))
+            if(result.has("currentRevision") && result.i("currentRevision")!=result.i("revision"))
+                throw CloudError(409,"changed")
             val p=try{loadSnapshot(key,want,catalog)}catch(e:CloudError){
                 if(e.status==401)throw e else throw CloudError(0,"uncertain")
             }
@@ -304,7 +357,7 @@ class Bites:ViewModel(){
             }else{
                 uncertain=null
                 if(e.status==409){
-                    work({loadSnapshot(key,want,catalog)},::loadError){p->
+                    work({loadSnapshot(key,before,catalog)},::loadError){p->
                         accept(p)
                         stack=stack.take(1)
                         val changed=listOf("profile" to "口味档案","favorites" to "收藏","blocked" to "避雷",
@@ -316,8 +369,13 @@ class Bites:ViewModel(){
         }){p->
             accept(p)
             uncertain=null
-            undoId=if(task.resource=="undo")"" else id
-            if(task.next!=null) show(Target(task.next)) else if(stack.size>1) stack=stack.dropLast(1)
+            if(task.selection!=null){
+                chosen=task.selection
+            }else undoId=if(task.resource=="undo")"" else id
+            if(task.afterMeal!=null)clearChoice()
+            if(task.next!=null){
+                if(route!=task.next)show(Target(task.next))
+            }else if(stack.size>1) stack=stack.dropLast(1)
             message=task.success
         }
     }

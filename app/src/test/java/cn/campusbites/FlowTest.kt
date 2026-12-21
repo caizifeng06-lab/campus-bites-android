@@ -30,10 +30,10 @@ class FlowTest {
         assertEquals(15,f.copy(budget=15).request().i("budget"))
     }
     @Test fun mealBoundaryDiscardsOnlyTemporaryContext(){
-        val f=MealScope("A","d","p",light=true,budget=12,skipped=listOf("a"),seen=setOf("b"))
+        val f=MealScope("A","d","p",light=true,budget=12,skipped=listOf("a"),seen=setOf("b"),exclude=setOf("x"))
         assertEquals(f,f.enter("A","d","p"))
-        assertEquals(MealScope("A","d","q"),f.enter("A","d","q"))
-        assertEquals(MealScope("A","e","p"),f.enter("A","e","p"))
+        assertEquals(MealScope("A","d","q",budget=12,light=true,exclude=setOf("x")),f.enter("A","d","q"))
+        assertEquals(MealScope("A","e","p",exclude=setOf("x")),f.enter("A","e","p"))
     }
     @Test fun versionPinsRejectMixedPagesAndMalformedData(){
         val pins=obj("catalog_version" to 1,"media_version" to 1,"config_version" to 1,"schema_version" to 2)

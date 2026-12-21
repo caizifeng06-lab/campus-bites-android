@@ -3,7 +3,7 @@ from contextlib import ExitStack
 import subprocess as sp,sys,os,time,traceback
 from pathlib import Path
 from client_lab import APK,CERT,OLD,sandbox,requests,PACKAGE, PASSWORD
-from verify import save,ROOT,gate
+from verify import save,ROOT,gate,Blocked
 from lab import devices,adb,create_tls,avd_name
 from device_ui import UI
 
@@ -17,6 +17,7 @@ def check(key,out,ids,dev=False):
     mapping=dict(ENTRY=entry_ui.entry,GUEST=entry_ui.guest,UPGRADE=storage_ui.upgrade,NODISK=storage_ui.nodisk)
     out.mkdir(exist_ok=True,parents=True)
     print(key,'start',time.ctime(),flush=True)
+    digest=gate.digest(APK)
     with sandbox(ids) as (db,url,proxy,clock), ExitStack() as stack:
         clients=[stack.enter_context(UI(i,out)) for i in ids]
         for serial in ids:
@@ -31,13 +32,25 @@ def check(key,out,ids,dev=False):
                 import journeys
                 result=getattr(journeys,key.lower())(clients,db,proxy,clock)
             assert result and isinstance(result,dict)
+            assert gate.digest(APK)==digest
+            for ui in clients:
+                assert storage_ui.installed(ui,APK)==digest
+            screenshots=[p for p in out.glob("*.png") if p.stat().st_size>1000]
+            if not dev:
+                assert screenshots, 'Android journey had no screenshot'
+            if key=="UI":
+                assert len(screenshots)>=54 and result["matrix"]==9
+            if key=="GUEST":
+                assert len(result["restrictedLinks"])==19 and result["staleWrites"]==0
+            if key=="RECORD":
+                assert len(result["cases"])==8
         except Exception:
             for ui in clients:
                 try:
                     tree=ui.nodes()
                     print([n['text'] for n in tree if n['editable']!='true' and n['password']!='true'
                            and n['text'] and PASSWORD not in n['text']][:28])
-                    if tree and not any(n['editable']=='true' for n in tree):
+                    if tree and not any(n['password']=='true' or n['text'] in ('登录食间','注册食间') for n in tree) and key not in ('ENTRY','GUEST','NODISK'):
                         ui.shot('failure-'+ui.serial)
                 except Exception:
                     pass
@@ -46,7 +59,7 @@ def check(key,out,ids,dev=False):
         finally:
             save(out/'http.json',requests)
         save(out/'details.json',result)
-        observed=f'{key} · API 35 · {len(requests)} HTTP exchanges · '+', '.join(result)
+        observed=f'{key} · API 35 · {len(requests)} 次 HTTPS 请求 · {len(screenshots)} 张实机截图 · '+', '.join(result)
         save(out/'result.json',dict(id=key,observed=observed,count=1,skipped=0,devices=ids,endpoint=url,apk=gate.digest(APK)))
         print(observed,flush=True)
 
@@ -65,6 +78,10 @@ if __name__=='__main__':
                 traceback.print_exc()
                 failures+=1
         sys.exit(failures)
-    build()
-    with devices(out/'emulator.log',2 if key in ('PAIR','FAULT') else 1) as serials:
-        check(key,out,serials)
+    try:
+        build()
+        with devices(out/'emulator.log',2 if key in ('PAIR','FAULT') else 1) as serials:
+            check(key,out,serials)
+    except Blocked as error:
+        print(error,file=sys.stderr)
+        sys.exit(75)
