@@ -1,5 +1,6 @@
 """Isolated acceptance infrastructure. No production URL, DB, emulator or shared AVD."""
 from contextlib import contextmanager, ExitStack
+from dataclasses import dataclass
 import hashlib
 import os
 from pathlib import Path
@@ -14,6 +15,32 @@ import time
 from wsgiref.simple_server import make_server, WSGIServer, WSGIRequestHandler
 
 from verify import Blocked, guard, isolated, pair
+
+
+@dataclass(frozen=True)
+class Screen:
+    """Portrait pixels, Android display density and system type scale."""
+    width: int = 780
+    height: int = 1688
+    dpi: int = 320
+    font_scale: float = 1.0
+
+    def __post_init__(self):
+        if not all(type(v) is int and v > 0 for v in (self.width,self.height,self.dpi)):
+            raise ValueError('invalid screen size or density')
+        if not 0.5 <= self.font_scale <= 3.0:
+            raise ValueError('invalid font scale')
+
+
+PRIMARY = Screen(1440,3200,560)
+
+
+def read_screen(serial):
+    """wm prints the physical size first and an optional active override last."""
+    size = adb(serial,'shell','wm','size').split()[-1]
+    dpi = adb(serial,'shell','wm','density').split()[-1]
+    scale = adb(serial,'shell','settings','get','system','font_scale')
+    return Screen(*map(int,size.split('x')),int(dpi),float(scale))
 
 
 def create_tls(directory):
@@ -88,7 +115,9 @@ def avd_name(serial):
 
 
 @contextmanager
-def device(sdk, home, port, log, visible=False):
+def device(sdk, home, port, log, visible=False, screen=Screen()):
+    if port not in (5582,5584):
+        raise Blocked('unmanaged emulator port')
     serial = 'emulator-'+str(port)
     if serial in sp.check_output(['adb','devices']).decode():
         raise Blocked(f'{serial} is in use, refusing to touch it')
@@ -98,7 +127,8 @@ def device(sdk, home, port, log, visible=False):
     sp.run([manager,'create','avd','-n',name,'-k','system-images;android-35;default;x86_64'],
            input=b'no\n',env=env,stdout=log,stderr=log,check=True,timeout=90)
     with (home/(name+'.avd')/'config.ini').open('a',encoding='utf-8') as config:
-        config.write('\nhw.lcd.width=780\nhw.lcd.height=1688\nhw.lcd.density=320\n'
+        config.write(f'\nhw.lcd.width={screen.width}\nhw.lcd.height={screen.height}\n'
+                     f'hw.lcd.density={screen.dpi}\n'
                      'hw.keyboard=yes\nhw.mainKeys=no\nhw.audioInput=no\n')
     args = [sdk/'emulator/emulator.exe','-avd',name,'-port',str(port),'-no-window','-no-audio',
             '-no-snapshot','-no-boot-anim','-gpu','swiftshader_indirect','-memory','1536',
@@ -118,7 +148,11 @@ def device(sdk, home, port, log, visible=False):
             raise Blocked(f'AVD {name} boot timeout')
         for k in ('window_animation_scale','transition_animation_scale','animator_duration_scale'):
             adb(serial,'shell','settings','put','global',k,'0')
+        adb(serial,'shell','settings','put','system','font_scale',str(screen.font_scale))
         adb(serial,'shell','input','keyevent','82')
+        actual = read_screen(serial)
+        if actual != screen:
+            raise Blocked(f'expected {screen}, device reports {actual}')
         yield serial
     finally:
         if avd_name(serial) == name:
@@ -131,12 +165,16 @@ def device(sdk, home, port, log, visible=False):
 
 
 @contextmanager
-def devices(logfile, count=2,visible=False):
+def devices(logfile, count=2,visible=False, *, screen=Screen(), second=None):
+    """Provide temporary test AVDs. Existing regressions keep their 390 dp layout."""
     guard(os.environ)
+    if count not in (1,2) or (count == 1 and second is not None):
+        raise ValueError('expected one screen or a pair')
     sdk = Path(os.environ['ANDROID_HOME'])
     with tempfile.TemporaryDirectory(dir=sdk.parent,prefix='cb050-avd-') as temp, \
             logfile.open('wb') as log, ExitStack() as stack:
-        ids = [stack.enter_context(device(sdk,Path(temp),port,log,visible)) for port in (5582,5584)[:count]]
+        ids = [stack.enter_context(device(sdk,Path(temp),port,log,visible,preset))
+               for port,preset in ((5582,screen),(5584,second or screen))[:count]]
         if count == 2:
             pair(ids)
         yield ids

@@ -100,6 +100,10 @@ fun AppRoot(b:Bites){
         }
         return
     }
+    if(b.onboarding){
+        FirstProfile(b.cfg,b.busy,b.error,b.uncertain?.let{task->{b.write(task)}},b::finishProfile)
+        return
+    }
     LaunchedEffect(b.cfg,b.menu){
         val snapshot=b.cfg
         val delay=refreshAfter(snapshot,b.rank.rows()+b.menu)

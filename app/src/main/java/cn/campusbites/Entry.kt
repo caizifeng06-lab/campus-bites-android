@@ -21,11 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -36,80 +32,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 @Composable
-private fun RiceBowl(modifier: Modifier) {
-    Canvas(modifier) {
-        val factor = minOf(size.width / 264f, size.height / 172f)
-        withTransform({
-            translate((size.width - 264f * factor) / 2, (size.height - 172f * factor) / 2)
-            scale(factor, factor, Offset.Zero)
-        }) {
-            val wood = Color(0xFFA15D2C)
-            val leaf = Color(0xFF4B9D6B)
-            val pale = Color(0xFFAACFBC)
-            drawOval(Color(0xFFD0E9DB), Offset(43f, 144f), Size(165f, 14f))
-            for (x in listOf(84f, 124f)) {
-                drawPath(Path().apply {
-                    moveTo(x, 33f)
-                    cubicTo(x-15, 23f, x+8, 19f, x, 8f)
-                }, Color(0xFF74AA90), style = Stroke(4f, cap = StrokeCap.Round))
-            }
-            drawLine(wood, Offset(159f, 92f), Offset(223f, 15f), 7f, StrokeCap.Round)
-            drawLine(wood, Offset(170f, 96f), Offset(246f, 35f), 7f, StrokeCap.Round)
-            val rice = Path().apply {
-                moveTo(40f, 86f)
-                cubicTo(41f, 62f, 59f, 48f, 85f, 51f)
-                cubicTo(104f, 32f, 139f, 28f, 157f, 47f)
-                cubicTo(188f, 40f, 203f, 66f, 208f, 86f)
-                close()
-            }
-            drawPath(rice, Color.White)
-            drawPath(rice, pale, style = Stroke(2f))
-            drawCircle(leaf, 21f, Offset(161f, 70f))
-            drawCircle(Color(0xFF78B858), 21f, Offset(182f, 55f))
-            drawCircle(Color(0xFF479666), 17f, Offset(194f, 73f))
-            drawPath(Path().apply {
-                moveTo(54f, 83f)
-                cubicTo(55f, 51f, 89f, 42f, 113f, 53f)
-                cubicTo(145f, 39f, 163f, 64f, 140f, 84f)
-                close()
-            }, Color(0xFFFFD16A))
-            drawCircle(Color(0xFFEE802D), 14f, Offset(103f, 66f))
-            drawCircle(Color(0xFFFFAF54), 4f, Offset(99f, 61f))
-            drawPath(Path().apply {
-                moveTo(27f, 82f)
-                lineTo(223f, 82f)
-                quadraticTo(208f, 127f, 153f, 140f)
-                lineTo(150f, 148f)
-                lineTo(100f, 148f)
-                lineTo(97f, 140f)
-                quadraticTo(43f, 127f, 27f, 82f)
-                close()
-            }, Jade)
-            drawLine(Color(0xFFA7D9BE), Offset(44f, 96f), Offset(206f, 96f), 3f, StrokeCap.Round)
-        }
-    }
-}
-
-@Composable
 fun Welcome(login: () -> Unit, register: () -> Unit, guest: () -> Unit,signout:String="") {
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.TopCenter) {
         val height = maxHeight
         val compact = height < 570.dp || LocalDensity.current.fontScale >= 1.5f
-        val art = when {
-            compact && height < 530.dp -> 0.dp
-            compact -> 78.dp
-            height < 710.dp -> 132.dp
-            else -> 198.dp
-        }
         Column(
             Modifier.widthIn(max = 470.dp).fillMaxWidth().verticalScroll(remember { ScrollState(0) })
                 .heightIn(min = height).padding(horizontal = 24.dp, vertical = if (compact) 8.dp else 24.dp),
             verticalArrangement = Arrangement.Center
         ) {
-            if (art > 0.dp) {
-                RiceBowl(Modifier.fillMaxWidth().height(art).background(Mint, RoundedCornerShape(24.dp))
-                    .padding(vertical = if (compact) 6.dp else 18.dp))
-                Spacer(Modifier.height(if (compact) 8.dp else 28.dp))
+            if(!compact) {
+                Icon(Icons.Outlined.RamenDining,null,Modifier.size(42.dp),tint=Jade)
+                Spacer(Modifier.height(18.dp))
             }
             Text("食间", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
             Spacer(Modifier.height(6.dp))
@@ -140,14 +74,14 @@ private fun Credential(
     val stroke = when {
         invalid -> MaterialTheme.colorScheme.error
         focused -> Jade
-        else -> Color(0xFFC6D7CF)
+        else -> Color(0xFFCEC5C2)
     }
     val shape = RoundedCornerShape(14.dp)
     Text(title, Modifier.clearAndSetSemantics { }, style = MaterialTheme.typography.titleSmall)
     Spacer(Modifier.height(6.dp))
     Row(
         Modifier.fillMaxWidth().border(if (focused) 2.dp else 1.dp, stroke, shape)
-            .background(Color(0xFFFAFCFB), shape).padding(horizontal = 12.dp),
+            .background(Color(0xFFFBFAF9), shape).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         BasicTextField(

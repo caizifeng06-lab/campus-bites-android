@@ -52,6 +52,12 @@ def _request(conn, state, body, *, require_version=False):
         value = body.get(key, False)
         _check(type(value) is bool)
         effective[key] = value
+    # A temporary request can add restrictions but never relax the profile.
+    # The old spice preference still affects ranking only.
+    strict_profile = profile.get("strictNoSpice", False)
+    _check(type(strict_profile) is bool, "bad_restriction")
+    effective["strictSource"] = "profile" if strict_profile else "meal" if effective["strict"] else "default"
+    effective["strict"] = strict_profile or effective["strict"]
     if effective["yesterday"] and state is None:
         raise Problem(401, "login_required")
     if "budget" in body:
@@ -79,7 +85,11 @@ def _request(conn, state, body, *, require_version=False):
         if previous not in skipped:
             skipped.append(previous)
     effective.update(budget=budget, budgetSource=source, place=place, exclude=temporary,
-                     avoids=avoids, skipped=skipped, seen=seen)
+                     avoids=avoids, skipped=skipped, seen=seen,
+                     profileAvoids=profile.get("avoids", []), profileLikes=profile.get("likes", []),
+                     profileSpice=profile.get("spice", ""),
+                     lessOilSources=[m["id"] for m in (state or {}).get("meals", [])
+                                     if m.get("action") == "以后少油" and m.get("id")])
     return cfg, meta, effective
 
 

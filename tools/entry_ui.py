@@ -106,6 +106,9 @@ def entry(ui, db, apk, old):
     # Use a new synthetic identity. Verify the successful response against the isolated DB.
     user = "entry_" + secrets.token_hex(4)
     fresh = _submit(ui, user, register=True)
+    ui.wait("先认识一下你的口味", timeout=20)
+    ui.shot("entry-first-profile")
+    ui.tap("跳过",exact=True)
     ui.wait("本餐条件", timeout=20)
     registered_status = _wait_call(fresh, "/v1/register", 200)["status"]
     with closing(server.connect(db)) as conn:
@@ -300,6 +303,9 @@ def guest(ui, db, apk, old):
     ui.wait("登录后继续我的", exact=True)
     account = "return_" + secrets.token_hex(4)
     sign = _submit(ui, account, register=True)
+    ui.wait("先认识一下你的口味", timeout=20)
+    assert account not in _visible(ui)
+    ui.tap("跳过",exact=True)
     ui.wait(account, timeout=20)
     _wait_call(sign, "/v1/register", 200)
     assert not _favorites(db, account)

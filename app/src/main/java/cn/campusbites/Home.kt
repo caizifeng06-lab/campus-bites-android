@@ -108,7 +108,7 @@ private fun Conditions(b: Bites, edit: () -> Unit) {
     val fixed = b.me.o("profile").strings("avoids")
     val extra = buildList {
         if (f.light) add("清淡")
-        if (f.strict) add("仅确认不辣")
+        if (effective.s("strictSource")=="profile") add("档案 · 完全不吃辣") else if (f.strict) add("仅确认不辣")
         if (f.yesterday) add("排除昨天已吃")
         if (f.exclude.isNotEmpty()) add("避" + f.exclude.joinToString("、"))
     }

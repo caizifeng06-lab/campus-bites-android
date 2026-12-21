@@ -80,8 +80,8 @@ fun readMe(session:String):J=CloudApi.call("/v2/me",null,session).also{
     it.getJSONObject("profile")
 }
 
-fun loadSnapshot(session:String?,want:MealScope,catalog:Boolean,followClock:Boolean=false):Snapshot {
-    val me=session?.let(::readMe)?:J()
+fun loadSnapshot(session:String?,want:MealScope,catalog:Boolean,followClock:Boolean=false,identity:J?=null):Snapshot {
+    val me=identity?:session?.let(::readMe)?:J()
     val campus=want.campus.ifEmpty{me.o("profile").s("campus")}.ifEmpty{bootstrap("").strings("campuses").first()}
     val cfg=bootstrap(campus)
     val period=if(want.period.isEmpty() || followClock)cfg.s("currentPeriod").ifEmpty{cfg.strings("periods").first()} else want.period

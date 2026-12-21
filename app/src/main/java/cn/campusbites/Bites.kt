@@ -69,6 +69,13 @@ class Bites:ViewModel(){
     fun placesFor(campus:String)=cfg.o("placesByCampus").strings(campus)
     fun clearChoice(){chosen=null}
     private var returning=false
+    private var entering=false
+    private var registered=false
+    var onboarding by mutableStateOf(false)
+        private set
+    // Never use a suspended scope until the service has identified the same account.
+    private data class Resume(val owner:String,val scope:MealScope,val target:Target,val choice:J?,val receipt:Write?)
+    private var interrupted:Resume?=null
     private var autoPeriod=true
 
     private fun <T> work(run:()->T,fail:(CloudError)->Unit={error=it.messageForUi()},done:(T)->Unit){
@@ -87,7 +94,9 @@ class Bites:ViewModel(){
                 busy=false
                 val e=ex as? CloudError?:CloudError(0,"invalid_response")
                 if(e.status==401 && session!=null){
+                    val resume=if(member) Resume(me.s("uid"),f,target,chosen,uncertain) else null
                     reset()
+                    interrupted=resume
                     gate=Gate.Login
                     error="会话已过期，请重新登录"
                 }else fail(e)
@@ -103,6 +112,7 @@ class Bites:ViewModel(){
     }
     fun cancel(){
         if(busy){ sequence++;busy=false }
+        interrupted=null
         gate=if(returning) Gate.App else Gate.Welcome
         returning=false
         pending=null
@@ -113,6 +123,10 @@ class Bites:ViewModel(){
         busy=false
         session=null
         configRevisions.clear()
+        interrupted=null
+        entering=false
+        registered=false
+        onboarding=false
         returning=false
         pending=null
         autoPeriod=true
@@ -166,12 +180,15 @@ class Bites:ViewModel(){
         failed=false
     }
     fun submit(user:String,password:String){
-        val endpoint=if(gate==Gate.Register)"/v1/register" else "/v1/login"
+        val newAccount=gate==Gate.Register
+        val endpoint=if(newAccount)"/v1/register" else "/v1/login"
         work({
             val res=CloudApi.call(endpoint,obj("user" to user.trim(),"password" to password))
             res.getString("token").also{require(it.isNotBlank())}
         }){token->
             session=token
+            registered=newAccount
+            CloudApi.clear()
             begin()
         }
     }
@@ -180,7 +197,6 @@ class Bites:ViewModel(){
         gate=Gate.App
         returning=false
         val next=pending
-        pending=null
         if(session==null && next?.route?.locked==true){
             returning=cfg.length()>0
             pending=next
@@ -190,11 +206,37 @@ class Bites:ViewModel(){
         val key=session
         val want=f
         val showMenu=tab==1
+        val resume=interrupted
+        entering=true
         failed=true
-        work({loadSnapshot(key,want,showMenu,autoPeriod)},::loadError){data->
+        work({
+            val identity=key?.let(::readMe)
+            val same=resume?.owner!=null && resume.owner==identity?.s("uid")
+            val desired=if(same)resume!!.scope else want
+            loadSnapshot(key,desired,showMenu,autoPeriod && !same,identity)
+        },::loadError){data->
             accept(data)
-            if(next!=null) open(next)
+            entering=false
+            interrupted=null
+            if(resume!=null && resume.owner==me.s("uid")){
+                if(f.day==resume.scope.day && f.period==resume.scope.period)
+                    chosen=rank.rows().firstOrNull{it.id()==resume.choice?.id() && it.opt("revision")==resume.choice?.opt("revision")}
+                uncertain=resume.receipt
+                pending=resume.target
+            }
+            onboarding=registered && member && me.o("profile").s("onboardingState").isEmpty()
+            registered=false
+            if(!onboarding) resumeTarget()
         }
+    }
+    private fun resumeTarget(){
+        val next=pending ?:return
+        pending=null
+        open(next)
+    }
+    fun finishProfile(patch:J){
+        if(!onboarding || busy)return
+        save("profile",patch,"",null)
     }
     private fun loadError(e:CloudError){
         CloudApi.clear()
@@ -204,6 +246,7 @@ class Bites:ViewModel(){
     }
     fun refresh(){
         if(busy)return
+        if(entering){begin();return}
         val key=session
         val want=f
         val showMenu=tab==1 || route==Route.Marks || route==Route.History
@@ -259,7 +302,10 @@ class Bites:ViewModel(){
     fun skip(item:J)=change(f.copy(action="replace",previous=item.id(),skipped=(f.skipped+item.id()).distinct()))
     fun back(){
         if(busy && gate==Gate.App)return
-        if(gate!=Gate.App)cancel()
+        if(onboarding){
+            if(uncertain==null)finishProfile(obj("onboardingState" to "skipped"))
+            else error="请先核对上次提交"
+        }else if(gate!=Gate.App)cancel()
         else if(stack.size>1){
             positions.remove(route)
             stack=stack.dropLast(1)
@@ -275,7 +321,8 @@ class Bites:ViewModel(){
         }
     }
     fun link(dest:Target){
-        if(gate==Gate.App)open(dest)
+        if(onboarding || entering) pending=dest
+        else if(gate==Gate.App)open(dest)
         else if(gate==Gate.Welcome)pending=dest
     }
     fun open(dest:Target){
@@ -344,7 +391,9 @@ class Bites:ViewModel(){
         val key=session?:return
         val id=task.payload.s("requestId")
         val before=f
-        val want=task.afterMeal?:before
+        val patch=task.payload.o("data")
+        val changeCampus=task.resource=="profile" && patch.s("campus").isNotBlank() && patch.s("campus")!=before.campus
+        val want=task.afterMeal?:if(changeCampus) before.enter(patch.s("campus"),before.day,before.period) else before
         val catalog=tab==1 || route==Route.Marks || route==Route.History
         val prior=me
         val verify=uncertain!=null
@@ -389,6 +438,12 @@ class Bites:ViewModel(){
         }){p->
             accept(p)
             uncertain=null
+            if(onboarding && task.resource=="profile"){
+                onboarding=false
+                if(patch.s("onboardingState")=="completed")undoId=id
+                resumeTarget()
+                return@work
+            }
             if(task.selection!=null){
                 chosen=task.selection
             }else undoId=if(task.resource=="undo")"" else id

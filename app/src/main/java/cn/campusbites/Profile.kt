@@ -107,18 +107,22 @@ fun Profile(b: Bites) {
     var avoids by remember(original) { mutableStateOf(original.strings("avoids").toSet()) }
     var spice by remember(original) { mutableStateOf(original.s("spice")) }
 
+    var strict by remember(original) { mutableStateOf(original.optBoolean("strictNoSpice")) }
+    var clear by remember(original) { mutableStateOf(false) }
     val patch = J().apply {
+        if (strict != original.optBoolean("strictNoSpice")) put("strictNoSpice", strict)
         if (campus != original.s("campus")) put("campus", campus)
         if (place != original.s("place")) put("place", place)
         if (amount != original.s("budget")) put("budget", amount.toIntOrNull() ?: J.NULL)
         if (likes != original.strings("likes").toSet()) put("likes", A(likes))
         if (avoids != original.strings("avoids").toSet()) put("avoids", A(avoids))
         if (spice != original.s("spice")) put("spice", spice)
+        if (length()>0) put("onboardingState","completed")
     }
     Column(Modifier.fillMaxSize().verticalScroll(b.scroll()).padding(horizontal = 18.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text("口味档案", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
-        Text("设置长期偏好。本餐已单独设置的预算和条件会保留。", color = Muted,
+        Text("以下为自填档案。本餐单独设置的预算和条件会保留。", color = Muted,
             style = MaterialTheme.typography.bodyMedium)
         ChoiceLabel("常去校区")
         ChoiceGroup {
@@ -141,11 +145,13 @@ fun Profile(b: Bites) {
                 ChoicePill(label, label in likes) { likes = likes.toggleChoice(label) }
             }
         }
-        ChoiceLabel("辣度偏好", "仅影响排序。要严格排除辣味，请在本餐条件中设置。")
+        ChoiceLabel("辣度偏好", "少吃辣只影响排序。完全不吃辣会排除未确认不辣的菜。")
         ChoiceGroup {
             (listOf("") + cfg.strings("spice")).forEach { label ->
-                ChoicePill(if(label=="不辣")"尽量不辣" else label.ifEmpty { "都可以" }, label == spice) { spice = label }
+                ChoicePill(if(label=="不辣")"尽量不辣" else label.ifEmpty { "都可以" }, label == spice && !strict) { spice = label; strict=false }
             }
+            if ("不辣" in cfg.strings("tags") || strict)
+                ChoicePill("完全不吃辣",strict) { strict=!strict;spice="" }
         }
         ChoiceLabel("长期忌口", "会排除含这些食材或配料未知的菜。"+cfg.s("ingredientHint"))
         ChoiceGroup {
@@ -159,6 +165,16 @@ fun Profile(b: Bites) {
         Primary("保存档案", Modifier.fillMaxWidth().padding(vertical = 12.dp),
             enabled = !b.busy && patch.length() > 0 && validAmount(amount)) {
             b.save("profile", patch, "档案已保存", Route.Home)
+        }
+        if(!clear) TextButton({clear=true},enabled=!b.busy){Text("清除自填档案")}
+        else {
+            Text("仅清除自填偏好和忌口，保留就餐记录及已确认的反馈。")
+            Secondary("确认清除",enabled=!b.busy){
+                b.save("profile",obj("campus" to "","place" to "","budget" to null,
+                    "likes" to emptyList<String>(),"avoids" to emptyList<String>(),
+                    "spice" to "","strictNoSpice" to false,"onboardingState" to "skipped"),"自填档案已清除",Route.Home)
+            }
+            TextButton({clear=false}){Text("取消")}
         }
         val feedback = b.me.rows("meals").filter { it.s("action").isNotEmpty() && it.s("action") != "仅记录" }
         val suggestion = b.rank.o("feedbackSuggestion")

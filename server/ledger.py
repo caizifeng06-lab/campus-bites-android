@@ -53,6 +53,8 @@ CREATE TABLE IF NOT EXISTS ledger_changes(
 CREATE INDEX IF NOT EXISTS ledger_versions ON ledger_changes(uid,area,field,revision);
 """
 PROFILE = ("campus","place","budget","likes","avoids","spice")
+# Explicit v2 choices only. v1 imports keep their exact six-field readback.
+PROFILE_DEFAULTS = dict(onboardingState="", strictNoSpice=False)
 FEEDBACK = ("rating","note","action","comment")
 RESOURCES = ("profile","marks","meals","feedback","history")
 REQUEST = re.compile(r"[A-Za-z0-9_-]{16,64}")
@@ -91,6 +93,13 @@ def state(conn, uid):
                             WHERE uid=? ORDER BY at DESC,rowid""", (uid,)):
         result["history"].append(dict(row, ids=json.loads(row["ids"])))
     return result
+
+
+def personal_state(conn, uid):
+    """Project missing fields without writing preferences on login or cancel."""
+    personal = state(conn, uid)
+    personal["profile"] = PROFILE_DEFAULTS | personal["profile"]
+    return personal
 
 
 def feedback_of(m):
@@ -180,9 +189,13 @@ def check_feedback(cfg, meal):
     meal["comment"] = store.field(meal["comment"],120,True)
 
 
-def profile_patch(conn, old, data):
-    need(not data.keys()-set(PROFILE))
+def profile_patch(conn, old, data, *, undo=False):
+    need(not data.keys()-set(PROFILE)-PROFILE_DEFAULTS.keys())
     profile = old | data
+    if "onboardingState" in data:
+        choices = ("skipped", "completed", "") if undo else ("skipped", "completed")
+        need(data["onboardingState"] in choices, "bad_onboarding_state")
+    need(type(profile["strictNoSpice"]) is bool, "bad_restriction")
     site = profile["campus"]
     need(site=="" or site in policy.get(conn)["campuses"],"bad_campus")
     cfg = policy.get(conn,site or None)
@@ -337,7 +350,7 @@ def undo_patch(conn, uid, data, personal):
     if not changes:
         raise Problem(409,"undo_conflict",revision=personal["revision"])
     if record["resource"]=="profile":
-        profile_patch(conn, personal["profile"], {k:v for _,k,v in changes})
+        profile_patch(conn, personal["profile"], {k:v for _,k,v in changes}, undo=True)
     return changes,dict(target=data["target"],resource=record["resource"])
 
 
@@ -346,6 +359,8 @@ def receipt(row, head):
                   at=row["at"],replay=True,currentRevision=head)
     if row["revision"] == head:
         result["result"] = json.loads(row["result"])
+        if row["resource"] == "profile":
+            result["result"] = PROFILE_DEFAULTS | result["result"]
     return result
 
 
@@ -366,7 +381,7 @@ def mutate(conn, uid, area, body):
     if base!=head:
         raise Problem(409,"changed",revision=head)
     now = policy.now()*1000
-    personal = state(conn,uid)
+    personal = personal_state(conn,uid)
     if area=="undo":
         changes,result = undo_patch(conn,uid,data,personal)
     else:
@@ -447,7 +462,7 @@ def handle(conn,user,method,path,body,query=""):
         if not row:
             raise Problem(404,"unknown_request")
         return receipt(row,revision(conn,uid))
-    personal = state(conn,uid)
+    personal = personal_state(conn,uid)
     if not area:
         return personal
     result = dict(revision=personal["revision"])

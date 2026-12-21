@@ -57,6 +57,7 @@ class UI:
     """Use as a context manager. Only reads cn.campusbites, no field payloads on the command line."""
     def __init__(self,serial,out):
         self.serial = serial
+        self.actions = {}
         self.out = Path(out)
         self.out.mkdir(exist_ok=True,parents=True)
         self.proc = self.port = self.sock = self.stream = None
@@ -166,6 +167,7 @@ class UI:
 
     def tap_xy(self,x,y):
         self._rpc('gesture',x=int(x),y=int(y),endX=int(x),endY=int(y),steps=0)
+        self.actions['tap'] = self.actions.get('tap',0)+1
         time.sleep(.15)
 
     def field(self,index,text):
@@ -191,10 +193,12 @@ class UI:
     def back(self):
         if not self._rpc('back'):
             raise RuntimeError('back action rejected')
+        self.actions['back'] = self.actions.get('back',0)+1
         time.sleep(.2)
 
     def swipe(self,x,y,end_x,end_y):
         self._rpc('gesture',x=int(x),y=int(y),endX=int(end_x),endY=int(end_y),steps=14)
+        self.actions['swipe'] = self.actions.get('swipe',0)+1
         time.sleep(.3)
 
     def scroll(self,reverse=False):

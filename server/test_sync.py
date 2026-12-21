@@ -91,6 +91,41 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.send("GET","/v2/me",token=b)["profile"]["budget"],13)
         self.assertEqual(self.send("GET","/v2/me/requests/"+req["requestId"],token=b)["revision"],1)
 
+    def test_onboarding_cancel_skip_relogin_and_undo(self):
+        a = self.account("intro")["token"]
+        url = "/v2/me/profile"
+        untouched = self.send("GET", url, token=a)
+        empty = untouched["profile"]
+        self.assertEqual(untouched["revision"], 0)
+        self.assertEqual((empty.get("onboardingState"), empty.get("strictNoSpice")), ("", False))
+        self.assertEqual((empty["likes"], empty["spice"], empty["avoids"]), ([], "", []))
+        self.send("POST", "logout", token=a)
+        b = self.account("intro", "login")["token"]
+        self.assertEqual(self.send("GET", "/v2/me", token=b)["profile"], empty)
+        skip = dict(requestId="skip_first_intro", base=0, data=dict(onboardingState="skipped"))
+        self.send("POST", url, skip, a, 401)
+        self.send("POST", url, skip, expect=401)
+        skipped = self.send("POST", url, skip, b)
+        self.assertEqual(skipped["result"], dict(empty, onboardingState="skipped"))
+        self.assertTrue(self.send("POST", url, skip, b)["replay"])
+        c = self.account("intro", "login")["token"]
+        self.assertEqual(self.send("GET", url, token=c)["profile"], skipped["result"])
+        ready = dict(requestId="save_first_intro", base=1, data=dict(onboardingState="completed",
+                     budget=17, likes=["清淡"], avoids=["花生"], strictNoSpice=True))
+        result = self.send("POST", url, ready, c)
+        self.assertEqual(self.send("GET", url, token=b)["profile"], dict(empty, **ready["data"]))
+        self.send("POST", url, skip, b, 409)
+        clear = dict(requestId="clear_first_intro", base=2, data=skipped["result"])
+        self.assertEqual(self.send("POST", url, clear, b)["result"], skipped["result"])
+        self.send("POST", url, ready, c, 409)
+        undo = dict(requestId="undo_clear_intro", base=3, data=dict(target=clear["requestId"]))
+        self.assertEqual(self.send("POST", "/v2/me/undo", undo, c)["revision"], 4)
+        d = self.account("intro", "login")["token"]
+        self.assertEqual(self.send("GET", "/v2/me", token=d)["profile"], result["result"])
+        other = self.account("other_intro")["token"]
+        self.assertEqual(self.send("GET", url, token=other)["profile"], empty)
+        self.send("GET", "/v2/me/requests/"+ready["requestId"], token=other, expect=404)
+
     def test_restore_after_delete_never_resurrects(self):
         a = self.account("echo")["token"]
         req = dict(base=0,requestId="c"*32,data=dict(name="面",day="2025-01-01",period="午餐",source="手填"))

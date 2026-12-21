@@ -63,6 +63,24 @@ class Ledger(unittest.TestCase):
         self.post("profile", dict(budget=None))
         self.assertIsNone(self.get()["profile"]["budget"])
 
+    def test_onboarding_defaults_sparse_undo_and_old_profile_writes(self):
+        self.post("profile", dict(spice="不辣"))
+        old = self.get()["profile"]
+        self.assertIs(old.get("strictNoSpice"), False)
+        self.assertEqual(old.get("onboardingState"), "")
+        for invalid in [dict(strictNoSpice=value) for value in (0, 1, None, "true")] + [
+                dict(onboardingState=value) for value in ("", "finished", True, None)]:
+            self.denied(400, self.post, "profile", invalid)
+        first = self.post("profile", dict(strictNoSpice=True, onboardingState="completed"))
+        self.post("profile", dict(budget=11, spice=""))
+        self.assertTrue(self.get()["profile"]["strictNoSpice"])
+        self.post("undo", dict(target=first["requestId"]))
+        self.assertEqual(self.get()["profile"], dict(old, budget=11, spice=""))
+        repeat = self.post("profile", dict(strictNoSpice=True, onboardingState="completed"))
+        self.post("profile", dict(strictNoSpice=False))
+        self.denied(409, self.post, "undo", dict(target=repeat["requestId"]))
+        self.assertEqual(self.get()["profile"]["onboardingState"], "completed")
+
     def test_dropped_reply_and_deletion_prevent_replay(self):
         key = uuid.uuid4().hex
         first = self.post("meals", self.manual,key,0)
