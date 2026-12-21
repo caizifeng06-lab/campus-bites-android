@@ -34,3 +34,8 @@ US09-02 切换账号后无上次输入，第二人账本未变。
 US09-03 写后两处过期均查原编号，只有一餐。
 US09-04 原餐变化、删除或销售失效均不自动恢复。
 US30-03 双机撤图后原图与缩略图失效，刷新后无旧请求。 ../../reviews/development-recovery.md | https://github.com/caizifeng06-lab/campus-bites-android/issues/9 | https://github.com/caizifeng06-lab/campus-bites-android/issues/39 | https://github.com/caizifeng06-lab/campus-bites-android/issues/45",分项实装不作正式验收。整库一致回退另需备份记录。,,,重新登录后复核本人、版本、供给与原始回执。旧响应不得复活已删除记录或已撤照片。,按逐项验收表补证并累计复验。
+开发批次 D12（不计正式轮次）,2026-12-22,关联提交 d114c46,维护小组与审核冲突,US05、US09,"服务 216 项、Android 71 项、Lint 通过。group02 与 change01 共 78 张原图和 31 段录像。 US05-01 建组、取消、加入、退出及重新加入均经两台手机操作。
+US05-02 作者撤回后再交，组员不可见证据。
+US05-03 11 元申请遇到 14 元新价，明确显示冲突。
+US05-04 两端都读到版本 9 的 11 元，原票仍 10 元。
+US09-03 写后丢响应按原号确认，未送达原号重交。 ../../reviews/development-groups.md | https://github.com/caizifeng06-lab/campus-bites-android/issues/5 | https://github.com/caizifeng06-lab/campus-bites-android/issues/9 | https://github.com/caizifeng06-lab/campus-bites-android/issues/46",12 元至 13 元的旧回归与正式分级复验另计。,,,学生自愿关联小组，只共享进度。审核断流先查原号，显示冲突当时的差异。,按逐项验收表补证并累计复验。

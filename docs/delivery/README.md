@@ -4,9 +4,27 @@ P0 已记录 0 轮 · P1 已记录 0 轮 · P2 已记录 0 轮
 
 这里记录分支开发进展。已实现、单测通过、真机或模拟器实测和正式验收分别记录。历史 0.5.0 的结果只作对照。各批次所列提交为功能修订，实测包摘要以对应复核记录为准。
 
-[逐项索引与执行命令](trace.md) · [128 项条件](trace.csv) · [课程验收表](../course/forms/逐项验收.csv) · [轮次](../course/forms/分级迭代.csv) · [隔离演示](demo.md) · [接口变更](api.md) · [供给与配料](supply-contract.md) · [推荐重放](rank-replay.md) · [记餐回执](receipt-api.md) · [反馈](feedback-api.md) · [会话恢复](account-recovery.md) · [跨端交接](web-api.md) · [逐项接口验收](web-api.csv) · [课程稿同步](课程稿同步.md)
+[逐项索引与执行命令](trace.md) · [128 项条件](trace.csv) · [课程验收表](../course/forms/逐项验收.csv) · [轮次](../course/forms/分级迭代.csv) · [隔离演示](demo.md) · [接口变更](api.md) · [供给与配料](supply-contract.md) · [推荐重放](rank-replay.md) · [记餐回执](receipt-api.md) · [反馈](feedback-api.md) · [会话恢复](account-recovery.md) · [维护小组](group-api.md) · [跨端交接](web-api.md) · [逐项接口验收](web-api.csv) · [课程稿同步](课程稿同步.md)
 
 实地核价与真人部分保留 FIELD_PENDING。暂缓的外部调用保留 DEFERRED_EXTERNAL。生产未发布，管理网页由独立协作者开发。
+
+## D12　维护小组与审核冲突
+
+2026-12-22 · d114c46 · US05、US09 · [#5](https://github.com/caizifeng06-lab/campus-bites-android/issues/5)、[#9](https://github.com/caizifeng06-lab/campus-bites-android/issues/9)、[#46](https://github.com/caizifeng06-lab/campus-bites-android/issues/46)
+
+学生自愿关联小组，只共享进度。审核断流先查原号，显示冲突当时的差异。
+
+服务 216 项、Android 71 项、Lint 通过。group02 与 change01 共 78 张原图和 31 段录像。
+
+US05-01 建组、取消、加入、退出及重新加入均经两台手机操作。
+US05-02 作者撤回后再交，组员不可见证据。
+US05-03 11 元申请遇到 14 元新价，明确显示冲突。
+US05-04 两端都读到版本 9 的 11 元，原票仍 10 元。
+US09-03 写后丢响应按原号确认，未送达原号重交。
+
+12 元至 13 元的旧回归与正式分级复验另计。
+
+[详细记录与证据位置](../../docs/reviews/development-groups.md)
 
 ## D11　会话恢复与账本核查
 

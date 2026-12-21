@@ -20,3 +20,16 @@
 - group01 两台手机建立午餐核价组，成员取消后再加入。关联申请后撤回，再次提交后由第三人采纳。group-ack-unread.png 至 group-ack-read.png、group-peer-leave-left.png、group-owner-leave-retained.png 可查读回。公共价 1100 分，目录版本 9。最后在 group-prices-001.mp4 第 5 秒看到减少重复的解释，刚吃过的菜排到前三以外，测试找不到菜。复验改用第二账号验证默认推荐，原账号还要验证近期降权、本餐预算与 10 元原票，暂不签收。
 - 659042208111a3aea9a52a0846606f3be38f187aa5988d3cc40567f3af42a370 的 change01/tests/change-recovery.json 首案，两次双击各只发一个 POST，损坏回执后原号查回。版本由 8 到 9，原票 10 元，比较 11 与 12 元差 1 元。见 accepted-review-outcome.png、accepted-peer-compare.png、accepted-student-original-receipt.png。未送达后查无记录，rejected-submit-retained.png 可见原输入与重新提交提示。其余结果另记。
 - 交接表 76 项，服务专项 29 项，Web 模拟和跨端全部未测。tools/test_web_contract_table.py 13 项、tools/test_group_journey.py 3 项、tools/test_change_recovery_journey.py 7 项通过。
+
+## 开发包双机复测
+
+同一隔离包 659042208111a3aea9a52a0846606f3be38f187aa5988d3cc40567f3af42a370，临时 HTTPS 服务与固定业务日。原始图、录像仅留本地。两次录制均完成，正式分级轮次尚未开始。
+
+| 证据 | 实测 |
+| --- | --- |
+| group02/tests/group.json，35 张 PNG 和 13 段录像 | 建组及确认加入，可撤回再交。非本人的小组动态无证据、编号和撤回权限。标为已读仅更新本人。退组后他人不再可见，作者仍能查本人的申请。归零后可以重入。 |
+| group-create-owned.png、group-prices-new-price.png、group-prices-original-receipt.png | 已去掉公共申请页面的私人撤销。未记餐者默认前三，原账号本餐上限 12 元筛出两道，两端目标菜同为 1100 分、版本 9。旧账 1000 分。 |
+| change01/tests/change-recovery.json，43 张 PNG 和 18 段录像 | 原价 10 元版本 8。采纳后 11 元版本 9。未送达重查 404 后按原编号重投，驳回仍 10 元版本 8。并发先改至 14 元后旧申请冲突，版本仍为 9。三案跨端校验推荐、详情、比价、原账。 |
+| rejected-student-outcome.png、conflict-review-outcome.png | 驳回显示处理理由。冲突虽为 HTTP 200，屏幕显示原 10 元、申请 11 元、冲突时 14 元，明确未采纳。 |
+
+[审核回执](https://github.com/caizifeng06-lab/campus-bites-android/issues/5#issuecomment-7922290500) · [小组复验](https://github.com/caizifeng06-lab/campus-bites-android/issues/5#issuecomment-7922399673)
