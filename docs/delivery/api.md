@@ -10,8 +10,23 @@
 |查看菜图与历史餐次|GET /v2/media/{offerId}/{revision}/{sha256}。原图与变体需逐一符合授权，客户端选足够宽的最小原有变体|媒体附 offerId、作者、来源、期限、许可。餐次读取时动态投影当前许可。所有图仅在内存中使用|撤图、过期或关闭策略后 404，保留菜名、窗口和价格。未授权图不自动换成其他照片|
 |学生投稿、撤回和举报，维护者复核|/v2/media-changes 及其详情、review、withdraw，/v2/media-missing 按校区授权。详见[媒体契约](catalog-server.md)|本人及校区授权范围内最近 200 条。提交核实供给号与修订，授权原图和小图合计不超过 1 MiB|未登录要求认证，禁止自审。拒绝授权不传图。版本冲突重新读取，不用还原旧库恢复已撤销许可|
 
+## P0 追加接口差异
+
+以下相对路径均沿用原 JSON 和本人会话约定。[逐行接口表](web-api.csv)分列版本、错误、重放和七类验收条件，[Web 交接](web-api.md)区分已测服务与未完成的浏览器联调。
+
+| 入口及提交 | 关键输入和响应 | 核对或恢复 |
+|---|---|---|
+| POST /v1/changes · `d36150a` | 价格只传元，读取 priceCents 整数分。旧端双空数组或仅回传单侧原声明不清空也不续期。显式 ingredientMode=clear 须两空数组，verify 须两数组和 ingredientProof | [配料证据](supply-contract.md)到期后不可当作确认不含。价格修订不改成交快照。异人审核 HTTP 200 也要检查 result |
+| POST /v2/media-changes/{id}/withdraw · `1d7207d` | 仅作者提交 reason。撤回成功时 state=withdrawn，withdrawn 是秒数，withdrawal 是撤回理由，explanation 是原审批意见。字段已存在，本次调整显示优先级 | 同作者同理由可重放。撤回后旧公开 URL 404，失效分页 409，清内存旧图并重读当前版本。见[双设备实测](../reviews/development-media-return.md) |
+| POST /v2/selection · `7e719a2` | [解释重放](rank-replay.md)使用相同餐境及有效条件。items 最多三项，shortReason 为短句，budgetGapCents 为剩余预算分。factors 含 source、points、withoutRank 和 promoted，近期间接变化单列 comparison | requestVersion 用于请求重放比对，不能替代三版本或供给 revision。换菜、确认与普通排序分别解释。个人 skipped 不写公共售罄 |
+| POST /v2/selection · `e10bec2` | 过滤后空结果附 trials。按预算、地点或清淡逐次只变一项。addedCount 为可新增总数，added 至多三项。原上限 12 元遇 12.01 元菜品，suggestion.priceOverCents 为 1，整元预算升至 13 元时 deltaCents 为 100 | 用户主动接受后重查。试算不放松忌口、不改档案。与本人反馈试算 /v2/preview 分开 |
+| POST /v2/selection/inspect · `e10bec2` | context 传校区、业务日、餐次和三版本，可带本餐筛选。offers 是 1–2 个互异的供给 id 与 revision 对象。按原顺序返回 matches、matchReason 和 budgetGapCents，不分页、不记餐 | 供给失效时差额为 null，超预算时为负。重复 ID 400、游客查昨天 401、供给消失 404、旧修订 409。GET /v2/compare 的 differenceCents 仍表示同规格左价减右价 |
+| POST /v2/me/meals 和 GET /v2/me/requests/{requestId} · `f414f74` | 普通记餐只传 requestId、个人 base、data.offer 与 data.context。主动粘贴新建传 source=粘贴，手填仍传手填，编辑不改来源。当前成功用 result.id 定位餐次 | 断流先查[私密回执](receipt-api.md)。旧回执不返正文，仅本人现存对应记录可附 liveMealId。刷新本人列表核对后再打开，缺定位不可猜测或重复补记 |
+
 ## 迁移与隔离核对
 
 旧库升级前核实一致副本，旧删除回执优先，残缺账本返回 503。见 [US32 恢复测试](us32-server.md)。新档案字段在原分项表保存。媒体申请及变体通过增量表安装。只在临时库重演，历史隐私、个人反馈不得直接公开。回退前保留撤权与审核事件，无法核对时关闭相关展示，先在一致副本上复验旧读者。
+
+上述追加沿用现有表与请求路径，新增只读 inspect。旧端缺少配料时效、试算、回执定位或撤回提示时，客户端应重读并保守展示。旧服务不支持粘贴来源时保留草稿，不改成手填。回退前检查已撤图片仍不可访问、历史价格不变、私人记录不经管理代理。
 
 [建档及来源](us06server.md) · [目录、照片与实测](catalog-server.md) · [控制台协作边界](../console/README.md)

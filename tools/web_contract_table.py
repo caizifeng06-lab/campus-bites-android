@@ -15,7 +15,7 @@ COLUMNS="""编号 级别 故事 Issue 任务 来源 旧约定 方法 路径 参�
 提交号 接口状态 测试命令 测试覆盖 负责端 依赖 Web接入 待接字段与操作 成功 空数据 拒绝 冲突 超时 限流 服务异常
 服务实测 Web模拟 跨端实测 实测证据""".split()
 STAGES={
-    'P0':"""HEALTH LOGIN LOGOUT BOOT CATALOG MENUS OFFER COMPARE DIRECTORY SELECT MEALS HISTORY
+    'P0':"""HEALTH LOGIN LOGOUT BOOT CATALOG MENUS OFFER COMPARE DIRECTORY SELECT TRIAL INSPECT MEALS HISTORY
     RECEIPT CHANGES DETAIL PRICE WINDOW SOLD DECIDE MEDIA GAPS SUBMIT REPORT PHOTOS PRIVATE-PHOTO
     PHOTO-REVIEW WITHDRAW""",
     'P1':"""SESSION USERS ACCESS SUMMARY HEAT QUEUE QUEUE-ONE VENUES VENUE-PREVIEW VENUE-CHANGE
@@ -26,6 +26,17 @@ STAGES={
 PROPOSALS=['#41 身份复核','#41 账号列表','#41 变更授权','#41 工作台','#42 申请分页','#42 场所层级',
            '#42 售罄','#45 图片投稿','#45 审核、举报、撤图','#57 配置与回退','#42 #58 审计与恢复']
 ISSUE=r'https://github\.com/caizifeng06-lab/campus-bites-android/issues/[1-9]\d*'
+SCENARIOS='成功 空数据 拒绝 冲突 超时 限流 服务异常'.split()
+# Samples are excerpts showing the changed behavior, not schemas for all valid responses.
+EXCERPTS={
+    'PRICE':('POST','/v1/changes','item.price item.priceCents ingredients.mode'),
+    'WITHDRAW':('POST','/v2/media-changes/{id}/withdraw','state withdrawal withdrawn explanation'),
+    'SELECT':('POST','/v2/selection','items.shortReason items.budgetGapCents items.factors requestVersion explanationVersion'),
+    'TRIAL':('POST','/v2/selection','trials.addedCount trials.deltaCents suggestion.priceOverCents'),
+    'INSPECT':('POST','/v2/selection/inspect','items.matches items.matchReason items.budgetGapCents'),
+    'MEALS':('POST','/v2/me/meals','result.id revision replay'),
+    'RECEIPT':('GET','/v2/me/requests/{requestId}','liveMealId revision currentRevision'),
+}
 
 
 def require(ok,message):
@@ -38,6 +49,23 @@ def read():
         reader=csv.DictReader(stream)
         require(reader.fieldnames==COLUMNS,'表头与接口交接要求不符')
         return list(reader)
+
+
+def validate_excerpt(row,sample):
+    key=row['编号']
+    method,path,fields=EXCERPTS[key]
+    require((row['方法'],row['路径'])==(method,path),f'{key} 方法或路径不符')
+    for field in fields.split():
+        value=sample
+        for part in field.split('.'):
+            if isinstance(value,list) and value:
+                value=value[0]
+            require(isinstance(value,dict) and part in value,f'{key} 样例缺少 {field}')
+            value=value[part]
+    if key=='RECEIPT':
+        require('result' not in sample and type(sample['currentRevision']) is int and
+                type(sample['revision']) is int and sample['currentRevision']>sample['revision'],
+                '旧回执仅可指向现存记录，不得恢复正文')
 
 
 def validate(rows):
@@ -64,6 +92,8 @@ def validate(rows):
         require(re.fullmatch('[0-9a-f]{7,40}',row['提交号']),f'{key} 提交号')
         sample=json.loads(row['返回样例'])
         require(isinstance(sample,dict) and sample,f'{key} 返回样例')
+        if key in EXCERPTS:
+            validate_excerpt(row,sample)
         require(not re.search(r'\b[A-Za-z]:[\\/]|/Users/|/home/|PRIVATE KEY|Bearer\s+\S|github_pat_|gh[pousr]_\w{20,}',
                               ' '.join(row.values())),f'{key} 需脱敏')
         require(not re.search(r'"(?:token|password|secret|credential|address|email|jpeg|uid)"\s*:',
@@ -75,7 +105,7 @@ def validate(rows):
         if row['测试命令'].startswith('python tools/web_contract_table.py'):
             require(row['测试命令']==f'python tools/web_contract_table.py --id {key}' and
                     row['服务实测']!='PASS',f'{key} 表格核对不得算服务实测')
-        if row['路径'].startswith('/v2/me/'):
+        if row['路径']=='/v2/me' or row['路径'].startswith('/v2/me/'):
             require(row['Web接入']=='禁止代理',f'{key} 管理端不得访问私人资源')
         for lane in ('服务实测','Web模拟','跨端实测'):
             require(row[lane] in ('PASS','FAIL','BLOCKED','NOT_RUN'),f'{key} {lane} 不得以外部暂缓跳过本期')
@@ -83,6 +113,8 @@ def validate(rows):
                 require(lane+'=' in row['实测证据'],f'{key} 缺独立 {lane} 证据')
         if row['接口状态']=='已验证':
             require(row['服务实测']=='PASS',f'{key} 缺服务证据')
+            require(not any(re.search('待测|未测|待验|未验|NOT_RUN|BLOCKED|FAIL',row[s]) for s in SCENARIOS),
+                    f'{key} 七类条件仍有未验证项')
             if row['级别']=='P1':
                 require(row['跨端实测']=='PASS',f'{key} 缺真联调证据')
         if row['接口状态']=='待实现':

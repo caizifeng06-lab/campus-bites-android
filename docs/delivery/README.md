@@ -4,9 +4,58 @@ P0 已记录 0 轮 · P1 已记录 0 轮 · P2 已记录 0 轮
 
 这里记录分支开发进展。已实现、单测通过、真机或模拟器实测和正式验收分别记录。历史 0.5.0 的结果只作对照。各批次所列提交为功能修订，实测包摘要以对应复核记录为准。
 
-[逐项索引与执行命令](trace.md) · [128 项条件](trace.csv) · [课程验收表](../course/forms/逐项验收.csv) · [轮次](../course/forms/分级迭代.csv) · [隔离演示](demo.md) · [接口变更](api.md) · [跨端交接](web-api.md) · [逐项接口验收](web-api.csv) · [课程稿同步](课程稿同步.md)
+[逐项索引与执行命令](trace.md) · [128 项条件](trace.csv) · [课程验收表](../course/forms/逐项验收.csv) · [轮次](../course/forms/分级迭代.csv) · [隔离演示](demo.md) · [接口变更](api.md) · [供给与配料](supply-contract.md) · [推荐重放](rank-replay.md) · [记餐回执](receipt-api.md) · [跨端交接](web-api.md) · [逐项接口验收](web-api.csv) · [课程稿同步](课程稿同步.md)
 
 实地核价与真人部分保留 FIELD_PENDING。暂缓的外部调用保留 DEFERRED_EXTERNAL。生产未发布，管理网页由独立协作者开发。
+
+## D09　一键记餐与本人回执
+
+2026-12-22 · f414f74 · US08、US09 · [#5](https://github.com/caizifeng06-lab/campus-bites-android/issues/5)、[#8](https://github.com/caizifeng06-lab/campus-bites-android/issues/8)、[#9](https://github.com/caizifeng06-lab/campus-bites-android/issues/9)、[#39](https://github.com/caizifeng06-lab/campus-bites-android/issues/39)
+
+分开选定与记餐。新账单可补反馈、撤销。校验原请求号和读回版本。
+
+服务 182 项、Android 54 项与 Lint 通过。receipt01 开发包实装 29 张图、10 段录像。
+
+US08-02 粘贴由本人主动触发，和手填区分来源。
+US08-03 已选一次点击，未请求试算或下一餐。
+US09-03 双击入一笔，断流先查原号，过期会话未写。
+
+回执版本补丁后仍须多端故障验证，正式轮次未开始。
+
+[详细记录与证据位置](../../docs/reviews/development-receipts.md)
+
+## D08　推荐依据、试算与对比
+
+2026-12-22 · e10bec2 · US02、US07、US03、US12 · [#2](https://github.com/caizifeng06-lab/campus-bites-android/issues/2)、[#3](https://github.com/caizifeng06-lab/campus-bites-android/issues/3)、[#7](https://github.com/caizifeng06-lab/campus-bites-android/issues/7)、[#12](https://github.com/caizifeng06-lab/campus-bites-android/issues/12)、[#55](https://github.com/caizifeng06-lab/campus-bites-android/issues/55)
+
+重排说明名次变化。空结果可试调一个条件。详情和比较复核匹配与规格。
+
+服务 174 项、Android 48 项与 Lint 通过。实装比较 22 次匹配核查。
+
+US02-03 重放 12 组输入、32 个展示位置，不将共同因子误报为升名原因。
+US07-03 提高 2 元可选香菇滑鸡饭。
+US03-03 保留清淡与避花生，跳过后只余 14 元候选。
+US12-02 规格不同与缺价均不出差价。
+
+PREF 长期与本餐忌口并列断言须重跑。
+
+[详细记录与证据位置](../../docs/reviews/development-reasons.md)
+
+## D07　供给与照片双机实装
+
+2026-12-22 · 1d7207d · US01、US30、US05 · [#1](https://github.com/caizifeng06-lab/campus-bites-android/issues/1)、[#5](https://github.com/caizifeng06-lab/campus-bites-android/issues/5)、[#45](https://github.com/caizifeng06-lab/campus-bites-android/issues/45)
+
+两台隔离设备分别提交、复核供给与照片。失效图片不得随旧页重新显示。
+
+supply01 共 42 张图、15 段录像。media04 共 59 张图、19 段录像。
+
+US01-03 改价保留原配料截止时间，重新供应仍需核实。
+US30-03 撤图后旧地址失效，另一端刷新去图，旧分页拒绝。
+US05-03 10 元改到 11 元、售罄再以 12 元恢复，原账 1000 分。
+
+售罄后旧提交按钮仍在，待复测。网页同库联调单列。
+
+[详细记录与证据位置](../../docs/reviews/development-supply.md)
 
 ## D06　当餐状态与配料证据
 

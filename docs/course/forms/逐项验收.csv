@@ -13,11 +13,11 @@ US06-03,P0,建立可跳过的口味档案,修改、清除和撤销后重新登�
 US06-04,P0,建立可跳过的口味档案,本餐临时选择不覆盖长期偏好，明确忌口的优先级高于推荐分数。,待下一版复验,〔开发 D02〕七菜首选由 3 变为 1，旧菜 3 写入返回 409，撤销后恢复 3。 尚待临时条件与长期档案的设备交叉验证。,〔开发 D02〕关联 6d9926b,〔开发 D02〕隔离 SQLite 与服务接口,〔开发 D02〕../../delivery/us06server.md,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/6
 US01-01,P0,查询食堂窗口和当餐菜品,隔离资料标明来源，试点另在一家核实 20–30 道菜，不冒充真实供应。,待下一版复验,〔开发 D03〕演示目录 36 条，午餐供应 30 条。545 条历史资料没有已核实当餐样本。 尚待实际食堂核价，现场部分 FIELD_PENDING。,〔开发 D03〕关联 111a740,〔开发 D03〕隔离演示与历史资料,〔开发 D03〕../../delivery/demo.md,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/1
 US01-02,P0,查询食堂窗口和当餐菜品,餐次、窗口、规格、参考价、来源和核对时间可查，同名不同窗口分别显示。,待下一版复验,〔开发 D03〕同店两窗使用相同门店号与不同窗口号。另一店另有稳定门店号。 尚待窗口与规格在手机上的完整展示。,〔开发 D03〕关联 111a740,〔开发 D03〕隔离 SQLite 与服务接口,〔开发 D03〕../../delivery/catalog-server.md,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/1
-US01-03,P0,查询食堂窗口和当餐菜品,标明价格和供应的有效期，缺失、过期或冲突显示待核实。,待下一版复验,〔开发 D03〕不一致与缺价时显示待核实。过期仅保留参考价、前次核实及到期时间。 尚待客户端逐状态核验及断网演练。 ｜ 〔开发 D06〕公开售罄后不允许旧快照记餐，重新供应要核实价格。 尚待手机端新增表单须实装复测。浏览器同库 10 元到 11 元联调属于 US31。,〔开发 D03〕关联 111a740 ｜ 〔开发 D06〕关联 f8ae721,〔开发 D03〕隔离 SQLite 与服务接口,〔开发 D03〕../../delivery/catalog-server.md ｜ 〔开发 D06〕../../reviews/development-supply.md,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/1
+US01-03,P0,查询食堂窗口和当餐菜品,标明价格和供应的有效期，缺失、过期或冲突显示待核实。,待下一版复验,〔开发 D03〕不一致与缺价时显示待核实。过期仅保留参考价、前次核实及到期时间。 尚待客户端逐状态核验及断网演练。 ｜ 〔开发 D06〕公开售罄后不允许旧快照记餐，重新供应要核实价格。 尚待手机端新增表单须实装复测。浏览器同库 10 元到 11 元联调属于 US31。 ｜ 〔开发 D07〕改价保留原配料截止时间，重新供应仍需核实。 尚待售罄后旧提交按钮仍在，待复测。网页同库联调单列。,〔开发 D03〕关联 111a740 ｜ 〔开发 D06〕关联 f8ae721 ｜ 〔开发 D07〕关联 1d7207d,〔开发 D03〕隔离 SQLite 与服务接口,〔开发 D03〕../../delivery/catalog-server.md ｜ 〔开发 D06〕../../reviews/development-supply.md ｜ 〔开发 D07〕../../reviews/development-supply.md,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/1
 US01-04,P0,查询食堂窗口和当餐菜品,断网显示重试，禁止以缓存、样例或上一餐供应代替当餐核实。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/1
 US30-01,P0,核对实拍、参考和撤图,目标供给、图源、授权、类型、版本和有效期可查。,待验收,〔开发 D03〕catalog02 中牛肉炒河粉与清汤抄手标记同款参考，详情可核对授权。 尚待实拍授权截止时刻和跨端状态。,〔开发 D03〕关联 111a740,〔开发 D03〕隔离 Android,〔开发 D03〕../../reviews/development-catalog.md,,,
 US30-02,P0,核对实拍、参考和撤图,首图、备选、发现和记录均按授权取图，分别统计可选项与首屏覆盖率。,待验收,〔开发 D03〕30 条合成午餐供应中 16 条带授权图，粤海合规 23 条中 13 条带图。 尚待各页面实际可见、解码和失败数。,〔开发 D03〕关联 111a740,〔开发 D03〕隔离演示与历史资料,〔开发 D03〕../../delivery/demo.md,,,
-US30-03,P0,核对实拍、参考和撤图,变更按版本刷新，撤图后无旧图内容和旧图请求。,待验收,〔开发 D03〕旧图和变体地址返回 404。图片到期后旧分页标记返回 409，餐账只投影现行授权图。 尚待Android 双端刷新及撤图后的实际请求数。,〔开发 D03〕关联 111a740,〔开发 D03〕隔离 SQLite 与服务接口,〔开发 D03〕../../delivery/catalog-server.md,,,
+US30-03,P0,核对实拍、参考和撤图,变更按版本刷新，撤图后无旧图内容和旧图请求。,待验收,〔开发 D03〕旧图和变体地址返回 404。图片到期后旧分页标记返回 409，餐账只投影现行授权图。 尚待Android 双端刷新及撤图后的实际请求数。 ｜ 〔开发 D07〕撤图后旧地址失效，另一端刷新去图，旧分页拒绝。 尚待售罄后旧提交按钮仍在，待复测。网页同库联调单列。,〔开发 D03〕关联 111a740 ｜ 〔开发 D07〕关联 1d7207d,〔开发 D03〕隔离 SQLite 与服务接口,〔开发 D03〕../../delivery/catalog-server.md ｜ 〔开发 D07〕../../reviews/development-supply.md,,,
 US30-04,P0,核对实拍、参考和撤图,无授权不发布，投稿需复核，无图有自然布局，客户端只用内存。,待验收,〔开发 D03〕无同意记录或已到期的照片不能发布，自审与跨校区审批被拒。测试样片的 EXIF 与注释已移除。 尚待审核员实际核图、客户端内存和无图布局。,〔开发 D03〕关联 111a740,〔开发 D03〕隔离 SQLite 与服务接口,〔开发 D03〕../../delivery/catalog-server.md,,,
 US29-01,P0,在高清屏上看清主菜和行动入口,主验收 1440×3200、560 dpi、字号 1.0，标题 20–22 sp，正文 14–15 sp。,待验收,〔开发 D04〕layout02 记录主屏为 1440×3200、560 dpi，内容区约 842 dp。 尚待标题、正文的实际字号和大字重排。,〔开发 D04〕关联 6b88203,〔开发 D04〕隔离 Android,〔开发 D04〕../../reviews/development-home.md,,,
 US29-02,P0,在高清屏上看清主菜和行动入口,白与暖灰为底，少量番茄红强调，主图约占可用首屏四分之一。,基线未达标,视觉复核未过 ｜ 〔开发 D04〕主图由 88 dp 方图变为约 375×208 dp，约占可用首屏四分之一。 尚待减淡次操作后重建包及其他尺寸。,2f1d1da ｜ 〔开发 D04〕关联 6b88203,隔离 Android ｜ 〔开发 D04〕隔离 Android,../../next/05-原25项逐项复核.md ｜ 〔开发 D04〕../../reviews/development-home.md,,,
@@ -29,23 +29,23 @@ US28-03,P0,按门店进入窗口与菜品,菜名搜索返回所属分店和命�
 US28-04,P0,按门店进入窗口与菜品,同名店不误合，停业、过期、未核实和真实在售分别呈现。,待验收,〔开发 D05〕同名异店与超大门店已做隔离服务测试。 尚待店分与菜分仍待接入。过期、停业和滚动位置还须累计复验。,〔开发 D05〕关联 47c444a,,〔开发 D05〕../../reviews/development-stores.md,,,
 US02-01,P0,按预算和忌口推荐至多三道菜,先排除停售、未核实、缺价或超预算项，价格等于上限时保留。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/2
 US02-02,P0,按预算和忌口推荐至多三道菜,明确避开某食材时，含有或无法确认该食材的菜均排除，并提示现场核实。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/2
-US02-03,P0,按预算和忌口推荐至多三道菜,最多三项，主菜有可追溯理由。去除因子重排后确实降名才声明因果。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/2
+US02-03,P0,按预算和忌口推荐至多三道菜,最多三项，主菜有可追溯理由。去除因子重排后确实降名才声明因果。,待下一版复验,〔开发 D08〕重放 12 组输入、32 个展示位置，不将共同因子误报为升名原因。 尚待PREF 长期与本餐忌口并列断言须重跑。,〔开发 D08〕关联 e10bec2,,〔开发 D08〕../../reviews/development-reasons.md,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/2
 US02-04,P0,按预算和忌口推荐至多三道菜,明确要求不重复昨天时排除昨天确认吃过的菜，候选不足时按实际数量显示。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/2
 US07-01,P0,课间快选并解释无结果原因,预填常用食堂与预算，可改餐次和本餐条件，点选只生成本餐选择。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/7
 US07-02,P0,课间快选并解释无结果原因,换一批避免重复，耗尽后给出提示，允许手动换菜、取消或重新开始。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/7
-US07-03,P0,课间快选并解释无结果原因,空结果解释筛选原因，试算可调项，例如提高 2 元能增加哪道菜。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/7
+US07-03,P0,课间快选并解释无结果原因,空结果解释筛选原因，试算可调项，例如提高 2 元能增加哪道菜。,待下一版复验,〔开发 D08〕提高 2 元可选香菇滑鸡饭。 尚待PREF 长期与本餐忌口并列断言须重跑。,〔开发 D08〕关联 e10bec2,,〔开发 D08〕../../reviews/development-reasons.md,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/7
 US07-04,P0,课间快选并解释无结果原因,用户明确同意才修改预算等条件，不放宽忌口，不用未知信息补足数量。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/7
 US03-01,P0,售罄后优先换同窗口的菜,跳过仅作用于本餐，保留预算、口味和忌口，不更新公共库存或个人喜好。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/3
 US03-02,P0,售罄后优先换同窗口的菜,合格项先选同一窗口，再依价格和编号排序，跨窗口时明确提示。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/3
-US03-03,P0,售罄后优先换同窗口的菜,15 元、清淡、避花生时跳过番茄滑蛋饭，应只剩 14 元香菇滑鸡饭。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/3
+US03-03,P0,售罄后优先换同窗口的菜,15 元、清淡、避花生时跳过番茄滑蛋饭，应只剩 14 元香菇滑鸡饭。,待下一版复验,〔开发 D08〕保留清淡与避花生，跳过后只余 14 元候选。 尚待PREF 长期与本餐忌口并列断言须重跑。,〔开发 D08〕关联 e10bec2,,〔开发 D08〕../../reviews/development-reasons.md,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/3
 US03-04,P0,售罄后优先换同窗口的菜,降到 12 元应为空，撤销跳过后恢复原菜，重置本餐清空临时排除。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/3
 US12-01,P0,对比两道候选并复制搜索词,展示食堂、窗口、菜名、规格、价格、口味、来源、时间及匹配理由。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/12
-US12-02,P0,对比两道候选并复制搜索词,同规格才比较参考差价，过期、缺价或份量不明时标注待核实。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/12
+US12-02,P0,对比两道候选并复制搜索词,同规格才比较参考差价，过期、缺价或份量不明时标注待核实。,待下一版复验,〔开发 D08〕规格不同与缺价均不出差价。 尚待PREF 长期与本餐忌口并列断言须重跑。,〔开发 D08〕关联 e10bec2,,〔开发 D08〕../../reviews/development-reasons.md,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/12
 US12-03,P0,对比两道候选并复制搜索词,主动点击才复制菜名，不读取剪贴板或订单，可由学生自行到外卖平台搜索。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/12
 US12-04,P0,对比两道候选并复制搜索词,复制不等于购买或就餐，不保证找到同款，应用不代下单、不支付。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/12
 US08-01,P0,一键记餐并管理收藏与避雷,查看推荐历史，浏览、选择、计划、复制和下单都不直接算作吃过。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/8
-US08-02,P0,一键记餐并管理收藏与避雷,支持手填或主动粘贴菜名，预览后保存，保留来源、餐次及日期。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/8
-US08-03,P0,一键记餐并管理收藏与避雷,已选后一次点击记餐，不自动跳转试算或推下一餐。反馈、收藏、避雷自愿选择。,基线未达标,可记餐，操作冗长,2f1d1da,隔离 Android,../../next/05-原25项逐项复核.md,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/8
+US08-02,P0,一键记餐并管理收藏与避雷,支持手填或主动粘贴菜名，预览后保存，保留来源、餐次及日期。,待下一版复验,〔开发 D09〕粘贴由本人主动触发，和手填区分来源。 尚待回执版本补丁后仍须多端故障验证，正式轮次未开始。,〔开发 D09〕关联 f414f74,,〔开发 D09〕../../reviews/development-receipts.md,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/8
+US08-03,P0,一键记餐并管理收藏与避雷,已选后一次点击记餐，不自动跳转试算或推下一餐。反馈、收藏、避雷自愿选择。,基线未达标,可记餐，操作冗长 ｜ 〔开发 D09〕已选一次点击，未请求试算或下一餐。 尚待回执版本补丁后仍须多端故障验证，正式轮次未开始。,2f1d1da ｜ 〔开发 D09〕关联 f414f74,隔离 Android,../../next/05-原25项逐项复核.md ｜ 〔开发 D09〕../../reviews/development-receipts.md,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/8
 US08-04,P0,一键记餐并管理收藏与避雷,支持编辑、撤销和删除，重登重算，删除后不再影响报表或排序。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/8
 US04-01,P0,自愿反馈并撤销对推荐的影响,提供仅记录这次、只避开此菜、以后少推荐油腻三种范围，允许跳过。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/4
 US04-02,P0,自愿反馈并撤销对推荐的影响,仅主动展开才展示同菜单的试算差异，普通记餐无需预览。,基线未达标,可试算，当前强制预览,2f1d1da,隔离 Android,../../next/05-原25项逐项复核.md,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/4
@@ -53,11 +53,11 @@ US04-03,P0,自愿反馈并撤销对推荐的影响,确认前档案不变，确�
 US04-04,P0,自愿反馈并撤销对推荐的影响,重复同类反馈只生成待确认建议，不能改变明确忌口。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/4
 US09-01,P0,跨设备读回云端资料并隔离账号,游客仅在线试选，个人功能跳登录。新设备登录直接读取本人云端资料。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/9
 US09-02,P0,跨设备读回云端资料并隔离账号,用两个账号测试越权读写，维护者只管理目录，私人档案默认不公开。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/9
-US09-03,P0,跨设备读回云端资料并隔离账号,断网明确重试，响应丢失先查回执，同号同内容去重，过时写入拒绝覆盖。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/9
+US09-03,P0,跨设备读回云端资料并隔离账号,断网明确重试，响应丢失先查回执，同号同内容去重，过时写入拒绝覆盖。,待下一版复验,〔开发 D09〕双击入一笔，断流先查原号，过期会话未写。 尚待回执版本补丁后仍须多端故障验证，正式轮次未开始。,〔开发 D09〕关联 f414f74,,〔开发 D09〕../../reviews/development-receipts.md,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/9
 US09-04,P0,跨设备读回云端资料并隔离账号,退出清理内存，换号隔离，旧端重试与旧快照均不得复活已删资料。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/9
 US05-01,P0,审核菜价纠错和窗口营业变更,可组建维护小组，提交新增、暂停、关闭、重新营业以及价格变更建议。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/5
 US05-02,P0,审核菜价纠错和窗口营业变更,学生报告保留证据来源和餐次，未经审核不修改公共菜单。,待下一版复验,〔开发 D06〕只改价不延长配料有效期，证据未知不能视作安全。 尚待手机端新增表单须实装复测。浏览器同库 10 元到 11 元联调属于 US31。,〔开发 D06〕关联 f8ae721,,〔开发 D06〕../../reviews/development-supply.md,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/5
-US05-03,P0,审核菜价纠错和窗口营业变更,维护者可采纳或驳回，保留旧值、时间、理由和责任人，冲突需复核。,待下一版复验,〔开发 D06〕10.01 元改到 11.09 元后旧账保留 1001 分，供给、规格和图片未变。 尚待手机端新增表单须实装复测。浏览器同库 10 元到 11 元联调属于 US31。,〔开发 D06〕关联 f8ae721,,〔开发 D06〕../../reviews/development-supply.md,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/5
+US05-03,P0,审核菜价纠错和窗口营业变更,维护者可采纳或驳回，保留旧值、时间、理由和责任人，冲突需复核。,待下一版复验,〔开发 D06〕10.01 元改到 11.09 元后旧账保留 1001 分，供给、规格和图片未变。 尚待手机端新增表单须实装复测。浏览器同库 10 元到 11 元联调属于 US31。 ｜ 〔开发 D07〕10 元改到 11 元、售罄再以 12 元恢复，原账 1000 分。 尚待售罄后旧提交按钮仍在，待复测。网页同库联调单列。,〔开发 D06〕关联 f8ae721 ｜ 〔开发 D07〕关联 1d7207d,,〔开发 D06〕../../reviews/development-supply.md ｜ 〔开发 D07〕../../reviews/development-supply.md,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/5
 US05-04,P0,审核菜价纠错和窗口营业变更,发布后查询、推荐和比价读取同一版本，低热度不作为关闭依据。,待下一版复验,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/5
 US25-01,P0,评价每一家门店并查看口碑,每个稳定分店单独计分，登录用户每店一份 1–5 星，游客可读。,待验收,,,,,,,
 US25-02,P0,评价每一家门店并查看口碑,公开均分保留一位小数，附人数、各星分布和可见短评。,待验收,,,,,,,

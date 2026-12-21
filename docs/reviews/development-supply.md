@@ -18,3 +18,9 @@
 ## 旧端局部回传
 
 f8ae721 单独检出复测 12 项通过。增加只回传一种数组的旧端反例后，确认标签会覆盖另一侧声明。修正后已独立重跑 test_supply.py 的 13 项测试，单侧省略不延长或清空另一侧，不接纳新增伪造信息。详见 [供给契约](../delivery/supply-contract.md)。另有 tools/test_supply_journey.py 7 项工具测试通过，实际两台隔离设备待复核。
+
+## D07 双机实装
+
+使用同 [照片撤回实装](development-media-return.md) 的 1d7207d APK，运行 tools/supply_journey.py。supply01/tests/supply.json 对应两台全新 API 35 主屏，42 张 PNG、15 段 MP4。10 元记餐，学生提交改价，另一位同校维护者审核。11 元供给的配料仍在 12:30 失效，价格至 12:32。公开售罄后比较页不出差价，按 12 元重新供应时配料未核实。供给从修订 8 到 11，历史各次仍为 1000 分。
+
+逐张对照 screens/supply-1-reread-after-detail.png、supply-2-reread-stale-blocked.png、supply-3-reread-after-detail.png。旧选择虽未写入，售罄时仍留提交按钮。已记 #5，f414f74 加入重新读取、清空旧选择和复验断言。需新包重跑。网页同笔审核与真实价签另列。
