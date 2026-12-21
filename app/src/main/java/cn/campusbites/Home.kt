@@ -246,8 +246,10 @@ private fun Featured(b:Bites,item:J,chosen:Boolean,height:Dp,adjust:()->Unit){
                 Text(replacement,color=Jade,style=MaterialTheme.typography.titleSmall)
             if(flags.optBoolean("showReasons"))ReasonLink(b,item,adjust)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                Primary("就吃这个",Modifier.weight(1.6f),!b.busy){b.choose(item)}
-                Secondary("换一道",Modifier.weight(1f),!b.busy){b.batch(onlyFirst=true)}
+                val enlarged=androidx.compose.ui.platform.LocalDensity.current.fontScale>=1.5f
+                val primaryWeight=if(enlarged) 4f/3f else 1.6f
+                MealAction("就吃这个",Modifier.weight(primaryWeight),!b.busy,true,enlarged){b.choose(item)}
+                MealAction("换一道",Modifier.weight(1f),!b.busy,false,enlarged){b.batch(onlyFirst=true)}
             }
         }
         val favorite=item.id() in b.me.strings("favorites")

@@ -108,6 +108,25 @@ class HomeSpacingTest {
         gap("name and window", frame("一食堂 · 03 面档").top - frame("牛肉炒河粉").bottom)
     }
 
+    @Test fun bothMealActionsFitOnOneLineAtDoubleScaleAnd320dp() {
+        open(320, 2f)
+        ui.onNodeWithText("换一道").performScrollTo()
+        val measured = listOf("就吃这个","换一道").associateWith { label ->
+            val result = mutableListOf<TextLayoutResult>()
+            ui.onNodeWithText(label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
+            val layout = result.single()
+            println("$label lines=${layout.lineCount}, size=${layout.size}, paragraph=${layout.multiParagraph.width}×${layout.multiParagraph.height}, overflow=${layout.hasVisualOverflow}, frame=${frame(label)}")
+            result
+        }
+        for ((label,result) in measured) {
+            assertEquals(label,1,result.single().lineCount)
+            assertFalse(label,result.single().hasVisualOverflow)
+            touch(label)
+        }
+        assertEquals(frame("就吃这个").height,frame("换一道").height)
+    }
+
     @Test fun campusAndPeriodSectionsAreVisiblySeparated() {
         open()
         touch("调整条件").performTouchInput { click() }

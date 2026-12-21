@@ -4,6 +4,7 @@ Use only with lab.devices and the sandbox debug APK. A successful capture always
 requires a separate human review. No hierarchy, credentials or HTTP bodies are saved.
 """
 import argparse
+import a11y_choice
 from contextlib import contextmanager
 from dataclasses import asdict, replace
 import hashlib
@@ -13,7 +14,7 @@ from pathlib import Path
 import re
 import time
 
-from client_lab import APK, PACKAGE, launch, requests, sandbox, settled
+from client_lab import APK, PACKAGE, find, launch, requests, sandbox, settled
 from demo_catalog import MAIN
 from device_record import Recording
 from device_ui import UI, bounds
@@ -259,6 +260,15 @@ def store_walk(ui,rec,screen,row):
         row['findings'].append('back did not restore the original store list')
 
 
+def selected_header(ui,screen):
+    dp=screen.width*160/screen.dpi
+    # The 600dp layout dedicates 96dp plus a divider to the navigation rail.
+    usable=dp-97 if dp>=600 else dp
+    expected='已选' if usable/screen.font_scale<265 else '这餐选好了'
+    ui.wait(expected,timeout=10,exact=True)
+    return expected
+
+
 def home(ui,rec,screen,mode,row):
     start=len(requests)
     row['step']='entry'
@@ -305,11 +315,16 @@ def home(ui,rec,screen,mode,row):
     ui.tap_xy(x,y)
     settled(ui)
     reach(ui,'取消选定',screen,reverse=True)
-    ui.wait('这餐选好了',timeout=10)
+    row['chosenHeading']=selected_header(ui,screen)
     row['selectionTaps']=ui.actions.get('tap',0)-before
     if row['selectionTaps']!=1:
         row['findings'].append('selection took more than one tap')
     rec.shot('chosen')
+    row['step']='not-recorded'
+    find(ui,'本餐已选')
+    find(ui,'尚未记餐，吃过后再确认。')
+    reach(ui,'吃过了，记一餐',screen)
+    rec.shot('not-recorded')
     row['step']='cancel'
     ui.tap_xy(*reach(ui,'取消选定',screen,reverse=True))
     ui.wait('本餐条件',timeout=10)
@@ -321,6 +336,9 @@ def home(ui,rec,screen,mode,row):
     reach(ui,'调整条件',screen,reverse=True)
     rec.shot('return')
     try:
+        if screen==PRIMARY:
+            row['step']='accessibility-activation'
+            row['a11yChoice']=a11y_choice.check(ui,rec,screen,mode)
         if wide_store(screen,mode):
             store_walk(ui,rec,screen,row)
     finally:

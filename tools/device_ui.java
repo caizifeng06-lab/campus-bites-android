@@ -27,6 +27,10 @@ public final class device_ui extends Instrumentation {
     static final String APP = "cn.campusbites";
     private UiAutomation ui;
     private String channel;
+    private boolean reading;
+    private int priorFlags;
+    private AccessibilityNodeInfo readTarget;
+    private String readLabel;
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         channel = arguments.getString("channel");
@@ -62,7 +66,8 @@ public final class device_ui extends Instrumentation {
         } catch (Exception ignored) {
             code = 2;
         } finally {
-            finish(code, new Bundle());
+            try { if (reading) readingMode(false); }
+            finally { finish(code, new Bundle()); }
         }
     }
 
@@ -131,13 +136,106 @@ public final class device_ui extends Instrumentation {
         return false;
     }
 
+    // Temporary flags belong to this UiAutomation connection only. Keep them
+    // stable across the whole inspection and restore even on a lost client.
+    private boolean readingMode(boolean enable) {
+        if (reading == enable) return !enable;
+        AccessibilityServiceInfo settings = ui.getServiceInfo();
+        if (enable) {
+            priorFlags = settings.flags;
+            settings.flags |= AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE;
+            reading = true;
+        } else {
+            settings.flags = priorFlags;
+            readTarget = null;
+            readLabel = null;
+        }
+        ui.setServiceInfo(settings);
+        SystemClock.sleep(250);
+        reading = enable;
+        return true;
+    }
+
+    private AccessibilityNodeInfo readable(AccessibilityNodeInfo n, String label, int depth) {
+        if (n == null || depth > 100 || !APP.equals(str(n.getPackageName())) ||
+                n.isPassword() || n.isEditable()) return null;
+        if (n.isVisibleToUser() && (label.equals(str(n.getText())) ||
+                label.equals(str(n.getContentDescription())))) return n;
+        for (int i=0; i<n.getChildCount(); i++) {
+            AccessibilityNodeInfo hit = readable(n.getChild(i), label, depth+1);
+            if (hit != null) return hit;
+        }
+        return null;
+    }
+
+    private static boolean hasClick(AccessibilityNodeInfo n) {
+        return n.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
+    }
+
+    private AccessibilityNodeInfo owner(AccessibilityNodeInfo label, boolean button) {
+        // Never let an unrelated focusable ancestor stand in for readable text.
+        if (!button) return label;
+        for (AccessibilityNodeInfo n=label; n!=null; n=n.getParent()) {
+            if (!APP.equals(str(n.getPackageName())) || n.isPassword() || n.isEditable()) break;
+            if (n.isClickable()) return n.isEnabled() && n.isVisibleToUser() && hasClick(n) ? n : null;
+        }
+        return null;
+    }
+
+    private JSONObject readFocus(AccessibilityNodeInfo root, String label, boolean button) throws Exception {
+        JSONObject failed = new JSONObject().put("focused",false);
+        if (!reading || label.isEmpty()) return failed;
+        AccessibilityNodeInfo previous = readTarget;
+        readLabel = null;
+        readTarget = null;
+        AccessibilityNodeInfo target = owner(readable(root,label,0),button);
+        if (target == null || target.equals(previous)) return failed;
+        if (target.isAccessibilityFocused() &&
+                !target.performAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS)) return failed;
+        if (!target.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)) return failed;
+        for (int i=0; i<10; i++) {
+            SystemClock.sleep(50);
+            if (target.refresh() && target.isAccessibilityFocused()) break;
+        }
+        // Re-read the accessibility provider after the action. A successful
+        // action return alone does not show where the accessibility focus went.
+        AccessibilityNodeInfo text = readable(root(),label,0);
+        AccessibilityNodeInfo now = owner(text,button);
+        if (!target.equals(now) || !now.isAccessibilityFocused() ||
+                (previous != null && previous.refresh() && previous.isAccessibilityFocused())) return failed;
+        readTarget = now;
+        readLabel = button ? label : null;
+        Rect bounds = new Rect();
+        now.getBoundsInScreen(bounds);
+        return new JSONObject().put("focused",true).put("label",label)
+                .put("source",label.equals(str(text.getText())) ? "text" : "content-desc")
+                .put("owner",text.equals(now) ? "self" : "parent")
+                .put("enabled",now.isEnabled()).put("important",now.isImportantForAccessibility())
+                .put("clickable",now.isClickable()).put("action",hasClick(now))
+                .put("bounds",bounds.toShortString());
+    }
+
+    private boolean readClick(AccessibilityNodeInfo root, String label) {
+        if (!reading || !label.equals(readLabel) ||
+                !("就吃这个".equals(label) || "取消选定".equals(label))) return false;
+        readLabel = null;
+        AccessibilityNodeInfo target = owner(readable(root,label,0),true);
+        return target != null && target.equals(readTarget) && target.isAccessibilityFocused() &&
+                target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+    }
+
     private Object command(JSONObject request) throws Exception {
         String op = request.getString("op");
+        if ("reading".equals(op) && !request.getBoolean("enabled")) return readingMode(false);
         AccessibilityNodeInfo root = root();
         if (root == null) {
             if ("nodes".equals(op)) return new JSONArray();
             throw new SecurityException();
         }
+        if ("reading".equals(op)) return readingMode(true);
+        if ("readFocus".equals(op)) return readFocus(root,request.getString("label"),request.getBoolean("button"));
+        if ("readClick".equals(op)) return readClick(root,request.getString("label"));
+        if (reading && !"nodes".equals(op) && !"shot".equals(op)) throw new SecurityException();
         if ("focus".equals(op)) {
             AccessibilityServiceInfo settings=ui.getServiceInfo();
             int saved=settings.flags;

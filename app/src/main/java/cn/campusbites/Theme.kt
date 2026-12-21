@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -64,20 +65,31 @@ private val buttonInsets = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
 fun Primary(
     text: String, modifier: Modifier = Modifier, enabled: Boolean = true, action: () -> Unit
 ) {
-    Button(
-        onClick = action, enabled = enabled, shape = mealButtonShape, contentPadding = buttonInsets,
+    MealAction(text,modifier,enabled,primary=true,action=action)
+}
+
+@Composable
+internal fun MealAction(text:String,modifier:Modifier,enabled:Boolean,primary:Boolean,
+                        enlarged:Boolean=false,action:()->Unit) {
+    val insets=if(enlarged) PaddingValues(horizontal=10.dp,vertical=6.dp) else buttonInsets
+    val label: @Composable () -> Unit = {
+        Text(text,if(enlarged) Modifier.fillMaxWidth() else Modifier,textAlign=TextAlign.Center)
+    }
+    if(primary) Button(
+        onClick = action, enabled = enabled, shape = mealButtonShape, contentPadding = insets,
         modifier = modifier.defaultMinSize(minWidth = 48.dp).heightIn(min = 50.dp)
-    ) { Text(text, textAlign = TextAlign.Center) }
+    ) { label() }
+    else OutlinedButton(
+        onClick = action, enabled = enabled, shape = mealButtonShape, contentPadding = insets,
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = Ink),
+        border = BorderStroke(1.dp, if (enabled) Color(0xFFCFC4BF) else palette.outlineVariant),
+        modifier = modifier.defaultMinSize(minWidth = 48.dp).heightIn(min = 50.dp)
+    ) { label() }
 }
 
 @Composable
 fun Secondary(
     text: String, modifier: Modifier = Modifier, enabled: Boolean = true, action: () -> Unit
 ) {
-    OutlinedButton(
-        onClick = action, enabled = enabled, shape = mealButtonShape, contentPadding = buttonInsets,
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = Ink),
-        border = BorderStroke(1.dp, if (enabled) Color(0xFFCFC4BF) else palette.outlineVariant),
-        modifier = modifier.defaultMinSize(minWidth = 48.dp).heightIn(min = 50.dp)
-    ) { Text(text, textAlign = TextAlign.Center) }
+    MealAction(text,modifier,enabled,primary=false,action=action)
 }

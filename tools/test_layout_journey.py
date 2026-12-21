@@ -23,6 +23,19 @@ class LayoutChecks(unittest.TestCase):
                    node(5,"",(50,2000,860,2175),0,click=True),
                    node(6,"就吃这个",(240,2035,600,2110),5)]
 
+    def test_selection_heading_is_exact_for_each_actual_width_and_font(self):
+        for screen in lj.SCREENS:
+            with self.subTest(screen=screen):
+                compact=screen.font_scale==2 or (screen.font_scale==1.3 and screen.width==640)
+                wanted='已选' if compact else '这餐选好了'
+                ui=Mock()
+                def strict(label,timeout,exact):
+                    if label!=wanted or not exact:
+                        raise TimeoutError('expected '+wanted)
+                ui.wait.side_effect=strict
+                lj.selected_header(ui,screen)
+                ui.wait.assert_called_once_with(wanted,timeout=10,exact=True)
+
     def test_matrix(self):
         self.assertEqual(len(set(lj.SCREENS)),15)
         for screen in [PRIMARY, Screen(1080,2400,480), Screen(640,1688,320), Screen(), Screen(1200,1688,320)]:
@@ -128,7 +141,10 @@ class LayoutChecks(unittest.TestCase):
     def test_failed_focus_preserves_tap_and_observation(self,_sleep,_settled,_launch):
         ui=Mock(actions={})
         ui.nodes.return_value=self.rows+[node(i,label,(80,400,800,600),0,click=True)
-                                      for i,label in enumerate(("取消选定","刷新","调整条件"),7)]
+                                      for i,label in enumerate(("取消选定","刷新","调整条件","吃过了，记一餐"),7)]
+        ui.wait.return_value={"bounds":"[80,400][800,600]"}
+        for view in ui.nodes.return_value:
+            view["class"]="android.view.View"
         ui.focus.return_value=False
         def tap(*args,**kwargs):
             ui.actions["tap"]=ui.actions.get("tap",0)+1
@@ -136,8 +152,15 @@ class LayoutChecks(unittest.TestCase):
         ui.tap_xy.side_effect=tap
         rec=Mock(info={"screens":[{"content_px":[0,100,1440,3100]}]})
         row=dict(findings=[],review=[])
-        lj.home(ui,rec,PRIMARY,"demo",row)
+        with patch.object(lj.a11y_choice,"check",return_value={"restored": True}) as check:
+            lj.home(ui,rec,PRIMARY,"demo",row)
+            check.assert_called_once_with(ui,rec,PRIMARY,"demo")
+        self.assertEqual(row["a11yChoice"],{"restored":True})
         self.assertEqual(row["selectionTaps"],1)
+        self.assertEqual(row["chosenHeading"],"这餐选好了")
+        ui.wait.assert_any_call("本餐已选",.45,True)
+        ui.wait.assert_any_call("尚未记餐，吃过后再确认。",.45,True)
+        rec.shot.assert_any_call("not-recorded")
         self.assertEqual(len(row["findings"]),2)
         self.assertIn("FOCUS",row["findings"][1])
         self.assertFalse(row["focus"])

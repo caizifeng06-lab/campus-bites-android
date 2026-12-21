@@ -1,6 +1,7 @@
 """Independent, ephemeral API 35 UiAutomation helper for CampusBites acceptance AVDs."""
 import atexit
 import base64
+from contextlib import contextmanager
 import functools
 import json
 import os
@@ -145,6 +146,23 @@ class UI:
 
     def focus(self,label):
         return self._rpc("focus",label=label)
+
+    @contextmanager
+    def reading(self):
+        """Keep touch exploration on this probe connection until inspection ends."""
+        if not self._rpc('reading',enabled=True):
+            raise AssertionError('accessibility session already active')
+        try:
+            yield
+        finally:
+            if not self._rpc('reading',enabled=False):
+                raise AssertionError('accessibility session did not close')
+
+    def read_focus(self,label,*,button=False):
+        return self._rpc('readFocus',label=label,button=button)
+
+    def read_click(self,label):
+        return self._rpc('readClick',label=label)
 
     def nodes(self):
         return self._rpc('nodes')
