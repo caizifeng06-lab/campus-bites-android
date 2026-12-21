@@ -1,0 +1,306 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>食间 · 0.5.0 交互样稿</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#edf2ed;color:#163431;font:15px/1.6 "Microsoft YaHei",sans-serif;--j:#006452;--m:#536b64;--l:#e9f5ef}
+button,input{font:inherit}
+button{color:inherit;border:0;cursor:pointer;background:none;min-height:48px;min-width:48px;padding:8px 12px;border-radius:14px;font-weight:600}
+button:focus-visible,input:focus-visible{outline:3px solid #b86827}
+button:hover{box-shadow:inset 0 0 0 2px #74ad99}
+main{max-width:1010px;margin:auto;display:grid;grid-template-columns:minmax(300px,408px) 1fr;align-items:center;min-height:100vh;gap:72px;padding:32px}
+.phone{background:white;border-radius:36px;border:7px solid #193832;box-shadow:0 26px 64px #173a3020;overflow:hidden;height:min(850px,92vh);min-height:610px;display:flex;flex-direction:column}
+.status{display:flex;justify-content:space-between;padding:14px 22px 0;font:600 13px Arial;letter-spacing:.06em}
+.viewport{padding:15px 20px;flex:1;overflow:auto;scrollbar-width:thin}
+nav{display:flex;border-top:1px solid #dde8e3;padding:6px 4px 10px;gap:2px}
+nav:empty{display:none}
+nav button{flex:1;font-size:13px;color:var(--m);padding:6px}
+nav svg{display:block;margin:0 auto 3px}
+nav .on,.soft,.pill{background:var(--l);color:var(--j)}
+.row,.spread{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.spread{justify-content:space-between}
+.primary,.outline{width:100%;border-radius:14px;margin:6px 0}
+.primary{background:var(--j);color:white}
+.outline{border:1px solid #bdd2c9;color:var(--j)}
+.link{color:var(--j);padding:5px 6px;font-size:14px}
+.center{text-align:center}
+.hero{background:#eaf5ef;border-radius:24px;display:grid;place-items:center;padding:24px 8px;margin:18px 0 26px}
+.hero svg{max-width:240px;width:88%}
+h1,h2,h3,p{margin:0 0 12px}
+h1{font-size:35px;letter-spacing:.02em}
+h2{font-size:23px;line-height:1.4;margin:10px 0}
+h3{font-size:17px;margin-top:14px}
+.hint,small{color:var(--m);font-size:13px}
+.pill{display:inline-block;padding:4px 9px;border-radius:8px;font-size:13px;font-weight:bold}
+.food{background:#fcf4e4;border-radius:19px;margin:14px 0;padding:18px}
+.food h2{margin:6px 0}
+.price{font:700 22px Arial;color:#a44116}
+.bar{border-bottom:1px solid #e1e9e6;padding:12px 0}
+.bar b{font-size:16px}
+.tools button{background:white;border:1px solid #c5d8cf;font-size:14px}
+.tools button.on{background:var(--j);color:white}
+.tag{color:var(--j);letter-spacing:.13em;font-weight:700;font-size:13px}
+.notice{font-size:14px;padding:13px;background:var(--l);border-radius:12px;margin:10px 0}
+.warning{color:#90411a;background:#fff0dc}
+.input{font-size:15px;border:1px solid #b8ccc5;border-radius:12px;padding:13px;width:100%;margin:5px 0 13px;background:#fafcfb}
+.account label{font-size:14px;font-weight:bold}
+aside p{color:var(--m)}
+aside section{padding:18px 0;border-top:1px solid #cfddd6}
+aside li{margin:8px 0}
+.break{height:26px}
+.ctrl{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.ctrl button{background:white;color:var(--j)}
+@media(max-width:760px){main{grid-template-columns:1fr;padding:12px;max-width:450px;gap:30px}
+.phone{height:92svh;min-height:530px}
+.viewport{padding:14px 16px}
+aside{padding:12px}
+h1{font-size:28px}}
+
+.thumb {float:right;width:80px;padding:6px;background:#eaf5ef;border-radius:10px}
+.hero {padding:12px;margin:8px 0 20px}
+.hero svg {max-width:180px}
+@media(max-height:700px){.hero svg {max-width:112px}}
+</style>
+<main><article class="phone"><div class="status">11:43 <span>食间　·　交互样稿</span></div><div class="viewport" id="screen"></div><nav id="nav"></nav></article>
+<aside><p class="tag">CAMPUS BITES　 /　 0.5.0</p><h1>从选身份到选午餐</h1>
+<p>这是离线交互样稿。所有价格、档案和核实状态均为虚构，页面不会联网或保存数据。登录表单只展示样式，不收集密码。</p>
+<section><b>体验游客路径</b><ol><li>点「游客访问」，然后点「收藏」或「记录」。</li><li>取消登录，检查原页面。再次进入，模拟登录，确认后才写入样例。</li><li>试试「卖完了」和「撤销」，再把预算调到 12 元。</li></ol></section>
+<section><b>检查不同页面状态</b><p class="hint">下面是审查用控件，正式应用中不显示。</p><div class="ctrl"><button onclick="scenario('ok')">核实菜单</button><button onclick="scenario('empty')">尚未核实</button><button onclick="scenario('off')">服务不可用</button><button onclick="scenario('loading')">加载中</button><button onclick="removeOffer()">模拟目标下架</button><button onclick="reset(true)">登录过期</button><button onclick="reset()">重置体验</button></div></section>
+<section><b>当前交互规则</b><p id="notes"></p></section></aside></main>
+<script>
+const screenEl=document.getElementById('screen'),nav=document.getElementById('nav'),notes=document.getElementById('notes');
+const art='<svg viewBox="0 0 260 164" aria-hidden="true"><ellipse cx="125" cy="143" rx="86" ry="10" fill="#cee3d5"/><path d="M163 90L224 17M172 95L242 33" stroke="#95502d" stroke-width="7" stroke-linecap="round"/><path d="M43 79Q50 30 95 46Q127 19 158 47Q199 38 207 82" fill="white" stroke="#d0e3da" stroke-width="3"/><g fill="#62a66d"><circle cx="177" cy="60" r="21"/><circle cx="157" cy="67" r="22"/><circle cx="191" cy="74" r="16"/></g><path d="M61 78Q55 43 95 45Q130 24 141 63Q153 88 106 90Z" fill="#ffc75d"/><circle cx="104" cy="62" r="14" fill="#f1863f"/><path d="M29 79H220Q213 126 151 138L149 144H100L97 138Q40 128 29 79Z" fill="#006452"/><path d="M45 95H203" stroke="#98cbb5" stroke-width="4"/><path d="M81 29Q67 19 82 8M129 23Q116 15 129 4" fill="none" stroke="#75a78f" stroke-width="4" stroke-linecap="round"/></svg>';
+const labels=['选餐','发现','记录','我的'],paths=['M3 11h18a9 9 0 0 1-18 0M8 7V3m5 4V3m5 4V3','M20 10a8 8 0 1 1-16 0a8 8 0 0 1 16 0M17 16l5 6','M5 4h14v17H5zM8 9h8M8 14h6M9 2h6','M12 12a5 5 0 1 0 0-10a5 5 0 1 0 0 10M3 22a9 8 0 0 1 18 0'];
+
+const foods = [['番茄滑蛋饭',10],['香菇滑鸡饭',14]]
+let view, role, back, pending, mode, budget, skipped, fav, meals, chosen, msg, focusItem
+let pictures, detail, priorScroll, hiddenFoods, showPassword
+function btn(label,action,cl='link'){
+  return '<button class="'+cl+'" onclick="'+action+'">'+label+'</button>'
+}
+function reset(expired=false){
+  role='none'
+  view=expired?'login':'welcome'
+  back='welcome'
+  pending=''
+  mode='ok'
+  budget=15
+  skipped=[]
+  fav=[]
+  meals=[]
+  chosen=null
+  msg=expired?'登录已过期，请重新登录。':''
+  focusItem=0
+  detail=0
+  priorScroll=0
+  pictures=false
+  hiddenFoods=new Set()
+  showPassword=false
+  draw()
+}
+function scenario(k){
+  if(role==='none') role='guest'
+  mode=k
+  chosen=null
+  go(0)
+}
+function go(k,notice='',scroll=0){
+  msg=notice
+  pending=''
+  view=k
+  draw()
+  screenEl.scrollTop=scroll
+}
+function remember(){
+  back=view
+  priorScroll=screenEl.scrollTop
+}
+function auth(k){
+  if(view!=='login' && view!=='register') remember()
+  view=k
+  showPassword=false
+  msg=''
+  draw()
+}
+function protect(k,i=0){
+  focusItem=i
+  pending=k
+  if(role!=='member') return auth('login')
+  remember()
+  route()
+}
+function removeOffer(){
+  if(!['收藏','记一餐'].includes(pending)) {
+    notes.textContent='请先点收藏或确认吃过，在认证或确认页再模拟下架。'
+    return
+  }
+  hiddenFoods.add(focusItem)
+  notes.textContent='已在模拟目录中下架。继续登录或确认，检查旧操作是否被拦住。'
+}
+function stale(){
+  if(!hiddenFoods.has(focusItem)) return false
+  chosen=null
+  go(back==='detail'?1:back,'这道菜已下架，请重新选择。')
+  return true
+}
+function route(){
+  if(['记录','我的'].includes(pending)) return go(labels.indexOf(pending))
+  if(!pending) return go(0)
+  if(stale()) return
+  view='confirm'
+  draw()
+}
+function login(){
+  role='member'
+  route()
+}
+function cancel(){go(back,'',priorScroll)}
+function tab(k){
+  if(k>1) protect(labels[k])
+  else go(k)
+}
+function doWrite(){
+  if(role!=='member' || view!=='confirm' || stale()) return
+  if(pending==='收藏'){
+    fav=fav.includes(focusItem)?fav.filter(x=>x!==focusItem):fav.concat(focusItem)
+    go(back,fav.includes(focusItem)?'已加入收藏':'已取消收藏',priorScroll)
+  }
+else if(pending==='记一餐'){
+    meals.push(focusItem)
+    chosen=null
+    go(back,'已记入午餐')
+  }
+}
+function listrow(i){
+  const preview=pictures && i===0?'<div class="thumb">'+art+'</div>':''
+  return '<div class="bar">'+preview+'<b>'+foods[i][0]+'　¥'+foods[i][1]+' / 份</b>'+
+    '<p class="hint">03 号窗口 · 12 月 21 日 · '+(i===0?'示意':'暂无图片')+'</p>'+
+    btn('详情',"detail="+i+";go('detail')",'soft')+favorite(i)+'</div>'
+}
+function favorite(i){
+  return btn(fav.includes(i)?'已收藏':'收藏',"protect('收藏',"+i+")")
+}
+function menu(){
+  let html='<div class="row">'+btn('¥'+budget+' 以内','budget=budget===15?12:15;chosen=null;go(0)','soft')+
+    '<span class="pill">清淡</span><span class="pill">避花生</span></div>'
+  const remaining=foods.map((food,i)=>i).filter(i=>!hiddenFoods.has(i)&&!skipped.includes(i))
+  const items=remaining.filter(i=>foods[i][1]<=budget)
+  const i=items.includes(chosen)?chosen:items[0]
+  if(skipped.length){
+    html+='<div class="spread"><small>已跳过 '+foods[skipped.at(-1)][0]+'</small>'+
+      btn('撤销','skipped.pop();chosen=null;go(0)')+'</div>'
+  }
+  if(i===undefined){
+    html+='<p class="notice">没有符合全部条件的菜，忌口保持不变。</p>'
+    if(budget===12 && remaining.includes(1))
+      html+=btn('调至 14 元可选香菇滑鸡饭','budget=14;go(0)','outline')
+    return html
+  }
+  html+='<div class="food"><div class="spread"><small>'+
+    (chosen===i?'本餐已选':skipped.length?'同窗口替换':'本餐首选')+'</small>'+
+    favorite(i)+'</div><h2>'+foods[i][0]+'</h2><div class="spread">示例食堂 · 03 号窗口 '+
+    '<span class="price">¥'+foods[i][1]+'</span></div></div>'+
+    '<p class="hint">午餐 11:30 核实 · 价格在预算内</p>'+
+    (chosen===i?btn('确认吃过',"protect('记一餐',"+i+")",'primary'):btn('就吃这个','chosen='+i+';go(0)','primary'))+
+    btn('卖完了，换一道','skipped.push('+i+');chosen=null;go(0)','outline')
+  for(const j of items.filter(j=>j!==i))
+    html+='<div class="spread bar">'+foods[j][0]+'　¥'+foods[j][1]+btn('选这道','chosen='+j+';go(0)')+'</div>'
+  return html
+}
+function draw(){
+  let text='',note=''
+  const visible=foods.map((food,i)=>i).filter(i=>!hiddenFoods.has(i))
+  const notice=msg?'<div class="notice" role="status">'+msg+'</div>':''
+  nav.innerHTML=typeof view==='number'?labels.map((l,n)=>btn(
+    '<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" stroke="currentColor" fill="none" stroke-width="1.8"><path d="'+paths[n]+'"/></svg>'+l,
+    'tab('+n+')',view===n?'on':'')).join(''):''
+  if(view==='welcome'){
+    text='<div class="hero">'+art+'</div><h2>食间</h2><p>看当餐菜单，按口味和预算选一道。</p>'+
+      btn('登录',"auth('login')",'primary')+btn('注册',"auth('register')",'outline')+
+      '<div class="center">'+btn('游客访问',"role='guest';go(0)")+
+      '<p class="hint">可浏览和临时选餐，收藏与记录需要登录。</p></div>'
+    note='未选择身份之前不显示首页。游客无需填写档案。'
+  }
+else if(view==='login'||view==='register'){
+    const reg=view==='register'
+    text=btn('‹ 返回','cancel()')+'<h2>'+(reg?'注册食间':'登录食间')+'</h2><p class="hint">'+
+      (pending?'登录后继续「'+pending+'」':'管理你的口味和就餐记录')+'</p>'+notice+
+      '<div class="account"><label>账号<input class="input" readonly value="student_demo"></label>'+
+      '<label>密码<input class="input" readonly value="'+(showPassword?'示例密码':'••••••••')+'"></label>'+
+      btn(showPassword?'隐藏密码':'显示密码','showPassword=!showPassword;draw()')+'</div>'+
+      btn(reg?'模拟注册并登录':'模拟登录','login()','primary')+
+      btn(reg?'已有账号，去登录':'没有账号，去注册',reg?"auth('login')":"auth('register')")+
+      '<p class="notice">只读示例，不采集输入。</p>'
+    note='取消不会写入。认证成功后复核角色及菜品版本，再返回目标页面。'
+  }
+else if(view==='confirm'){
+    text='<h2>确认'+pending+'</h2><div class="food"><h3>'+foods[focusItem][0]+'</h3>午餐 · 03 号窗口 · ¥'+foods[focusItem][1]+'</div>'+
+      btn(pending==='收藏'?(fav.includes(focusItem)?'取消收藏':'确认收藏'):'确认已吃过','doWrite()','primary')+
+      btn('返回，不更改','cancel()','outline')
+    note='登录成功本身不能产生收藏或就餐数据。'
+  }
+else if(view===0 || view===1){
+    text='<div class="spread"><b>粤海校区 · 午餐</b><span class="pill">'+(role==='member'?'已登录':'游客')+'</span></div>'+
+      '<h2>'+(view?'发现':'今天吃什么？')+'</h2>'+notice
+    if(mode==='off'){
+      text+='<div class="notice warning">⚠ 暂时连不上菜单服务，请稍后重试。</div>'+btn('重试',"mode='ok';go(view)",'outline')
+      note='服务故障时不展示旧数据。'
+    }
+else if(mode==='loading'){
+      text+='<p class="notice" role="status">正在获取菜单…</p>'
+      note='右侧点击核实菜单以模拟加载完成。'
+    }
+else if(view===1){
+      text+='<div class="spread"><small>示例食堂 · 参考价以窗口为准</small>'+
+        btn(pictures?'列表':'图文','pictures=!pictures;draw()','soft')+'</div>'+
+        visible.map(listrow).join('')
+      note='有图时标明性质，缺图行保持紧凑。'
+    }
+else if(mode==='empty'){
+      text+='<div class="notice">本餐供应还没核实。你仍可以浏览参考菜单。</div>'+btn('看参考菜单','go(1)','outline')
+      note='无供应时不建议调整预算。'
+    }
+else{
+      text+=menu()
+      note='点预算试用临时条件。选定只在会话中生效，确认吃过需要登录。'
+    }
+  }
+else if(view==='detail'||view==='compare'){
+    const compare=view==='compare'
+    text=btn('‹ 返回',compare?"go('detail')":"go(1)")+'<h2>'+(compare?'比较':'菜品详情')+'</h2>'+notice+
+      '<p class="hint">来源 · 示例食堂 03 号窗口 · 12 月 21 日</p>'+
+      '<p>'+(mode==='empty'?'本餐待核实':'午餐 11:30 核实')+'</p>'+
+      (compare?visible:[detail]).map(i=>'<div class="bar"><b>'+foods[i][0]+' · ¥'+foods[i][1]+' / 份</b>'+
+      '<p class="hint">清淡 · '+(i===0?'示意':'暂无图片')+' · '+(foods[i][1]>budget?'超出预算':'预算内')+'</p></div>').join('')
+    if(!compare) text+=favorite(detail)+(visible.length>1?btn('比较',"go('compare')",'outline'):'')
+    note='两道菜来自同一版目录。规格或价格未知时不算差价。'
+  }
+else if(view===2){
+    text='<h2>就餐记录</h2><p>本周 '+meals.length+' 餐</p>'+notice+
+      (meals.length?meals.map((i,n)=>'<div class="spread bar">今日午餐 · '+foods[i][0]+
+        btn('删除',"focusItem="+n+";go('delete')")+'</div>').join(''):'<p class="notice">确认吃过后，就能在这里看到记录。</p>')+
+      btn('查看报表',"go('report')",'outline')
+    note='只统计本人确认的记录，浏览与选定不计入。'
+  }
+else if(view==='report'){
+    text='<h2>本周报表</h2><p>吃过 '+meals.length+' · 明确喜欢 0</p><p class="hint">来源 · 本人确认</p>'+btn('回查原记录','go(2)','outline')
+    note='删除原记录后重新统计。示例未填写喜欢反馈。'
+  }
+else if(view==='delete'){
+    text='<h2>删除这条就餐记录？</h2><p>'+foods[meals[focusItem]][0]+'</p>'+
+      btn('确认删除','meals.splice(focusItem,1);go(2)','primary')+btn('取消','go(2)','outline')
+    note='取消返回时间线。'
+  }
+else if(view===3){
+    text='<h2>我的</h2><p>student_demo · 学生</p><h3>我的收藏</h3>'+
+      (fav.map(i=>'<div class="bar">'+foods[i][0]+(hiddenFoods.has(i)?'（已下架）':'')+'</div>').join('')||'<p class="hint">暂时没有收藏</p>')+
+      '<h3>口味档案</h3><p class="hint">暂未设置长期偏好</p><h3>避雷与反馈</h3><p class="hint">暂无记录</p>'+
+      '<h3>纠错进度</h3><p class="hint">暂无提交</p>'+btn('退出账号','reset()','outline')
+    note='正式版退出仅清会话，不删除云端资料。此样稿退出重置演示。'
+  }
+else throw Error('Unknown screen')
+  screenEl.innerHTML=text
+  screenEl.scrollTop=0
+  notes.textContent=note
+}
+reset()
+</script></html>
