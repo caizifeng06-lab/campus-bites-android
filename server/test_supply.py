@@ -144,6 +144,33 @@ class Supply(unittest.TestCase):
         self.assertEqual(self.review(pending)["result"], "版本冲突")
         self.assertEqual(self.select(exclude=["花生"]), [])
 
+    def test_partial_legacy_price_patch_preserves_the_omitted_side_without_new_claims(self):
+        self.ttl()
+        claims = dict(tags=["清淡", "家常"], knownFree=["花生", "牛肉"])
+        row = self.approve(**claims)
+        for field, labels in claims.items():
+            self.time.return_value += 10
+            for subset in ([], labels, labels[:1]):
+                data = self.request("价格变更", row, price=12, **{field: subset})
+                pending = self.submit(data)
+                self.assertEqual(self.submit(data), pending)
+                for key in claims:
+                    self.assertEqual(pending["item"][key], claims[key])
+                approved = self.review(pending)
+                self.assertEqual(self.submit(data), approved)
+                row = approved["item"]
+                for key in claims:
+                    self.assertEqual(row[key], claims[key])
+                self.assertEqual(row["ingredientExpiresAt"], NOON+60)
+        for forged in (dict(tags=["不辣"]), dict(knownFree=["鸡蛋"]),
+                       dict(tags=["清淡"], ingredientMode="omit"),
+                       dict(knownFree=["花生"], ingredientMode="clear"),
+                       dict(knownFree=["花生"], ingredientMode="verify", ingredientProof="缺少另一字段")):
+            self.submit(self.request("价格变更", row, price=13, **forged), expect=400)
+        self.time.return_value = NOON+60
+        self.assertEqual(self.get(row)["knownFree"], [])
+        self.submit(self.request("价格变更", row, price=13, knownFree=["花生"]), expect=400)
+
     def test_price_units_identity_photo_idempotence_and_consumption_snapshot(self):
         original = next(v for v in self.call("/v1/catalog", **self.scope)["items"] if v["media"])
         row = self.approve("核实供应", original, price=10.01)

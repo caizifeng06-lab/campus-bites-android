@@ -327,6 +327,11 @@ def from_request(conn, op, item):
             values["ingredientMode"] = mode
             if mode == "verify":
                 values["ingredientProof"] = field(item.get("ingredientProof"), 160)
+        elif (op == "价格变更" and (values["tags"] or values["knownFree"])
+              and not {"tags","knownFree"} <= item.keys()):
+            # A partial legacy echo is never a replacement for either declaration.
+            # Keep this distinction in the canonical idempotency request.
+            values["partialEcho"] = True
     return values
 
 
@@ -401,6 +406,8 @@ def _plan(conn, key, op, proof, values, old, *, approving=False):
             # but can neither introduce a new one nor renew any old assertion.
             if not set(tags) <= set(old["tags"]) or not set(free) <= set(old["knownFree"]):
                 raise Problem(409 if approving else 400, "ingredient_proof_required")
+            if values.get("partialEcho"):
+                tags, free = old["tags"], old["knownFree"]
         else:
             tags, free = old["tags"], old["knownFree"]
         previous = conn.execute("""SELECT a.id,a.record FROM menu_checks c
@@ -454,6 +461,7 @@ def create(conn, user, body):
     item = dict(old or dict(location, kind="校内", category="其他", date=policy.today(conn,values["campus"]), source="校园维护组",
                             url="", price=None))
     item.update(values)
+    item.pop("partialEcho", None)
     item.pop("ingredientProof", None)
     item.pop("ingredientMode", None)
     item.update(verifiedAt=0, expiresAt=0, price=values.get("price"), priceCents=_cents(values.get("price")),
