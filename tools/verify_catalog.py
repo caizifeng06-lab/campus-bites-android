@@ -1,7 +1,9 @@
 """S1 gates: full row reconciliation, media, detached restarts and two Android read clients."""
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import csv
+import gzip
 import json
 import os
 from pathlib import Path
@@ -23,7 +25,7 @@ import catalog_store as store
 import media
 import policy
 import migrate
-from test_support import NOON, maintainers
+from test_support import NOON, maintainers, assert_unrated_view
 
 
 def tests(out,modules):
@@ -149,6 +151,60 @@ def publish(db, op, item=None, **updates):
         return accepted['item']
 
 
+def check_projection(db,stage,visible,frozen):
+    """Zero reviews in this scenario. Only the public view has the two exact summaries."""
+    test=unittest.TestCase()
+    fields=('ratingSummary','placeRatingSummary')
+    for key in fields:
+        test.assertIsInstance(visible.get(key),dict,stage)
+        test.assertIs(type(visible[key].get('count')),int,stage)
+    assert_unrated_view(test,visible,frozen)
+    def no_scores(obj):
+        test.assertFalse(obj.keys() & {*fields,'rating_version'},stage)
+        return obj
+    no_scores(frozen)
+    with closing(server.connect(db)) as conn:
+        test.assertEqual(conn.execute('SELECT count(*) FROM reviews').fetchone()[0],0,stage)
+        test.assertEqual(conn.execute('SELECT version FROM review_head').fetchone()[0],1,stage)
+        snapshots=conn.execute('SELECT request,record FROM menu_changes').fetchall()
+        test.assertTrue(snapshots,stage)
+        for request,record in snapshots:
+            json.loads(request,object_hook=no_scores)
+            json.loads(record,object_hook=no_scores)
+
+
+def observe_versions(app,seen):
+    """Observe metadata on actual probe responses; leave ReadProbe and the wire bytes intact."""
+    def observe(env,start_response):
+        path=env['PATH_INFO']
+        if path not in ('/v2/bootstrap','/v1/catalog','/v1/menus','/v2/compare') and not path.startswith('/v2/offers/'):
+            return app(env,start_response)
+        info={}
+        def start(status,headers):
+            info.update(headers)
+            info['ok']=status.startswith('200 ')
+            return start_response(status,headers)
+        chunks=app(env,start)
+        if info['ok']:
+            raw=b''.join(chunks)
+            if info.get('Content-Encoding')=='gzip':
+                raw=gzip.decompress(raw)
+            data=json.loads(raw)
+            seen.append(dict(path=path,**{k:data.get(k) for k in (*server.public_api.PINS,'rating_version')}))
+        return chunks
+    return observe
+
+
+def check_versions(stage,seen,probe,offer):
+    expected={p:2 for p in ('/v2/bootstrap','/v1/catalog','/v1/menus','/v2/compare','/v2/offers/'+offer)}
+    assert Counter(row['path'] for row in seen)==expected,(stage,seen)
+    versions={key:probe[key] for key in server.public_api.PINS}
+    versions['rating_version']=1
+    for row in seen:
+        for key,value in versions.items():
+            assert type(row[key]) is int and row[key]==value,(stage,row,key,value)
+
+
 def consistency(db,out):
     probe=compile_probe(db.parent)
     migrate.run(db)
@@ -157,8 +213,10 @@ def consistency(db,out):
     other=migrate.rows()[0]['id']
     cert=create_tls(db.parent/'tls')
     steps=[]
+    seen=[]
+    observed=observe_versions(server.application(db),seen)
     with devices(out/'emulator.log') as ends, patch.object(policy,'now',return_value=NOON), \
-            https(server.application(db),cert) as (url,_),ThreadPoolExecutor(2) as pool:
+            https(observed,cert) as (url,_),ThreadPoolExecutor(2) as pool:
         port=str(urlsplit(url).port)
         for s in ends:
             adb(s,'reverse','tcp:'+port,'tcp:'+port)
@@ -173,12 +231,14 @@ def consistency(db,out):
                     return json.loads(value.splitlines()[-1])
                 except Exception:
                     raise ValueError(value[-1800:])
+            seen.clear()
             results=dict(zip(ends,pool.map(load,ends)))
-            steps.append(dict(operation=stage,clients=results))
+            steps.append(dict(operation=stage,clients=results,responseVersions=list(seen)))
             save(out/'clients.json',steps)
             assert results[ends[0]]==results[ends[1]],stage
             actual=results[ends[0]]
-            assert actual['item']==expected,(stage,actual['item'],expected)
+            check_projection(db,stage,actual['item'],expected)
+            check_versions(stage,seen,actual,expected['id'])
             if config:
                 for k in config:
                     assert actual[k]==config[k],stage
