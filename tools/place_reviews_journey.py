@@ -13,6 +13,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import ssl
+from unittest.mock import patch
 from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
 
@@ -28,6 +29,8 @@ from supply_journey import NAME, TARGET, check_apk, owners
 from test_ranking import SCOPE
 from verify import ROOT, isolated, save
 import catalog_store as store
+import policy
+import reviews
 
 
 REVIEWS = '/v2/reviews/'
@@ -43,6 +46,7 @@ HIDE = '隔离演练，初查疑有不当表述'
 APPEAL = '只描述等候时间，请再次核对原文'
 RESTORE = '复核原文未见辱骂，恢复原评'
 PENDING = '隔离合成待审样本笨蛋'
+TREND_STARS = (3,)*11+(4,)*5+(2,)*5
 
 
 def payload(revision,**fields):
@@ -103,6 +107,66 @@ def only_write(events,method=None,path=None):
 
 def ledgers(db):
     return [identity(db,u) for u in USERS]
+
+
+def private_pending(api,path,withdrawn=False):
+    """A synthetic moderation trigger is never a published star or comment."""
+    mine=api.owner(path,'withdrawn' if withdrawn else 'pending')
+    if not withdrawn:
+        assert mine['comment']==PENDING and mine['stars']==2
+    page=api.page(path,(1,))
+    peer=api.call(B,path)
+    assert peer['summary']==page['summary'] and peer['rating_version']==page['rating_version']
+    assert len(peer['items'])==1 and peer['items'][0]['stars']==1
+    assert PENDING not in str(peer)
+    return page['rating_version']
+
+
+def check_trend(data):
+    s=data['summary']
+    verify_summary(s,TREND_STARS)
+    assert s['trend']==dict(days=30,recent=2.0,previous=4.0,recentCount=5,previousCount=5)
+    assert {(t['kind'],t['name'],t['count'],t['total']) for t in s['tags']}=={
+        ('优点','出品稳定',1,21),('不足','出餐慢',1,21)}
+    assert len(data['items'])==20 and data['next']
+
+
+def trend_fixture(db,api,path):
+    """After the original lifecycle, use the historical namesake for two time windows.
+
+    Keep today's one author, add 20 new fixture authors via the real review handler.
+    Eleven older reviews fill the second page without entering either rolling window.
+    """
+    api.page(path,(1,))
+    now=policy.now()
+    with closing(server.connect(db)) as conn,conn:
+        conn.execute('BEGIN IMMEDIATE')
+        for i,stars in enumerate(TREND_STARS[:-1]):
+            name=f'trendfixture{i:02}'
+            server.create_user(conn,name,PASSWORD)
+            user=conn.execute("SELECT * FROM users WHERE name=?",(name,)).fetchone()
+            days={3:62,4:31,2:1}[stars]
+            tags={11:['出品稳定'],16:['出餐慢']}.get(i,[])
+            with patch.object(policy,'now',return_value=now-days*86400):
+                reply=reviews.handle(conn,user,'PUT',path,payload(0,stars=stars,tags=tags),'')
+            assert reply['status']=='visible'
+    prior=api.call(SEEDS[0],path)['mine']
+    assert prior['stars']==1
+    api.call(SEEDS[0],path,'PUT',payload(prior['revision'],stars=2))
+    page=api.page(path,TREND_STARS)
+    check_trend(page)
+    return page
+
+
+def shrink(api,path,previous):
+    own=api.call(SEEDS[0],path)['mine']
+    assert own['stars']==2
+    api.call(SEEDS[0],path,'DELETE',payload(own['revision']))
+    api.call(None,path+'?'+urlencode({'cursor':previous['next']}),code=409)
+    now=api.page(path,TREND_STARS[:-1])
+    assert now['rating_version']>previous['rating_version']
+    assert now['summary']['trend'] is None and not now['next'] and len(now['items'])==20
+    return now
 
 
 @contextmanager
@@ -471,6 +535,67 @@ def guest_snapshot(ui,out,path,stars,tag=None):
     only_write(requests[start:])
 
 
+def pending_ui(a,b,out,api,other):
+    """Author A and already-open peer B are on the same historical namesake."""
+    sign_in(a,A)
+    with Recording(a.serial,out,'store-pending-author',ui=a) as rec:
+        enter(a,rec,other,BRANCH,(1,))
+        start=len(requests)
+        tap(a,'写评价','2 星')
+        find(a,'短评（选填）')
+        a.field(0,PENDING)
+        tap(a,'发布评价')
+        see(a,'确认匿名公开 2 星评价？',PENDING)
+        only_write(requests[start:])
+        tap(a,'确认发布')
+        see(a,'我的评价 · 待审核',PENDING,caption((1,)),'撤回评价')
+        only_write(requests[start:],'PUT',other)
+        shot(rec,a,'held')
+    pending=private_pending(api,other)
+    with Recording(b.serial,out,'store-pending-peer',ui=b) as rec:
+        refresh(b,other,(1,))
+        find(b,'1 星')
+        assert all(PENDING not in n['text'] and '待审核' not in n['text'] for n in b.nodes())
+        shot(rec,b,'unchanged')
+    with Recording(a.serial,out,'store-pending-remove',ui=a) as rec:
+        start=len(requests)
+        tap(a,'撤回评价','确认撤回')
+        see(a,'我的评价 · 已撤回',caption((1,)))
+        only_write(requests[start:],'DELETE',other)
+        shot(rec,a,'withdrawn')
+    removed=private_pending(api,other,withdrawn=True)
+    assert removed>pending
+    return dict(versions=[pending,removed],visibleCount=1)
+
+
+def trend_ui(b,out,db,api,other):
+    data=trend_fixture(db,api,other)
+    title='近 30 天 2.0 分 · 上期 4.0 分'
+    with Recording(b.serial,out,'store-trend',ui=b) as rec:
+        refresh(b,other,TREND_STARS)
+        see(b,title,'优点','出品稳定 · 1/21','不足','出餐慢 · 1/21')
+        shot(rec,b,'two-periods')
+        find(b,'加载更多评价',scrolls=24)
+        shot(rec,b,'first-page-end')
+    current=shrink(api,other,data)
+    with Recording(b.serial,out,'store-trend-shrunk',ui=b) as rec:
+        start=len(requests)
+        tap(b,'加载更多评价')
+        find(b,'评价有更新，请刷新后再看')
+        only_write(requests[start:])
+        reads=[e for e in requests[start:] if e['path']==other]
+        assert len(reads)==1 and reads[0]['auth'] and reads[0]['status']==409
+        shot(rec,b,'stale-page')
+        # The fresh page must drop the stale trend as well as the old continuation.
+        find(b,'刷新评价',scrolls=24)
+        refresh(b,other,TREND_STARS[:-1])
+        see(b,'两期样本不足，暂不展示趋势','出品稳定 · 1/20','出餐慢 · 1/20')
+        assert not any(n['text']==title for n in b.nodes())
+        shot(rec,b,'below-threshold')
+    return dict(versions=[data['rating_version'],current['rating_version']],
+                trend=data['summary']['trend'],recentAfter=4,staleCursor=409)
+
+
 def exercise(a,b,out,db,proxy,api,targets,result):
     path,other = targets
     before = ledgers(db)
@@ -578,6 +703,12 @@ def exercise(a,b,out,db,proxy,api,targets,result):
     assert not any(e['method']!='GET' and e['path'].startswith('/v2/me') for e in requests[start:])
     result.update(ledgerUnchanged=True,guestCancelled=True,independentModerators=True,
                   sameNameBranchCount=1,pendingNotCounted=True,idempotentReplays=3)
+    stage('historical-pending')
+    result['held']=pending_ui(a,b,out,api,other)
+    stage('historical-trend')
+    result['trendBoundary']=trend_ui(b,out,db,api,other)
+    api.page(path,BASE)
+    assert before==ledgers(db)
     stage('capture-complete')
 
 

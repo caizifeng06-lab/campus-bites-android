@@ -10,6 +10,31 @@ import place_reviews_journey as j
 
 
 class PlaceReviewsJourney(unittest.TestCase):
+    def test_pending_is_private_and_trend_threshold_invalidates_cursor(self):
+        with TemporaryDirectory() as tmp,patch.object(client_lab,'CERT',create_tls(Path(tmp))), \
+                client_lab.sandbox([]) as (db,url,proxy,clock):
+            api=j.Probe(url,client_lab.CERT)
+            path,twin=j.fixture(db)
+            api.seed(path,twin)
+            initial=j.ledgers(db)
+            pending=api.call(j.A,twin,'PUT',j.payload(0,stars=2,comment=j.PENDING))
+            first=j.private_pending(api,twin)
+            api.call(j.A,twin,'DELETE',j.payload(pending['revision']))
+            self.assertGreater(j.private_pending(api,twin,withdrawn=True),first)
+            data=j.trend_fixture(db,api,twin)
+            self.assertEqual(data['summary']['count'],21)
+            self.assertEqual(len(data['items']),20)
+            self.assertEqual(api.page(twin,j.TREND_STARS,'?cursor='+data['next'])['next'],'')
+            for wrong in ({'recentCount':4},{'previous':2.0},{'days':31}):
+                edited=dict(data['summary']['trend'],**wrong)
+                with self.assertRaises(AssertionError):
+                    j.check_trend(dict(data,summary=dict(data['summary'],trend=edited)))
+            shrunk=j.shrink(api,twin,data)
+            self.assertEqual(shrunk['summary']['count'],20)
+            self.assertIsNone(shrunk['summary']['trend'])
+            self.assertEqual(initial,j.ledgers(db))
+            api.page(path,j.BASE)
+
     def test_analytic_oracle_never_smooths_or_displays_small_groups(self):
         self.assertEqual(j.caption([]),'暂无评分')
         self.assertEqual(j.caption(j.BASE),'4 人 · 样本少')

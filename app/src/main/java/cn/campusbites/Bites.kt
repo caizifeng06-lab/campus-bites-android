@@ -184,6 +184,7 @@ class Bites:ViewModel(){
         discardDraft()
         configRevisions.clear()
         reviewVersion=0L
+        reviewNeedsRefresh=false
         interrupted=null
         entering=false
         registered=false
@@ -417,15 +418,32 @@ class Bites:ViewModel(){
         val key=session?:return
         work({CloudApi.call(path,body,key)},done=done)
     }
+    internal var reviewNeedsRefresh by mutableStateOf(false)
+        private set
+    internal fun reviewFailure(failure:CloudError,method:String){
+        error=when{
+            failure.status==409 && failure.code=="changed"->{
+                if(method=="PUT" || method=="DELETE")reviewNeedsRefresh=true
+                "评价已变化，请刷新评价并核对后再提交"
+            }
+            method!="GET" && (failure.status==0 || failure.status>=500)->"提交结果待核对，请刷新评价或按原请求重试"
+            else->failure.messageForUi()
+        }
+    }
+    internal fun reviewReadBack(response:J,id:String,kind:String,old:J?):J{
+        val page=reviewPage(response,id,kind,old)
+        // A failed read or a later page cannot unlock the stale draft.
+        if(old==null)reviewNeedsRefresh=false
+        return page
+    }
     fun reviews(path:String,body:J?=null,method:String="POST",done:(J)->Unit){
         val token=session
         if(body!=null && token==null){error="请先登录";return}
+        if(body!=null && reviewNeedsRefresh && (method=="PUT" || method=="DELETE")){
+            error="请先刷新评价";return
+        }
         work({CloudApi.call(path,body,token,method)},{failure->
-            error=when{
-                failure.status==409 && failure.code=="changed"->"评价已变化，请刷新评价并核对后再提交"
-                body!=null && (failure.status==0 || failure.status>=500)->"提交结果待核对，请刷新评价或按原请求重试"
-                else->failure.messageForUi()
-            }
+            reviewFailure(failure,if(body==null)"GET" else method)
         }){response->
             observeRatings(response,required=true)
             done(response)

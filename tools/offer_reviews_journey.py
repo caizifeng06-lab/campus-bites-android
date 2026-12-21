@@ -7,6 +7,7 @@ import argparse
 from contextlib import closing, contextmanager
 from io import BytesIO
 import json
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,7 +15,7 @@ from client_lab import APK, CERT, PASSWORD, find, launch, requests, sandbox, ser
 from device_record import Recording
 from device_ui import UI
 from lab import PRIMARY, Blocked, adb, devices
-from layout_journey import guard
+from layout_journey import button,guard
 import place_reviews_journey as places
 from place_reviews_journey import (A, B, BASE, LOW, HIGH, REVIEWS, QUEUE, SEEDS, FIRST,
                                   action, caption, only_write, payload, public_only,
@@ -71,6 +72,38 @@ def conflict(events):
     assert len(writes)==1
     row = writes[0]
     assert row['method']=='PUT' and row['auth'] and row['path']==PATH and row['status']==409
+
+
+def reread(events):
+    conflict(events)
+    assert len(events)==2 and events[0]['method']=='PUT'
+    e=events[1]
+    assert e['path']==PATH and e['method']=='GET' and e['auth'] and e['status']==200
+
+
+def rank_oracle(api,stars):
+    data=api.read(api.rows[0],stars)
+    version=data['rating_version']
+    row,order,bonus=api.rank(version)
+    assert order[0][0]==TARGET and row['ratingSummary']==data['summary']
+    assert row['placeRatingSummary']==api.direct and row['priceCents']==1100
+    if len(stars)<5:
+        assert not bonus and order==api.order
+        reason='这道菜没有额外加减分。同分时先选低价，再按供给编号排序。'
+        points=0
+    else:
+        factor,=bonus
+        points=factor['points']
+        assert 0<points<=1 and not factor['promoted'] and factor['withoutRank']==1
+        reason='公开评价 · '+factor['label']+' +'+format(Decimal(str(points)).normalize(),'f')+' 分'
+    return dict(version=version,points=points,reason=reason)
+
+
+def star_only(api,stars):
+    review=api.call(B,PATH)['mine']
+    assert review['status']=='visible' and review['stars']==stars[-1]
+    assert not review['comment'] and not review['tags'] and not review['selfReported']
+    return rank_oracle(api,stars)
 
 
 def fixture(db):
@@ -141,8 +174,10 @@ class Probe(places.Probe):
         assert len({r['id'] for r in data['items']})==len(stars)
         return data
 
-    def rank(self):
+    def rank(self,version=None):
         data = self.call(None,'/v2/selection','POST',SCOPE)
+        if version is not None:
+            assert data['rating_version']==version
         choices = data['items']
         row, = [r for r in choices if r['id']==TARGET]
         assert not any(r['id'] in {x['id'] for x in self.rows[1:]} for r in choices)
@@ -198,7 +233,7 @@ class Probe(places.Probe):
             r = offers[original['id']]
             verify_summary(r['ratingSummary'],expected)
             assert r['placeRatingSummary']==self.direct and r['supplyState']==original['supplyState']
-        row,order,bonus = self.rank()
+        row,order,bonus = self.rank(data['rating_version'])
         assert row['ratingSummary']==data['summary'] and row['placeRatingSummary']==self.direct
         assert row['priceCents']==self.price
         if len(stars)<5:
@@ -397,10 +432,102 @@ def stale(ui,out):
         find(ui,'评价已变化，请刷新评价并核对后再提交')
         conflict(requests[start:])
         shot(rec,ui,'conflict')
+        # Touch the disabled label, not an enabled-only selector. A stale PUT
+        # cannot be replayed until the latest full page is read and checked.
+        find(ui,'旧稿已暂停，请先刷新评价。')
+        find(ui,'确认发布')
+        assert button(ui.nodes(),'确认发布') is None
+        ui.tap('确认发布',True)
+        find(ui,'旧稿已暂停，请先刷新评价。')
+        conflict(requests[start:])
+        shot(rec,ui,'retry-blocked')
         refresh(ui,PATH,HIGH)
+        reread(requests[start:])
         see(ui,'我的评价 · 已公开',COMMENT,'修改评价')
+        assert all(n['text'] not in ('确认发布','旧稿已暂停，请先刷新评价。') for n in ui.nodes())
         reject_private(ui)
         shot(rec,ui,'reread')
+
+
+def home_rating(ui,rec,stars,oracle):
+    start=len(requests)
+    tap(ui,'选餐')
+    see(ui,NAME,'菜品 '+caption(stars),'店铺 '+caption(STORE_STARS),'¥11')
+    shot(rec,ui,'home')
+    tap(ui,'为什么')
+    see(ui,'为什么选这道',NAME+' · ¥11',oracle['reason'])
+    assert all('因此排到前面' not in n['text'] and '去掉这项会排第' not in n['text']
+               for n in ui.nodes())
+    shot(rec,ui,'why')
+    tap(ui,'收起依据')
+    only_write(requests[start:])
+    assert any(x['path']=='/v2/selection' and x['auth'] and x['status']==200 for x in requests[start:])
+
+
+def guest_star(a,b,out,api,rows,db):
+    """A fresh guest becomes B, who has never recorded a meal for this offer."""
+    assert not identity(db,B)['meals'] and api.call(B,PATH)['mine'] is None
+    initial=rank_oracle(api,BASE)
+    sign_in(a,A)
+    with Recording(a.serial,out,'offer-star-observer',ui=a) as rec:
+        open_offer(a,rec,0,rows,BASE,1100)
+    launch(b)
+    tap(b,'游客访问')
+    b.wait('本餐条件',20)
+    start=len(requests)
+    with Recording(b.serial,out,'offer-star-guest',ui=b) as rec:
+        open_offer(b,rec,0,rows,BASE,1100)
+    tap(b,'写评价')
+    b.wait('登录食间',15)
+    tap(b,'返回')
+    see(b,'菜品口碑',LABEL,caption(BASE),'写评价')
+    only_write(requests[start:])
+    assert not any(e['auth'] for e in requests[start:])
+    with Recording(b.serial,out,'offer-star-cancel',ui=b) as rec:
+        shot(rec,b,'returned')
+    # Neither login screen nor any credentials are recorded.
+    start=len(requests)
+    tap(b,'写评价')
+    b.wait('登录食间',15)
+    b.field(0,B)
+    b.field(1,PASSWORD)
+    tap(b,'登录')
+    b.wait('菜品口碑',22,True)
+    see(b,'粤海 · '+NAME,LABEL,caption(BASE),'写评价')
+    only_write(requests[start:])
+    assert any(e['method']=='GET' and e['path']==PATH and e['auth'] and e['status']==200
+               for e in requests[start:])
+    with Recording(b.serial,out,'offer-star-only',ui=b) as rec:
+        shot(rec,b,'returned')
+        start=len(requests)
+        tap(b,'写评价','5 星','发布评价')
+        see(b,'确认匿名公开 5 星评价？','确认发布')
+        assert not any('自报吃过' in n['text'] for n in b.nodes())
+        only_write(requests[start:])
+        shot(rec,b,'preview')
+        tap(b,'确认发布')
+        see(b,'我的评价 · 已公开',caption(HIGH),'撤回评价')
+        only_write(requests[start:],'PUT',PATH)
+        shot(rec,b,'public')
+        changed=star_only(api,HIGH)
+        home_rating(b,rec,HIGH,changed)
+    with Recording(a.serial,out,'offer-star-observed',ui=a) as rec:
+        refresh(a,PATH,HIGH)
+        shot(rec,a,'published')
+    with Recording(b.serial,out,'offer-star-remove',ui=b) as rec:
+        start=len(requests)
+        tap(b,'详情','评这道菜')
+        see(b,'菜品口碑',LABEL,caption(HIGH),'撤回评价')
+        tap(b,'撤回评价','确认撤回')
+        see(b,'我的评价 · 已撤回',caption(BASE))
+        only_write(requests[start:],'DELETE',PATH)
+        removed=rank_oracle(api,BASE)
+        home_rating(b,rec,BASE,removed)
+    with Recording(a.serial,out,'offer-star-removed',ui=a) as rec:
+        refresh(a,PATH,BASE)
+        shot(rec,a,'withdrawn')
+    assert initial['version']<changed['version']<removed['version']
+    return dict(before=initial,starOnly=changed,after=removed,guestCancelled=True)
 
 
 def exercise(a,b,out,db,proxy,api,rows,result):
@@ -517,6 +644,10 @@ def exercise(a,b,out,db,proxy,api,rows,result):
     assert ledgers(db)==saved and private_meal(db)==meal
     result.update(historicalCents=1000,sameNameTargets=4,conflictStatus=409,
                   replayCount=3,ledgerUnchanged=True,smallSampleBonus=0,reportDecision='dismiss')
+    stage('guest-star-only')
+    result['starOnlyJourney']=guest_star(a,b,out,api,rows,db)
+    assert ledgers(db)==saved and private_meal(db)==meal
+    result['staleRetryWrites']=0
     stage('capture-complete')
 
 

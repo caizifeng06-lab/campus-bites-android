@@ -12,6 +12,15 @@ import public_api
 
 
 class OfferReviewJourneyTests(unittest.TestCase):
+    def test_stale_confirmation_cannot_issue_a_second_request_before_readback(self):
+        put=dict(method='PUT',path=j.PATH,auth=True,status=409)
+        read=dict(put,method='GET',status=200)
+        j.reread([put,read])
+        for invalid in ([put],[read,put],[put,put,read],[put,dict(read,status=409)],
+                        [put,dict(read,path=j.PATH+'-other')],[put,dict(read,auth=False)]):
+            with self.assertRaises(AssertionError):
+                j.reread(invalid)
+
     def test_ledger_leaks_and_missing_conflict_cannot_pass(self):
         for field in ({'mealId':'masked'},{'comment':j.PRIVATE},{'meta':{'action':'仅记录'}},
                       {'comment':'公开'+j.PRIVATE},{'uid':'masked'},{'note':'太油'}):
@@ -87,6 +96,17 @@ class OfferReviewJourneyTests(unittest.TestCase):
             api.verify(j.BASE)
             self.assertEqual(before,j.ledgers(db))
             self.assertEqual(j.private_meal(db),meal)
+            before_stars=j.rank_oracle(api,j.BASE)
+            self.assertEqual(before_stars['points'],0)
+            only=api.call(j.B,j.PATH,'PUT',j.payload(0,stars=5))
+            current=j.star_only(api,j.BASE+(5,))
+            self.assertGreater(current['points'],0)
+            self.assertGreater(current['version'],before_stars['version'])
+            api.call(j.B,j.PATH,'DELETE',j.payload(only['revision']))
+            after=j.rank_oracle(api,j.BASE)
+            self.assertEqual(after['points'],0)
+            self.assertGreater(after['version'],current['version'])
+            self.assertEqual(j.ledgers(db),before)
 
 
 if __name__=='__main__':

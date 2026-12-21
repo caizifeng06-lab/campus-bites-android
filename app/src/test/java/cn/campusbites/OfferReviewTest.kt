@@ -16,6 +16,56 @@ class OfferReviewTest{
     @get:Rule val ui=createComposeRule()
     private val offer=UUID.randomUUID().toString()
     private val place=UUID.randomUUID().toString()
+    @Test fun staleDraftMustReadBackBeforeAnotherPublish(){
+        val b=Bites()
+        b.stack=listOf(Target(Route.OfferReviews,id=offer))
+        var writes=0
+        ui.setContent{MealTheme{androidx.compose.foundation.layout.Column{
+            RatingEditor(b,obj("revision" to 3,"stars" to 2),emptyList(),"",{}, {
+                writes++
+                b.reviewFailure(CloudError(409,"changed"),"PUT")
+            })
+        }}}
+        ui.onNodeWithText("3 星").performClick()
+        ui.onNodeWithText("保存修改").performClick()
+        ui.onNodeWithText("确认发布").performClick()
+        ui.runOnIdle {
+            assertEquals(1,writes)
+            assertEquals("评价已变化，请刷新评价并核对后再提交",b.error)
+        }
+        ui.onNodeWithText("确认发布").assertIsNotEnabled().performTouchInput{click()}
+        ui.runOnIdle { assertEquals(1,writes) }
+        ui.onNodeWithText("取消").performClick()
+        ui.onNodeWithText("保存修改").assertIsNotEnabled()
+        ui.runOnIdle {
+            val fresh=obj("rating_version" to 14,"items" to emptyList<J>(),"summary" to obj("count" to 5),
+                "target" to obj("kind" to "offer","name" to "饭","campus" to "甲","id" to offer,
+                    "placeId" to place,"place" to "食堂"))
+            assertThrows(CloudError::class.java){b.reviewReadBack(fresh,place,"offer",null)}
+            assertTrue(b.reviewNeedsRefresh)
+            b.reviewReadBack(fresh,offer,"offer",fresh)
+            assertTrue(b.reviewNeedsRefresh)
+            b.reviewReadBack(fresh,offer,"offer",null)
+            assertFalse(b.reviewNeedsRefresh)
+        }
+    }
+    @Test fun authorConflictIsDifferentFromTimeoutAndPagination(){
+        val b=Bites()
+        b.reviewFailure(CloudError(503,"unavailable"),"PUT")
+        assertTrue(b.error.contains("原请求重试"))
+        assertFalse(b.reviewNeedsRefresh)
+        b.reviewFailure(CloudError(409,"stale_cursor"),"GET")
+        assertEquals("评价有更新，请刷新后再看",b.error)
+        assertFalse(b.reviewNeedsRefresh)
+        b.reviewFailure(CloudError(409,"changed"),"POST")
+        assertFalse(b.reviewNeedsRefresh)
+        b.reviewFailure(CloudError(409,"changed"),"DELETE")
+        assertTrue(b.reviewNeedsRefresh)
+        b.reviewFailure(CloudError(0,"timeout"),"GET")
+        assertTrue(b.reviewNeedsRefresh)
+        b.logout()
+        assertFalse(b.reviewNeedsRefresh)
+    }
     @Test fun rejectWrongBranchAndPrivateFields(){
         fun page()=obj("rating_version" to 9,"items" to emptyList<J>(),"summary" to obj("count" to 0),
             "target" to obj("kind" to "offer","name" to "盖饭","campus" to "甲","id" to offer,

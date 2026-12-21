@@ -128,7 +128,7 @@ internal fun RatingEditor(b:Bites,mine:J,tags:List<String>,meal:String,cancel:()
     var confirm by remember{mutableStateOf(false)}
     val key=remember(stars,selected,comment,link){UUID.randomUUID().toString()}
     val focus=LocalFocusManager.current
-    val editable=!b.busy && !confirm
+    val editable=!b.busy && !confirm && !b.reviewNeedsRefresh
     BackHandler{if(!b.busy){if(confirm)confirm=false else cancel()}}
     Text("匿名公开星级及你选择的内容。个人笔记、口味档案不会公开。",style=MaterialTheme.typography.bodySmall,color=Muted)
     if(confirm){
@@ -139,7 +139,7 @@ internal fun RatingEditor(b:Bites,mine:J,tags:List<String>,meal:String,cancel:()
             if(link)Text("自报吃过",style=MaterialTheme.typography.bodySmall,color=Muted)
         }
         Text("确认匿名公开 $stars 星评价？",style=MaterialTheme.typography.titleSmall)
-        Primary("确认发布",enabled=!b.busy){
+        Primary("确认发布",enabled=!b.busy && !b.reviewNeedsRefresh){
             val data=request(mine.i("revision"),key).put("stars",stars).put("tags",A(selected)).put("comment",comment.trim())
             if(link)data.put("mealId",meal)
             submit(data)
@@ -251,7 +251,7 @@ private fun MyReview(b:Bites,page:J,path:String,editor:Boolean,toggle:(Boolean)-
     }
     if(status.isNotBlank())Text("我的评价 · "+(states[status]?:"请刷新"),style=MaterialTheme.typography.titleSmall,color=Jade)
     if(status.isBlank() || status=="withdrawn"){
-        Primary("写评价",enabled=!b.busy){
+        Primary("写评价",enabled=!b.busy && !b.reviewNeedsRefresh){
             if(!b.member)b.open(b.target.copy(route=if(b.route==Route.OfferReviews) Route.WriteOffer else Route.WritePlace))
             else toggle(true)
         }
@@ -266,16 +266,16 @@ private fun MyReview(b:Bites,page:J,path:String,editor:Boolean,toggle:(Boolean)-
         "withdraw"->{
             Text("撤回后不再公开，也不再计入评分。")
             Row(verticalAlignment=Alignment.CenterVertically){
-                Primary("确认撤回",enabled=!b.busy){
+                Primary("确认撤回",enabled=!b.busy && !b.reviewNeedsRefresh){
                     b.reviews(path,request(mine.i("revision"),key),"DELETE"){success()}
                 }
                 TextButton({action=""},enabled=!b.busy){Text("取消")}
             }
         }
         else->FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            if(mine.optBoolean("canEdit"))Secondary("修改评价",enabled=!b.busy){toggle(true)}
+            if(mine.optBoolean("canEdit"))Secondary("修改评价",enabled=!b.busy && !b.reviewNeedsRefresh){toggle(true)}
             if(mine.optBoolean("canAppeal"))Secondary("提交申诉",enabled=!b.busy){action="appeal"}
-            TextButton({action="withdraw"},enabled=!b.busy){Text("撤回评价")}
+            TextButton({action="withdraw"},enabled=!b.busy && !b.reviewNeedsRefresh){Text("撤回评价")}
         }
     }
 }
@@ -302,7 +302,7 @@ internal fun PublicReviews(b:Bites){
         if(!more){page=null;editor=false}
         notice=after
         b.reviews("$path?$params"){response->
-            page=reviewPage(response,id,kind,old)
+            page=b.reviewReadBack(response,id,kind,old)
             sort=order
         }
     }
@@ -314,6 +314,7 @@ internal fun PublicReviews(b:Bites){
             TextButton({load()},enabled=!b.busy){Text("刷新评价")}
         }
         if(notice.isNotBlank())Text(notice,color=Jade)
+        if(b.reviewNeedsRefresh && !b.busy && page!=null)Text("旧稿已暂停，请先刷新评价。",color=Muted)
         if(page==null && b.busy)ReviewLoading()
         page?.let{p->
             val target=p.o("target")
