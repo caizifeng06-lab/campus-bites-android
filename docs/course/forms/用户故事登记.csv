@@ -1,10 +1,10 @@
 ﻿编号,优先级,迭代,需求分类,标题,当前进度,关联故事,处理人,创建人,预计开始,预计结束,验收结论,证据链接,Issue
-US32,P0,下一版,云端数据,验证云端是业务数据唯一来源,已迁云，需持续回归,US09、US30,,,,,,,
-US27,P0,下一版,身份入口,冷启选择身份并从登录返回,入口已具备，需串联,US06、US09,,,,,,,
-US06,P0,下一版,个人档案,建立可跳过的口味档案,可编辑，缺注册引导,无,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/6
-US01,P0,下一版,食堂目录,查询食堂窗口和当餐菜品,云目录已接通，现场未核,无,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/1
-US30,P0,下一版,图片治理,核对实拍、参考和撤图,已有版本化媒体，待补供图,US01、US31,,,,,,,
-US29,P0,下一版,视觉体验,在高清屏上看清主菜和行动入口,视觉复核未过,US02、US28,,,,,,,
+US32,P0,下一版,云端数据,验证云端是业务数据唯一来源,已迁云，需持续回归 ｜ 〔开发 D01〕云端版本与恢复，待分级复验,US09、US30,,,,,,〔开发 D01〕../../reviews/development-cloud.md,
+US27,P0,下一版,身份入口,冷启选择身份并从登录返回,入口已具备，需串联 ｜ 〔开发 D02〕注册、建档与返回目标，待分级复验,US06、US09,,,,,,〔开发 D02〕../../reviews/development-identity.md,
+US06,P0,下一版,个人档案,建立可跳过的口味档案,可编辑，缺注册引导 ｜ 〔开发 D02〕注册、建档与返回目标，待分级复验,无,,,,,,〔开发 D02〕../../reviews/development-identity.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/6
+US01,P0,下一版,食堂目录,查询食堂窗口和当餐菜品,云目录已接通，现场未核 ｜ 〔开发 D03〕当餐供给、授权图片与独立演示，待分级复验,无,,,,,,〔开发 D03〕../../reviews/development-catalog.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/1
+US30,P0,下一版,图片治理,核对实拍、参考和撤图,已有版本化媒体，待补供图 ｜ 〔开发 D03〕当餐供给、授权图片与独立演示，待分级复验,US01、US31,,,,,,〔开发 D03〕../../reviews/development-catalog.md,
+US29,P0,下一版,视觉体验,在高清屏上看清主菜和行动入口,视觉复核未过 ｜ 〔开发 D04〕选餐首屏与尺寸，待分级复验,US02、US28,,,,,,〔开发 D04〕../../reviews/development-home.md,
 US28,P0,下一版,商户发现,按门店进入窗口与菜品,有检索，仍按菜平铺,US01、US25,,,,,,,
 US02,P0,下一版,智能选餐,按预算和忌口推荐至多三道菜,有规则，理由偏弱,US01、US06,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/2
 US07,P0,下一版,本餐卡,课间快选并解释无结果原因,已能换批及说明无解,US02、US03,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/7

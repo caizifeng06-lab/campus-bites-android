@@ -111,3 +111,22 @@
 2026-12-22,test_venue.VenueTest,test_no_overwrite_on_rollback,PASS,0.5.0 服务端单元测试
 2026-12-22,test_venue.VenueTest,test_publish_and_revert,PASS,0.5.0 服务端单元测试
 2026-12-22,test_venue.VenueTest,test_unknown_collision_and_rights,PASS,0.5.0 服务端单元测试
+2026-12-22,test_ledger.Ledger,test_subresources_and_lost_reply_use_committed_profile_campus,开发复测通过,开发 D01 · US32-01 · ../../delivery/us32-server.md
+2026-12-22,test_legacy.PrivateMigration,test_torn_restore_equal_revision_delete_wins_in_either_order,开发复测通过,开发 D01 · US32-03 · ../../delivery/us32-server.md
+2026-12-22,test_legacy.PrivateMigration,test_only_a_matching_newer_put_can_supersede_a_delete,开发复测通过,开发 D01 · US32-03 · ../../delivery/us32-server.md
+2026-12-22,test_legacy.PrivateMigration,test_receipt_only_delete_survives_upgrade_and_snapshot_replay,开发复测通过,开发 D01 · US32-04 · ../../delivery/us32-server.md
+2026-12-22,test_legacy.PrivateMigration,test_incomplete_migration_marker_does_not_authorize_a_fresh_ledger,开发复测通过,开发 D01 · US32-04 · ../../delivery/us32-server.md
+2026-12-22,test_ranking.RankingTest,test_profile_and_confirmed_meal_sources_never_become_suggestions,开发复测通过,开发 D02 · US06-02 · ../../delivery/us06server.md
+2026-12-22,test_ledger.Ledger,test_onboarding_defaults_sparse_undo_and_old_profile_writes,开发复测通过,开发 D02 · US06-03 · ../../delivery/us06server.md
+2026-12-22,test_sync.SyncTest,test_onboarding_cancel_skip_relogin_and_undo,开发复测通过,开发 D02 · US06-03 · ../../delivery/us06server.md
+2026-12-22,test_ranking.RankingTest,test_profile_hard_restriction_overrides_temporary_false_and_soft_signals,开发复测通过,开发 D02 · US06-04 · ../../delivery/us06server.md
+2026-12-22,test_ranking.RankingTest,test_onboarding_first_meal_revalidated_after_cross_session_edit,开发复测通过,开发 D02 · US06-04 · ../../delivery/us06server.md
+2026-12-22,test_catalog.CatalogTest,test_different_windows_and_crossed_evidence_fail_closed,开发复测通过,开发 D03 · US01-02 · ../../delivery/catalog-server.md
+2026-12-22,test_catalog.CatalogTest,test_supply_proof_and_expiry_do_not_replace_reference,开发复测通过,开发 D03 · US01-03 · ../../delivery/catalog-server.md
+2026-12-22,test_media_changes.MediaChanges,test_owner_withdrawal_and_misbinding,开发复测通过,开发 D03 · US30-03 · ../../delivery/catalog-server.md
+2026-12-22,test_media_changes.MediaChanges,test_wrong_image_report_review_and_undo_protection,开发复测通过,开发 D03 · US30-03 · ../../delivery/catalog-server.md
+2026-12-22,test_media_changes.MediaChanges,test_hidden_media_and_expired_paginated_snapshot,开发复测通过,开发 D03 · US30-03 · ../../delivery/catalog-server.md
+2026-12-22,test_media_changes.MediaChanges,test_meal_image_is_only_a_current_projection,开发复测通过,开发 D03 · US30-03 · ../../delivery/catalog-server.md
+2026-12-22,test_media_changes.MediaChanges,test_moderation_privacy_scope_and_replay,开发复测通过,开发 D03 · US30-04 · ../../delivery/catalog-server.md
+2026-12-22,test_media_changes.MediaChanges,test_malformed_rights_rejection_retirement_and_version_conflict,开发复测通过,开发 D03 · US30-04 · ../../delivery/catalog-server.md
+2026-12-22,test_media_changes.MediaChanges,test_revoked_scope_and_expired_grant_are_rechecked,开发复测通过,开发 D03 · US30-04 · ../../delivery/catalog-server.md

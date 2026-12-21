@@ -1,5 +1,9 @@
 # 食间后端与 Android 联调 · 0.5.0
 
+<!-- CampusBites:delivery -->
+> [0.6.0 开发记录](../docs/delivery/README.md) · D04 选餐首屏与尺寸 · P0 已记录 0 轮 · P1 已记录 0 轮 · P2 已记录 0 轮。下文 0.5.0 部分保留为历史基线。
+<!-- /CampusBites:delivery -->
+
 [服务契约及 JSON 示例](../docs/050/contract-v2.md) · [公开目录](../docs/050/S1.md) · [账号与审核](../docs/050/S2.md) · [独立复验](../docs/050/review.md) · [版本交接](../docs/050/handoff.md)
 
 本目录提供 Python WSGI 应用和 SQLite 数据层。请使用完整的本版服务模块。启动只建表，菜单、授权图片和可变配置由迁移工具写入。运行时无需 Android 工程和历史 Git 对象。将新代码复制到开发区不会更新公网服务。
