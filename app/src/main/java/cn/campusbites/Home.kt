@@ -1,230 +1,331 @@
 package cn.campusbites
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
-import kotlin.math.ceil
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
-@Composable fun Home(s:AppState) {
-    val f=s.filters
-    val result=s.ranking
-    val top=result.top
-    val first=top.firstOrNull()
-    val selected=first!=null && f.chosen.isNotEmpty() && first.item.id==f.chosen
-    val scroll=rememberScrollState()
-    LaunchedEffect(top.map{it.item.id},f.chosen,f.period,s.day){s.rememberHistory()}
-    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal=18.dp).padding(top=9.dp,bottom=40.dp)) {
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Label("食间",17,strong=true)
-            Row(Modifier.clickable{s.modal="选择校区与食堂"}.padding(10.dp),verticalAlignment=Alignment.CenterVertically) {
-                Icon(Icons.Outlined.LocationOn,null,Modifier.size(15.dp),tint=Grey)
-                Space(3)
-                Label(if(f.place!="")f.place.take(9) else f.campus+"校区",12)
-                Icon(Icons.Outlined.ArrowDropDown,null,Modifier.size(15.dp))
-            }
-            Spacer(Modifier.weight(1f))
-            Glyph(Icons.Outlined.FavoriteBorder,"我的收藏"){s.modal="收藏与避雷"}
+@Composable
+private fun HomeLink(text: String, b: Bites, icon: ImageVector? = null, label: String = "", action: () -> Unit) {
+    TextButton(onClick = action, enabled = !b.busy,
+        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics {
+            if (label.isNotEmpty()) contentDescription = label
+        }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
+        if (icon != null) {
+            Icon(icon, null, Modifier.size(17.dp))
+            Spacer(Modifier.width(5.dp))
         }
-        Space(11)
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(7.dp)) {
-            Chip(f.period,arrow=true,modifier=Modifier.weight(.95f)){s.modal="餐次"}
-            Chip("${f.budget}元以内",arrow=true,modifier=Modifier.weight(1.33f)){s.modal="预算"}
-            Chip(if(f.light)"清淡" else "口味",Modifier.weight(.96f),f.light||f.exclude.isNotEmpty()||s.me.profile.avoids.isNotEmpty(),true){s.modal="口味"}
-            Chip(if(f.yesterday)"避昨天" else "不重复",Modifier.weight(1.12f),f.yesterday,true){s.modal="不重复"}
+        Text(text, style = MaterialTheme.typography.titleSmall)
+    }
+}
+
+private enum class HomePanel { Results, Filters, Reset }
+
+@Composable
+fun Home(b: Bites) {
+    var panel by remember(b.rank) { mutableStateOf(HomePanel.Results) }
+    val scroll = b.scroll()
+    // Preserve the reading position when returning from a detail or cancelled sign-in.
+    var last by remember { mutableStateOf(b.rank) }
+    LaunchedEffect(b.rank) {
+        if (last !== b.rank) {
+            scroll.scrollTo(0)
+            last = b.rank
         }
-        if(f.exclude.isNotEmpty() || s.me.profile.avoids.isNotEmpty()) {
-            val messages=listOfNotNull(
-                s.me.profile.avoids.takeIf { it.isNotEmpty() }?.let { "长期避开"+it.joinToString("、") },
-                (f.exclude-s.me.profile.avoids).takeIf { it.isNotEmpty() }?.let { "本餐避开"+it.joinToString("、") }
-            )
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Label(messages.joinToString(" · "),11,Jade,modifier=Modifier.weight(1f))
-                Label("调整",12,Grey,modifier=Modifier.clickable { s.modal="口味" }.padding(8.dp))
-            }
-        } else Space(10)
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Label(if(selected)"本餐选择" else "本餐推荐",15,strong=true)
-            Space(9)
-            Label(if(f.demo)"示例菜单" else "核实菜单",11,Jade,modifier=Modifier.clickable{s.modal="选择校区与食堂"}.padding(3.dp))
-            Spacer(Modifier.weight(1f))
-            Row(Modifier.clickable{if(f.seen.isNotEmpty()&&result.results.size<=3)s.set(f) else s.next()}.padding(vertical=11.dp),
-                verticalAlignment=Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Refresh,null,Modifier.size(16.dp),tint=Grey); Space(4)
-                Label(if(f.seen.isNotEmpty() && result.results.size<=3)"重新浏览" else "换一批",12,Grey)
-            }
+    }
+    if (panel != HomePanel.Results) {
+        val close = { panel = HomePanel.Results }
+        BackHandler { if (!b.busy) close() }
+        if (panel == HomePanel.Filters) FilterEditor(b, close) else ResetMeal(b, close)
+        return
+    }
+    val rows = b.rank.rows()
+    val chosen = b.chosen
+    val featured = chosen ?: rows.firstOrNull()
+    val sections = b.cfg.strings("homeSections")
+    val flags = b.cfg.o("flags")
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(b.f.campus + "校区 · " + b.f.period, Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.headlineSmall)
+            HomeLink("口味档案", b, Icons.Outlined.Tune) { b.go(Route.Profile) }
         }
-        ServingStatus(s)
-        if(f.skipped.isNotEmpty()) {
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Label("已跳过 "+s.menu.find{ it.id==f.skipped.last() }?.name.orEmpty(),12,Grey,modifier=Modifier.weight(1f))
-                Label("撤销跳过",12,Jade,true,Modifier.clickable { s.undoSkip() }.padding(8.dp))
-            }
-        }
-        Space(6)
-        if(first!=null) {
-            val o=first.item
-            Box(Modifier.fillMaxWidth().clickable { s.detail(o) }) {
-                FoodImage(o,Modifier.fillMaxWidth().aspectRatio(2.48f),10)
-            }
-            Space(9)
-            Row(verticalAlignment=Alignment.CenterVertically){
-                Label(o.name,16,strong=true,modifier=Modifier.weight(1f).clickable{s.detail(o)},max=2)
-                Label(money(o.price),16,Orange,true)
-            }
-            Space(3)
-            Label(o.location+"　"+first.reasons.joinToString(" · "),12,Grey,max=2)
-            if(!o.demo && s.published!=null) Label("窗口核实 · "+o.verification(),11,Grey)
-            Space(13)
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                Action(if(!selected)"卖完了，换一道" else "取消选择",Modifier.weight(1f),false) {
-                    if(!selected)s.skip(o.id) else s.feature(o.id)
-                }
-                Action(if(!selected)"就吃这个" else "确认吃过",Modifier.weight(1f)) {
-                    if(!selected)s.feature(o.id,true) else s.confirmMeal(o)
-                }
-            }
-            if(selected)Label("已选定，吃完后再确认记入个人记录。",12,Grey,modifier=Modifier.padding(top=10.dp))
-            Space(13)
-            if(top.size>1) {
-                Section("其他选择")
-                top.drop(1).forEach { alt->
-                    DishRow(alt.item,alt.item.location+" · "+alt.reasons.first()) { s.feature(alt.item.id) }
-                }
-            }
-        } else {
-            Column(Modifier.fillMaxWidth().padding(vertical=24.dp)){
-                Label("没有符合条件的菜",16,strong=true);Space(8)
-                Label(if(f.demo)"保留了你的预算和忌口，可调整本餐条件。" else "仅推荐本餐核实过的菜。历史菜单可在「发现」查看。",13,Grey)
-                result.failures.forEach { (name,n)->Label("$name　$n 道",12,Grey,modifier=Modifier.padding(top=5.dp)) }
-                result.nextPrice?.let {
-                    val price=ceil(it).toInt()
-                    Space(13);Action("预算调至 ${price} 元可选 ${result.nextName}",Modifier.fillMaxWidth()){
-                        s.set(f.copy(budget=price))
-                    }
-                }
-                Space(12);Action(if(!f.demo)"查看公开资料" else "重新选择",Modifier.fillMaxWidth(),false) {
-                    if(!f.demo)s.tab=1 else s.modal="重置本餐"
-                }
-            }
-        }
-        val publicRows=remember(s.menu,f.campus) {
-            val picks=listOf("咖喱鸡盖浇饭","烧鸭套餐","牛肉炒河粉","麻婆豆腐","葡挞")
-            s.menu.filter { it.kind=="校内" && it.campus==f.campus && !it.stall.contains("教师") && it.price!=null }
-                .sortedBy {picks.indexOf(it.name).let { n->if(n<0)99 else n }}.distinctBy{it.name}.take(3)
-        }
-        if(publicRows.isNotEmpty() && f.demo) {
-            Space(10)
-            Section("深大菜单参考","查看全部"){s.tab=1}
-            Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                publicRows.forEach { item->
-                    Column(Modifier.weight(1f).clickable { s.detail(item) }) {
-                        FoodImage(item,Modifier.fillMaxWidth().aspectRatio(1.68f),8)
-                        Space(4);Label(item.name,12,strong=true,max=1)
-                        Label(money(item.price)+" · "+item.place,11,Grey,max=1)
+        sections.forEach { section ->
+            when (section) {
+                "条件" -> Conditions(b) { panel = HomePanel.Filters }
+                "公告" -> if (flags.optBoolean("showNotice") && b.cfg.s("announcement").isNotBlank())
+                    HomeNotice(b.cfg.s("announcement"))
+                "首选" -> if (featured != null) Featured(b, featured, chosen != null)
+                "备选" -> if (featured != null) {
+                    val others = rows.filterNot { it.id() == featured.id() }.take(2)
+                    if (others.isNotEmpty()) {
+                        Text("也可以试试", Modifier.padding(top = 8.dp).semantics { heading() },
+                            style = MaterialTheme.typography.titleMedium)
+                        others.forEach { item -> Alternative(b, featured, item) }
                     }
                 }
             }
-            Label("公开资料 · 非实时供应",11,Grey,modifier=Modifier.padding(top=6.dp))
         }
-        val fav=s.menu.filter{it.id in s.me.favorites}
-        if(fav.isNotEmpty()){
-            Space(12);Section("我的收藏","全部"){s.modal="收藏与避雷"}
-            fav.take(2).forEach{DishRow(it){s.detail(it)}}
+        if ("公告" !in sections && flags.optBoolean("showNotice") && b.cfg.s("announcement").isNotBlank())
+            HomeNotice(b.cfg.s("announcement"))
+        if (featured == null) EmptySelection(b)
+        if (b.rank.s("ingredientHint").isNotBlank())
+            Text(b.rank.s("ingredientHint"), color = Muted, style = MaterialTheme.typography.bodySmall)
+        HorizontalDivider(Modifier.padding(top = 6.dp))
+        ChoiceGroup {
+            HomeLink(if (b.f.yesterday) "取消排除昨天" else "排除昨天", b) { b.go(Route.Yesterday) }
+            HomeLink("重置本餐", b) { panel = HomePanel.Reset }
+            HomeLink("回到当前餐次", b) { b.retryClock() }
         }
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Label(if(f.demo)"教学样例" else "本餐核实",11,Grey,modifier=Modifier.weight(1f))
-            Label("深大菜单",12,Jade,true,Modifier.clickable{s.tab=1}.padding(10.dp))
-            Label("重置本餐",12,Grey,modifier=Modifier.clickable{s.modal="重置本餐"}.padding(vertical=10.dp))
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun Conditions(b: Bites, edit: () -> Unit) {
+    val f = b.f
+    val effective = b.rank.o("effective")
+    val budgetLabel = when (effective.s("budgetSource")) {
+        "meal" -> "仅本餐"
+        "profile" -> "常用预算"
+        else -> "默认预算"
+    }
+    val fixed = b.me.o("profile").strings("avoids")
+    val extra = buildList {
+        if (f.light) add("清淡")
+        if (f.strict) add("仅确认不辣")
+        if (f.yesterday) add("排除昨天已吃")
+        if (f.exclude.isNotEmpty()) add("避" + f.exclude.joinToString("、"))
+    }
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(18.dp))
+        .padding(start = 14.dp, end = 9.dp, bottom = 11.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("本餐条件", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+            HomeLink("调整条件", b, Icons.Outlined.Edit, action = edit)
+        }
+        ChoiceGroup {
+            Text(effective.s("place").ifBlank { "不限地点" }, style = MaterialTheme.typography.bodyMedium)
+            Text(effective.i("budget").toString() + " 元 · " + budgetLabel,
+                style = MaterialTheme.typography.bodyMedium, color = Jade)
+        }
+        if (extra.isNotEmpty()) Text(extra.joinToString(" · "), color = Jade, style = MaterialTheme.typography.bodyMedium)
+        if (fixed.isNotEmpty()) Text("长期避" + fixed.joinToString("、"),
+            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+        if (f.skipped.isNotEmpty()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("已跳过 " + f.skipped.size + " 道", Modifier.weight(1f),
+                color = Muted, style = MaterialTheme.typography.bodySmall)
+            HomeLink("撤销跳过", b, Icons.AutoMirrored.Outlined.Undo) { b.undoSkip() }
         }
     }
 }
 
-@Composable fun FilterPanel(s:AppState) {
-    val f=s.filters
-    fun apply(v:Filters){s.set(v);s.modal=""}
-    when(s.modal){
-        "选择校区与食堂" -> {
-            var campus by remember { mutableStateOf(f.campus) }
-            Options(listOf("粤海","丽湖"),setOf(campus)){campus=it}
-            Space();Section("选餐范围")
-            Label("公开资料只作参考。核实菜单仅列出维护组确认过的当日餐次。",12,Grey)
-            Space()
-            Action("使用教学样例 · 7 道菜",Modifier.fillMaxWidth(),false){apply(f.copy(campus=campus,demo=true,place="",skipped=emptyList()))}
-            Space()
-            Action("读取云端当餐菜单",Modifier.fillMaxWidth()){
-                apply(f.copy(campus=campus,demo=false,place="",skipped=emptyList()))
-                s.refreshServing()
-            }
-            Space()
-            Action("全部核实菜单",Modifier.fillMaxWidth(),false){
-                s.useLocalServing()
-                apply(f.copy(campus=campus,demo=false,place="",skipped=emptyList()))
-            }
-            Label("按校区和餐次读取。下方可直接按食堂选择，沿用当前数据来源。",11,Grey)
-            Space()
-            Options(s.menu.filter{!it.demo && it.kind=="校内" && it.campus==campus}.map { it.place }.distinct(),setOf(f.place)) {
-                apply(f.copy(campus=campus,place=it,demo=false,skipped=emptyList()))
+@Composable
+private fun HomeNotice(text: String) {
+    Text(text, Modifier.fillMaxWidth().background(Mint, RoundedCornerShape(14.dp)).padding(12.dp),
+        color = Jade, style = MaterialTheme.typography.bodyMedium)
+}
+
+@Composable
+private fun HomeDish(b: Bites, item: J, large: Boolean) {
+    val media = item.optJSONObject("media")
+    val shown = b.cfg.o("flags").optBoolean("showImages") && b.cfg.s("imageMode") != "none" &&
+        CloudApi.photoRef(media) != null
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(item.s("name"), Modifier.semantics { heading() },
+                style = if (large) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium)
+            Text(item.money() + item.s("spec").let { if (it.isEmpty()) "" else " / $it" },
+                color = Jade, style = if (large) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall)
+            Text(item.location(), color = Ink, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (shown) CloudPhoto(media, Modifier.size(if (large) 88.dp else 62.dp))
+    }
+    val time = Instant.ofEpochSecond(item.optLong("verifiedAt"))
+        .atOffset(ZoneOffset.ofTotalSeconds(b.cfg.i("utcOffset") * 60)).format(DateTimeFormatter.ofPattern("HH:mm"))
+    Text(item.s("period") + " · $time 核实", color = Muted, style = MaterialTheme.typography.bodySmall)
+    if (b.cfg.o("flags").optBoolean("showReasons")) {
+        val details = item.strings("reasons").filterNot { large && it in replacementLabels }
+        if (details.isNotEmpty()) Text(details.joinToString(" · "), color = Jade, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+private val replacementLabels = setOf("同窗口替换", "换到其他窗口", "窗口待核实")
+
+@Composable
+private fun Featured(b: Bites, item: J, chosen: Boolean) {
+    val replacement = item.strings("reasons").firstOrNull { it in replacementLabels }
+    val title = when {
+        chosen -> "本餐已选"
+        b.cfg.o("flags").optBoolean("showReasons") && replacement != null -> replacement
+        else -> "本餐首选"
+    }
+    Column(Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+        .padding(horizontal = 15.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                color = Jade, style = MaterialTheme.typography.titleSmall)
+            if (chosen) HomeLink("取消选定", b) { b.clearChoice() }
+            else HomeLink("换一批", b, Icons.Outlined.Refresh) { b.batch() }
+        }
+        HomeDish(b, item, true)
+        Spacer(Modifier.height(1.dp))
+        if (chosen) {
+            Text("尚未记餐，吃过后再确认。", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Primary("确认吃过", Modifier.fillMaxWidth(), !b.busy) { b.go(Route.Eat, item) }
+        } else {
+            Primary("就吃这个", Modifier.fillMaxWidth(), !b.busy) { b.choose(item) }
+        }
+        Secondary("卖完了，换一道", Modifier.fillMaxWidth(), !b.busy) { b.skip(item) }
+        val saved = item.id() in b.me.strings("favorites")
+        val label = if (saved) "已收藏" else "收藏"
+        val name = item.s("name")
+        ChoiceGroup {
+            HomeLink("详情", b, label = "$name · 详情") { b.go(Route.Detail, item) }
+            HomeLink(label, b, if (saved) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                "$name · $label") { b.go(Route.Favorite, item) }
+            HomeLink("避雷", b, label = "$name · 避雷") { b.go(Route.Block, item) }
+        }
+    }
+}
+
+@Composable
+private fun Alternative(b: Bites, featured: J, item: J) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        HomeDish(b, item, false)
+        val name = item.s("name")
+        ChoiceGroup {
+            HomeLink("详情", b, label = "$name · 详情") { b.go(Route.Detail, item) }
+            HomeLink("比较", b, label = "与 $name 比较") { b.compare(featured, item) }
+            HomeLink("选这道", b, label = "选 $name") { b.choose(item) }
+        }
+        HorizontalDivider()
+    }
+}
+
+
+@Composable
+private fun EmptySelection(b: Bites) {
+    val state = b.rank.s("state")
+    val reasons = b.rank.o("failures")
+    val raised = b.rank.o("suggestion")
+    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(Icons.Outlined.Info, null, Modifier.size(26.dp), tint = Jade)
+        Text(b.rank.s("message").ifBlank { b.cfg.o("empty").s(state) },
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.titleMedium)
+        if (state == "filtered") {
+            val detail = b.rank.strings("reasons").filter { reasons.i(it) > 0 }
+            if (detail.isNotEmpty() && b.cfg.o("flags").optBoolean("showReasons"))
+                Text(detail.joinToString("  ·  ") { it + " " + reasons.i(it) }, color = Muted,
+                    style = MaterialTheme.typography.bodySmall)
+            val budget = raised.i("budget")
+            if (budget > b.rank.o("effective").i("budget")) {
+                Text("提高预算可选 " + raised.s("name") + "（" + raised.money() + "），其他限制保持不变。",
+                    style = MaterialTheme.typography.bodyMedium)
+                Primary("调到 $budget 元", Modifier.fillMaxWidth(), !b.busy) {
+                    b.change(b.f.copy(budget = budget, seen = emptySet(), action = "rank", previous = ""))
+                }
             }
         }
-        "餐次" -> {
-            Label("切换后保留下列地点、预算和筛选，清空跳过、已选和已浏览。",12,Grey)
-            Space(6)
-            Label(f.description(s.me.profile),13,Jade,true)
-            Space()
-            Options(periods,setOf(f.period)){
-                if(it==f.period) s.modal="" else apply(f.switchPeriod(it))
-            }
-            Space()
-            Label("跨日恢复档案默认值，保留本餐忌口。",12,Grey)
-            Section("重新设置","重置本餐条件"){s.modal="重置本餐"}
+        if (state == "exhausted") Primary("重新开始", Modifier.fillMaxWidth(), !b.busy) {
+            b.change(b.f.copy(seen = emptySet(), action = "rank", previous = ""))
         }
-        "重置本餐" -> {
-            val defaults=s.me.profile.mealDefaults()
-            Label("重置后使用",12,Grey)
-            Label(defaults.description(s.me.profile),13,Jade,true)
-            Space()
-            Label("临时预算、清淡、排除昨天、跳过和已选将清空，长期忌口始终保留。",12,Grey)
-            val temporary=f.exclude-s.me.profile.avoids
-            if(temporary.isNotEmpty()) {
-                Space()
-                Label("是否保留本餐避开的"+temporary.joinToString("、")+"？",13,Ink,true)
-                Space()
-                Action("保留本餐忌口并重置",Modifier.fillMaxWidth()){apply(f.forNextDay(s.me.profile))}
-                Space(8)
-                Action("移除本餐忌口并重置",Modifier.fillMaxWidth(),false){apply(defaults)}
-            } else {
-                Space()
-                Action("确认重置",Modifier.fillMaxWidth()){apply(defaults)}
+        Secondary("查看参考菜单", Modifier.fillMaxWidth(), !b.busy) { b.go(Route.Discover) }
+    }
+}
+
+@Composable
+private fun FilterEditor(b: Bites, close: () -> Unit) {
+    val initial = b.f
+    val cfg = b.cfg
+    val fixed = b.me.o("profile").strings("avoids")
+    var draft by remember { mutableStateOf(initial) }
+    var amount by remember { mutableStateOf(initial.budget?.toString().orEmpty()) }
+    Column(Modifier.fillMaxSize().verticalScroll(remember { ScrollState(0) })
+        .padding(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("调整条件", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+            HomeLink("取消", b, action = close)
+        }
+        ChoiceLabel("校区")
+        ChoiceGroup {
+            cfg.strings("campuses").forEach { site ->
+                ChoicePill(site, draft.campus == site) {
+                    if (site != draft.campus) draft = draft.copy(campus = site, place = null)
+                }
             }
         }
-        "预算" -> {
-            var input by remember { mutableStateOf(f.budget.toString()) }
-            Options(listOf(10,12,15,18,20,25,30,40).map{"${it}元"},setOf("${input}元")) {
-                apply(f.copy(budget=it.dropLast(1).toInt()))
+        ChoiceLabel("餐次")
+        ChoiceGroup {
+            cfg.strings("periods").forEach { period ->
+                ChoicePill(period, draft.period == period) { draft = draft.copy(period = period) }
             }
-            Space();SmallField(input,"1 至 500 元，整元"){input=it.filter(Char::isDigit).take(3)}
-            Space();Action("使用本餐预算",Modifier.fillMaxWidth(),enabled=input.toIntOrNull() in 1..500){apply(f.copy(budget=input.toInt()))}
         }
-        "口味" -> {
-            var light by remember {mutableStateOf(f.light)}
-            var avoid by remember {mutableStateOf(f.exclude)}
-            Options(listOf("只看清淡"),if(light)setOf("只看清淡")else emptySet()){light=!light}
-            Section("这顿还要避开")
-            val fixed=s.me.profile.avoids
-            Options(allergens,fixed+avoid){if(it !in fixed)avoid=it.toggledIn(avoid)}
-            Space()
-            if(fixed.isNotEmpty())Label("档案中已固定避开 "+fixed.joinToString("、")+"，可在「我的」中修改。",12,Jade)
-            Label("配料不明确的菜会被排除。请向窗口核实实际原料和交叉接触情况。",12,Grey)
-            Space();Action("应用本餐条件",Modifier.fillMaxWidth()){apply(f.copy(light=light,exclude=avoid))}
+        ChoiceLabel("本餐预算", "选定金额仅用于本餐，跟随默认会优先使用常用预算。")
+        ChoiceBudget(cfg, amount, true) { amount = it }
+        ChoiceLabel("口味要求")
+        ChoiceGroup {
+            if ("清淡" in cfg.strings("tags") || draft.light)
+                ChoicePill("清淡", draft.light) { draft = draft.copy(light = !draft.light) }
+            if ("不辣" in cfg.strings("tags") || draft.strict)
+                ChoicePill("只看已确认不辣", draft.strict) { draft = draft.copy(strict = !draft.strict) }
         }
-        "不重复" -> {
-            Label("只看昨天确认吃过的记录。同名、同类、同规格的菜跨窗口排除。手填只写菜名会排除全部同名菜，也可以写成「菜名（规格）」。",13,Grey)
-            Space();Options(listOf("不限","排除昨天"),setOf(if(f.yesterday)"排除昨天" else "不限")) { apply(f.copy(yesterday=it=="排除昨天")) }
+        ChoiceLabel("本餐忌口", cfg.s("ingredientHint"))
+        if (fixed.isNotEmpty()) Text("长期避" + fixed.joinToString("、") + "，可在口味档案里调整。",
+            style = MaterialTheme.typography.bodySmall, color = Jade)
+        ChoiceGroup {
+            (cfg.strings("allergens") + draft.exclude).distinct().forEach { label ->
+                ChoicePill(label, label in draft.exclude || label in fixed, enabled = label !in fixed) {
+                    draft = draft.copy(exclude = draft.exclude.toggleChoice(label))
+                }
+            }
         }
+        ChoiceLabel("用餐地点")
+        ChoicePlace(b.placesFor(draft.campus), draft.place, true) { draft = draft.copy(place = it) }
+        if (draft.period != initial.period || draft.campus != initial.campus)
+            HomeNotice("切换后会清空本餐的选定、跳过和已看列表，忌口将保留。")
+        Primary("应用条件", Modifier.fillMaxWidth().padding(vertical = 12.dp), !b.busy && validAmount(amount)) {
+            val want = draft.copy(budget = amount.toIntOrNull())
+            if (want == initial) close() else {
+                val switched = want.period != initial.period || want.campus != initial.campus
+                b.change(want.copy(seen = emptySet(), action = "rank", previous = "",
+                    skipped = if (switched) emptyList() else initial.skipped))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResetMeal(b: Bites, close: () -> Unit) {
+    val temporary = b.f.exclude
+    val fixed = b.me.o("profile").strings("avoids")
+    Column(Modifier.fillMaxSize().verticalScroll(remember { ScrollState(0) }).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("重置本餐", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+        Text("预算和地点恢复默认，清空本餐选定、跳过、已看和其他临时要求。", color = Muted)
+        if (fixed.isNotEmpty()) HomeNotice("长期忌口始终保留 · " + fixed.joinToString("、"))
+        if (temporary.isNotEmpty()) Text("本餐忌口 · " + temporary.joinToString("、"),
+            style = MaterialTheme.typography.titleMedium)
+        Primary("保留本餐忌口并重置", Modifier.fillMaxWidth(), !b.busy) { b.resetScope() }
+        if (temporary.isNotEmpty()) Secondary("移除本餐忌口并重置", Modifier.fillMaxWidth(), !b.busy) {
+            b.change(MealScope(campus = b.f.campus, day = b.f.day, period = b.f.period))
+        }
+        HomeLink("取消", b, action = close)
     }
 }

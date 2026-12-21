@@ -1,289 +1,425 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package cn.campusbites
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import java.time.*
-import java.time.format.DateTimeFormatter
+import java.math.BigDecimal
+import java.time.LocalDate
 
-private val shortDay=DateTimeFormatter.ofPattern("M月d日")
+private val corners = RoundedCornerShape(16.dp)
+private val gap = Arrangement.spacedBy(10.dp)
+private val facets = linkedMapOf("category" to "按类别", "name" to "按菜名", "day" to "按日期",
+    "source" to "按来源", "note" to "按原因", "period" to "按餐次")
+private val ranges = linkedMapOf("all" to "全部日期", "last7" to "近 7 天",
+    "last30" to "近 30 天", "unknown" to "日期不明")
 
-@Composable fun Journal(s:AppState) {
-    var start by remember(s.day) {mutableStateOf(s.day.with(DayOfWeek.MONDAY))}
-    var selected by remember(s.day){ mutableStateOf<LocalDate?>(null) }
-    var report by remember { mutableStateOf(false) }
-    if(report) {
-        MealReportPage(s, selected) { report=false }
+@Composable
+private fun Heading(label: String) {
+    Text(label, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
+}
+
+@Composable
+private fun Caption(label: String) {
+    Text(label, color = Muted, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun Option(label: String, chosen: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(
+        Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .background(if (chosen) Jade else MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { selected = chosen }
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, style = MaterialTheme.typography.titleSmall,
+            color = if (chosen) MaterialTheme.colorScheme.onPrimary else Ink,
+            textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun Options(values: List<String>, current: String, enabled: Boolean, select: (String) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        values.forEach { name -> Option(name, current == name, enabled) { select(name) } }
+    }
+}
+
+private fun J.feedbackText(): String =
+    listOf(s("rating"), s("note"), s("action"), s("comment")).filter { it.isNotBlank() }.joinToString(" · ")
+
+@Composable
+private fun Receipt(row: J, detail: Boolean = false) {
+    val place = row.s("location").ifEmpty { row.location() }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (row.has("day")) {
+            Caption(listOf(row.s("day").ifEmpty { "日期不明" }, row.s("period"), row.s("source")).joinToString(" · "))
+        }
+        Text(row.s("name"), style = MaterialTheme.typography.titleMedium)
+        val line = listOf(place, row.s("spec"), if (row.isNull("priceCents")) "" else row.money())
+            .filter { it.isNotEmpty() }.joinToString(" · ")
+        if (line.isNotEmpty()) Caption(line)
+        if (detail && row.s("category").isNotEmpty()) Caption("分类 · "+row.s("category"))
+        if (row.feedbackText().isNotEmpty()) {
+            Text(row.feedbackText(), color = Jade, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun Receipts(rows: List<J>, open: (String) -> Unit) {
+    if (rows.isEmpty()) {
+        Text("还没有符合条件的就餐记录。",Modifier.fillMaxWidth().background(Mint, corners).padding(16.dp))
+    }
+    for (row in rows) {
+        Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(corners)
+            .clickable(role = Role.Button, onClickLabel = "查看记录") { open(row.id()) }
+            .padding(horizontal = 4.dp, vertical = 8.dp)) {
+            Receipt(row)
+        }
+        HorizontalDivider()
+    }
+}
+
+@Composable
+private fun Timeline(b: Bites, date: String, select: (String)->Unit, open: (String) -> Unit) {
+    val rows = b.me.rows("meals").sortedWith(compareByDescending<J>{it.s("day")}.thenByDescending{it.optLong("at")})
+    val today = LocalDate.parse(b.f.day)
+    Heading("就餐记录")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Primary("手填记餐", enabled = !b.busy) { b.go(Route.Manual) }
+        Secondary("口味报表", enabled = !b.busy) { b.go(Route.Report) }
+    }
+    val days = (0..6).map { today.minusDays(it.toLong()) }
+    val counts = rows.groupingBy { it.s("day") }.eachCount()
+    Column(Modifier.fillMaxWidth().background(Mint,corners).padding(horizontal=4.dp,vertical=8.dp), verticalArrangement = gap) {
+        Text("近 7 天 · "+days.sumOf { counts[it.toString()] ?: 0 }+" 餐",
+            Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth().horizontalScroll(remember { ScrollState(0) }),horizontalArrangement = Arrangement.SpaceBetween) {
+            days.forEach { day ->
+                val key = day.toString()
+                val active = date == key
+                val count = counts[key] ?: 0
+                val label = if (day == today) "今天" else "周" + "一二三四五六日"[day.dayOfWeek.value-1]
+                val color = if (active) MaterialTheme.colorScheme.onPrimary else Ink
+                Column(Modifier.widthIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                    .background(if (active) Jade else Mint)
+                    .clickable { select(if (active) "" else key) }
+                    .semantics(mergeDescendants = true) { selected = active; contentDescription = "$key，$count 餐" }
+                    .padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(label, style = MaterialTheme.typography.labelSmall, color = color)
+                    Text(day.dayOfMonth.toString(), style = MaterialTheme.typography.titleMedium, color = color)
+                    Text(if (count==0) "–" else "$count 餐", style = MaterialTheme.typography.labelSmall, color = color)
+                }
+            }
+        }
+    }
+    if (date.isNotEmpty()) Secondary("查看全部日期") { select("") }
+    else Caption("点日期筛选，点记录查看或修改。只统计你确认吃过的餐。")
+    Receipts(rows.filter { date.isEmpty() || it.s("day")==date }, open)
+}
+
+private class ReportFilter {
+    var range by mutableStateOf("all")
+    var liked by mutableStateOf(false)
+    var group by mutableStateOf("category")
+    var bucket by mutableStateOf("")
+}
+
+@Composable
+private fun Report(b: Bites, filter: ReportFilter, open: (String) -> Unit) {
+    val path = "/v2/me/report?range="+filter.range+if (filter.liked) "&"+query("rating" to "喜欢") else ""
+    val revision = b.me.i("revision")
+    var result by remember(path, b.me) { mutableStateOf<J?>(null) }
+    fun load(){
+        val message = b.message
+        b.fetch(path) { reply ->
+            if (reply.i("revision") != revision || !reply.has("report")) {
+                b.error = "记录已变化，请刷新后再看报表"
+            } else {
+                result = reply.o("report")
+                b.message = message
+            }
+        }
+    }
+    LaunchedEffect(path,b.me){load()}
+    Heading("口味报表")
+    Options(ranges.values.toList(), ranges.getValue(filter.range), !b.busy) { label ->
+        filter.range = ranges.entries.first { it.value == label }.key
+        filter.bucket = ""
+    }
+    val report = result
+    if (report == null) {
+        if (!b.busy && b.error.isNotBlank()) Secondary("重试报表"){ load() }
         return
     }
-    val week=s.me.meals.filter { it.day in start.toString()..start.plusDays(6).toString() }
-    val visible=week.filter { selected==null || it.day==selected.toString() }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=18.dp).padding(top=9.dp,bottom=70.dp)) {
-        Row(verticalAlignment=Alignment.CenterVertically){
-            Label("记录",18,strong=true,modifier=Modifier.weight(1f))
-            Label("口味报表",12,Jade,true,Modifier.clickable { report=true }.padding(8.dp))
-            Glyph(Icons.Outlined.History,"推荐历史"){s.modal="推荐历史"}
-            Glyph(Icons.Outlined.Add,"新建记录"){s.record(null)}
+    Column(Modifier.fillMaxWidth().background(Mint,corners).padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text("吃过 "+report.i("count")+" 餐", style = MaterialTheme.typography.headlineSmall, color = Jade)
+        Text("明确喜欢 "+report.i("liked")+" 餐", style = MaterialTheme.typography.titleSmall)
+        Text("有反馈 "+report.i("feedback")+" 餐", style = MaterialTheme.typography.titleSmall)
+        if (report.i("count") > report.i("unpriced")) Caption("已填金额合计 "+report.money())
+        if (report.i("unpriced")>0) Caption(report.i("unpriced").toString()+" 餐未填金额")
+    }
+    Caption("来自本人确认与手填记录。喜欢按明确评分统计，反馈按原因、备注或后续调整统计。")
+    Option("只看喜欢",filter.liked,!b.busy){ filter.liked = !filter.liked; filter.bucket = "" }
+    Options(facets.values.toList(), facets.getValue(filter.group), !b.busy) { label ->
+        filter.group = facets.entries.first { it.value == label }.key
+        filter.bucket = ""
+    }
+    val groups = report.o("groups").o(filter.group)
+    val names = groups.keys().asSequence().toList().sortedWith(compareByDescending<String>{ groups.i(it) }.thenBy{it})
+    val selected = filter.bucket
+    if (selected.isNotEmpty()) Secondary("清除分组") { filter.bucket = "" }
+    val rows = report.rows("meals")
+    for (name in names) {
+        if (selected.isNotEmpty() && selected!=name) continue
+        Option(name+" · "+groups.i(name)+" 条",name==selected,!b.busy) { filter.bucket = if (selected==name) "" else name }
+    }
+    if (selected.isNotEmpty() || names.isEmpty()) {
+        val fallback = when (filter.group) {
+            "note" -> "未填原因"
+            "category" -> "未分类"
+            "source" -> "来源不明"
+            else -> ""
         }
-        Space()
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-            Glyph(Icons.Outlined.ChevronLeft,"上周"){start=start.minusWeeks(1);selected=null}
-            Label(start.format(shortDay)+" — "+start.plusDays(6).format(shortDay),14,strong=true,
-                modifier=Modifier.clickable { start=s.day.with(DayOfWeek.MONDAY);selected=null })
-            Glyph(Icons.Outlined.ChevronRight,"下周"){if(start.plusWeeks(1)<=s.day){ start=start.plusWeeks(1);selected=null }}
+        Receipts(rows.filter { selected.isEmpty() || it.s(filter.group).ifBlank { fallback } == selected },open)
+    }
+}
+
+@Composable
+private fun FeedbackLog(b: Bites, open: (String) -> Unit) {
+    Heading("反馈来源")
+    Caption("只有确认过的调整会改变后续推荐。撤回反馈不会删除那一餐。")
+    val suggestion = b.rank.o("feedbackSuggestion")
+    if (suggestion.s("action").isNotEmpty()) {
+        Text("待确认 · "+suggestion.s("action"),color = Jade,style = MaterialTheme.typography.titleMedium)
+        Caption("有 "+suggestion.strings("sources").size+" 次相同反馈。选择其中一餐编辑，确认后才会应用。")
+    }
+    Receipts(b.me.rows("meals").filter { it.feedbackText().isNotBlank() },open)
+}
+
+@Composable
+private fun ReviewRow(b: Bites, row: J, edit: () -> Unit, close: () -> Unit) {
+    var confirm by remember { mutableStateOf("") }
+    Heading("记录详情")
+    Column(Modifier.fillMaxWidth().background(Mint,corners).padding(16.dp)) { Receipt(row,true) }
+    if (row.s("offer").isNotBlank()) Caption("菜名、规格和金额保留确认当时的快照。")
+    if (confirm.isNotBlank()) {
+        val remove = confirm=="meals"
+        Text(if(remove) "这餐和关联反馈将从统计与推荐中移除。" else "将撤回这餐的评分、原因、备注与偏好调整，保留就餐记录。")
+        Primary(if (remove) "确认删除" else "确认撤回", enabled = !b.busy) {
+            val data = if(remove) obj("id" to row.id(),"delete" to true)
+                else obj("mealId" to row.id(),"delete" to true)
+            b.save(confirm,data,if(remove) "已删除记录" else "已撤回反馈",b.route)
         }
-        Space()
-        Row {
-            repeat(7){i->
-                val day=start.plusDays(i.toLong());val on=day==selected
-                Column(Modifier.weight(1f).clip(R8).background(if(on) Mint else White)
-                    .clickable {selected=if(on)null else day}.padding(vertical=6.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                    Label("一二三四五六日"[i].toString(),11,Grey);Space(4)
-                    Label(day.dayOfMonth.toString(),13,if(day==s.day)Jade else Ink,true)
-                    Space(4);Box(Modifier.size(5.dp).background(if(week.any{it.day==day.toString()}) Jade else White,CircleShape))
-                }
-            }
-        }
-        Space();HorizontalDivider(color=Line)
-        Row(Modifier.fillMaxWidth().padding(vertical=16.dp),horizontalArrangement=Arrangement.SpaceEvenly){
-            Label("本周 ${week.size} 餐",12)
-            Label("·",12,Grey)
-            Label("${week.map{it.location}.filter{it.isNotEmpty()}.distinct().size} 个地点",12)
-            Label("·",12,Grey)
-            Label("${week.distinctBy{it.name}.size} 道菜",12)
-        }
-        if(visible.isEmpty()){
-            Space(16);Label("这段时间还没有记录",15,strong=true)
-            Space(5);Label("只有你确认吃过的菜才会出现在这里。",12,Grey)
-            Space(15);Action("补记一餐",primary=false){s.record(null)}
-        }
-        for((date,list) in visible.groupBy{it.day}.toSortedMap(reverseOrder())){
-            Label(LocalDate.parse(date).format(shortDay)+"　·　${list.size} 餐",12,Grey,
-                modifier=Modifier.fillMaxWidth().clip(R8).background(Tint).padding(horizontal=10.dp,vertical=5.dp))
-            for(m in list){
-                val o=s.menu.find{it.id==m.offer && it.name==m.name}
-                Row(Modifier.fillMaxWidth().clickable {s.record(o,m)}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
-                    if(o!=null)FoodImage(o,Modifier.size(68.dp,62.dp),8)
-                    else Box(Modifier.size(68.dp,62.dp).background(Mint,R8),Alignment.Center){Icon(Icons.Outlined.Restaurant,null,tint=Jade)}
-                    Space(12)
-                    Column(Modifier.weight(1f)){
-                        Label(m.name,14,strong=true,max=1)
-                        Label(listOfNotNull(m.period,m.location.ifBlank{m.source},m.price?.let{money(it)}).joinToString(" · "),11,Grey,max=1)
-                        val tags=listOf(m.rating,m.note,m.action).filter{it!=""}
-                        if(tags.isNotEmpty())Label(tags.joinToString("  "),11,Jade,max=2)
-                        if(m.comment.isNotBlank())Label(m.comment,12,Grey,max=2)
-                    }
-                    if(o!=null)Glyph(if(o.id in s.me.favorites)Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,"收藏记录"){s.star(o)}
-                }
-                HorizontalDivider(color=Line)
-            }
-            Space(10)
-        }
-        Space();Section("最近记录","全部反馈"){s.modal="反馈与偏好"}
-        s.me.meals.take(6).forEach{m->
-            Label(m.day+"　"+m.name,12,Grey,modifier=Modifier.fillMaxWidth().clickable{s.record(s.menu.find{it.id==m.offer},m)}.padding(vertical=9.dp))
+        Secondary("取消", enabled = !b.busy) { confirm = "" }
+    } else {
+        Primary("编辑记录",enabled = !b.busy,action = edit)
+        if (row.feedbackText().isNotEmpty()) Secondary("撤回反馈",enabled = !b.busy){confirm="feedback"}
+        Secondary("删除记录",enabled = !b.busy){confirm="meals"}
+        Secondary("返回列表",enabled = !b.busy,action = close)
+    }
+}
+
+
+@Composable
+private fun JournalInput(label: String, text: String, enabled: Boolean, decimal: Boolean = false, update:(String)->Unit) {
+    OutlinedTextField(text,update,Modifier.fillMaxWidth(),enabled = enabled,singleLine = true,
+        label = { Text(label) },shape = corners,
+        keyboardOptions = KeyboardOptions(keyboardType = if(decimal) KeyboardType.Decimal else KeyboardType.Text))
+}
+
+private fun cents(amount: String): Int? {
+    if(!Regex("[0-9]{1,5}(\\.[0-9]{1,2})?").matches(amount)) return null
+    return BigDecimal(amount).movePointRight(2).toInt().takeIf { it in 0..1_000_000 }
+}
+
+@Composable
+private fun Estimate(trial:J) {
+    fun first(key:String):String {
+        val result = trial.o(key)
+        return result.rows().firstOrNull()?.s("name") ?: result.s("message").ifBlank { "暂无符合条件的菜" }
+    }
+    Column(Modifier.fillMaxWidth().background(Mint,corners).padding(14.dp), verticalArrangement = gap) {
+        Text("云端试算 · 尚未保存",color = Jade,style = MaterialTheme.typography.titleMedium)
+        Text("当前首选 · "+first("before"))
+        Text("同样条件下 · "+first("after"))
+        Caption(trial.s("message"))
+        if (!trial.isNull("next")) {
+            HorizontalDivider()
+            Text("结束本餐后 · "+first("next"),color = Jade,style = MaterialTheme.typography.titleMedium)
+            Caption("按当前供应和常用条件试算，实际结果会随时段和供应变化。")
         }
     }
 }
 
-@Composable private fun Setting(text:String,value:String,click:()->Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick=click).padding(vertical=14.dp),verticalAlignment=Alignment.CenterVertically) {
-        Label(text,14,strong=true);Space(15)
-        Spacer(Modifier.weight(1f))
-        Label(value,12,Grey,modifier=Modifier.widthIn(max=184.dp),max=2)
-        Space(4);Icon(Icons.Outlined.ChevronRight,null,Modifier.size(16.dp),tint=Grey)
-    }
-    HorizontalDivider(color=Line)
-}
-@Composable fun ProfilePage(s:AppState) {
-    val p=s.me.profile
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=18.dp).padding(top=16.dp,bottom=55.dp)){
-        Label("我的",18,strong=true);Space(20)
-        Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.clickable{s.modal="账号与同步"}) {
-            Box(Modifier.size(48.dp).background(Mint,CircleShape),Alignment.Center){Icon(Icons.Outlined.PersonOutline,null,tint=Jade)}
-            Space()
-            Column(Modifier.weight(1f)) {
-                Label(s.currentUser?:"本机访客",15,strong=true)
-                Label(if(s.currentUser==null)"可直接选餐，记录仅保存在本机" else "已登录 · 手动备份与恢复",12,Grey)
+@Composable
+private fun Editor(b:Bites, offer:J?, previous:J?, scroll:ScrollState) {
+    val manual = offer==null && previous?.s("offer").isNullOrEmpty()
+    val editing = previous!=null
+    val enabled = !b.busy
+    val device = LocalContext.current
+    val focus = LocalFocusManager.current
+    val old = previous ?: J()
+    var name by remember { mutableStateOf(old.s("name")) }
+    var price by remember { mutableStateOf(if(old.isNull("priceCents")) "" else old.money().removePrefix("¥")) }
+    var day by remember { mutableStateOf(previous?.s("day") ?: b.f.day) }
+    var period by remember { mutableStateOf(previous?.s("period") ?: b.f.period) }
+    var location by remember { mutableStateOf(old.s("location")) }
+    var spec by remember { mutableStateOf(old.s("spec")) }
+    var category by remember { mutableStateOf(old.s("category")) }
+    var rating by remember { mutableStateOf(old.s("rating")) }
+    var note by remember { mutableStateOf(old.s("note")) }
+    var action by remember { mutableStateOf(old.s("action")) }
+    var comment by remember { mutableStateOf(old.s("comment")) }
+    var keep by remember { mutableStateOf(true) }
+    var trial by remember { mutableStateOf<J?>(null) }
+    val fresh = offer!=null
+    val context = b.f.context(b.cfg,offer ?: obj("revision" to 0))
+    val editingChoice = fresh && b.chosen?.id()==offer?.id()
+    val data = obj("rating" to rating,"note" to note,"action" to action,"comment" to comment.trim())
+    if(previous!=null) data.put("id",previous.id())
+    if (manual) {
+        data.put("name",name.trim()).put("day",day.trim()).put("period",period)
+            .put("location",location.trim()).put("spec",spec.trim()).put("category",category)
+            .put("priceCents",cents(price) ?: J.NULL)
+        if(!editing) data.put("source","手填")
+    } else if (offer!=null) data.put("offer",offer.id()).put("context",context)
+    fun preview(continueAvoiding:Boolean) {
+        focus.clearFocus()
+        b.error=""
+        if(manual) {
+            val date = day.trim()
+            if (name.isBlank() || name.length>100) { b.error = "请填写 1–100 字的菜名";return }
+            if (date.isNotEmpty() && (runCatching { LocalDate.parse(date) }.isFailure || date>b.f.day)) {
+                b.error = "请按年-月-日填写日期，不能晚于今天";return
             }
-            Icon(Icons.Outlined.ChevronRight,"账号与同步",tint=Grey)
+            if(price.isNotEmpty() && cents(price)==null) { b.error = "请填写 0 至 10000 元以内金额，最多两位小数";return }
+            if(!editing) { trial = J();return }
         }
-        AccountSummary(s)
-        Space(14)
-        Section("口味档案","编辑"){s.modal="口味档案"}
-        Setting("常用食堂",p.place.ifEmpty{"未设置"}){s.modal="口味档案"}
-        Setting("常用预算",p.budget?.let{"$it 元"}?:"未设置"){s.modal="口味档案"}
-        Setting("喜欢的口味",(p.likes+listOfNotNull(p.spice.takeIf{it!=""})).joinToString(" · ").ifBlank{"未知"}){s.modal="口味档案"}
-        Setting("明确不吃",p.avoids.joinToString(" · ").ifBlank{"未设置"}){s.modal="口味档案"}
-        Space(14)
-        Setting("反馈与偏好","已确认 ${s.me.meals.count{it.action!=""}} 项"){s.modal="反馈与偏好"}
-        Setting("收藏与避雷","${s.me.favorites.size} 个收藏"){s.modal="收藏与避雷"}
-        Setting("推荐历史","${s.me.history.size} 次"){s.modal="推荐历史"}
-        Space(14)
-        Setting("维护小组","目录纠错 · 审核"){s.modal="维护小组"}
-        Setting("账号与同步","隐私与备份"){s.modal="账号与同步"}
-        Setting("资料说明","来源与许可"){s.modal="资料说明"}
-        Setting("清除本机记录",""){s.modal="清除本机记录"}
-    }
-}
-@Composable fun PersonalPanel(s:AppState) {
-    when(s.modal) {
-        "口味档案"->ProfileForm(s)
-        "记一餐"->MealForm(s)
-        "清除本机记录"->{
-            Label("将清空当前身份在此设备上的口味、就餐、收藏和推荐历史。不会删除服务端备份，此操作无法撤销。")
-            Space();Action("确认清除本机数据"){s.clearPrivate();s.modal=""}
-        }
-        "收藏与避雷"->{
-            val a=s.me
-            if(a.favorites.isEmpty() && a.hidden.isEmpty())Label("暂无内容。在详情页可收藏或避雷。",13,Grey)
-            listOf("收藏" to a.favorites,"避雷" to a.hidden).forEach { (name,set)->
-                if(set.isNotEmpty())Section(name)
-                s.menu.filter { it.id in set }.forEach {o->
-                    DishRow(o,if(o.id in a.hidden && o.id !in a.blocked)"来自吃后反馈，可在反馈与偏好撤回" else o.location){s.detail(o)}
-                }
-            }
-        }
-        "推荐历史"->{
-            Label("仅保留最近 60 次推荐。选择不等于吃过。",12,Grey)
-            Space();Action("清空推荐历史",primary=false) {s.update(s.me.copy(history=emptyList()),"已清空历史");s.modal=""}
-            s.me.history.forEach { h->
-                Space();Label(h.day+"　"+h.period,12,Grey)
-                Label(h.ids.mapNotNull { id->s.menu.find { it.id==id }?.name?.plus(if(id==h.chosen)"（选定）" else "") }.joinToString("、"))
-                Space();HorizontalDivider(color=Line)
-            }
-        }
-        "反馈与偏好"->{
-            val meals=s.me.meals
-            if(meals.isEmpty()) Label("还没有就餐反馈。",13,Grey)
-            if(!s.me.lessOil && meals.count{it.note=="太油"}>=2) {
-                Label("你有多次“太油”反馈。可以打开其中一条预览少油排序，确认前不改变偏好。",13,Jade)
-            }
-            meals.sortedByDescending{it.day}.forEach {m->
-                Section(m.name,"编辑"){s.record(s.menu.find{it.id==m.offer},m)}
-                Label(listOf(m.day,m.period,m.rating,m.note,m.action.ifEmpty{"仅记录"}).filter{it!=""}.joinToString(" · "),12,Grey)
-                if(m.action!="")Label("撤回这项偏好",12,Jade,true,Modifier.clickable{
-                    s.update(s.me.put(m.copy(action="")),"已撤回这项偏好");s.modal=""
-                }.padding(vertical=9.dp))
-                HorizontalDivider(color=Line)
+        val body = obj("offer" to (offer?.id() ?: old.s("offer")), "context" to context,
+            "action" to action,"keep" to continueAvoiding,"rating" to rating,"note" to note)
+        if(previous!=null) body.put("mealId",previous.id())
+        b.fetch("/v2/preview",body) { result ->
+            if (result.isNull("before") || result.isNull("after") || (fresh && result.isNull("next"))) {
+                b.error="试算不完整，请重试"
+            } else {
+                keep=continueAvoiding
+                trial=result
             }
         }
     }
-}
 
-@Composable private fun ProfileForm(s:AppState) {
-    var p by remember{mutableStateOf(s.me.profile)}
-    var budget by remember{mutableStateOf(p.budget?.toString().orEmpty())}
-    Label("自填信息 · 可跳过。留空代表未知，反馈建议需单独确认。",12,Grey)
-    Section("校区与常用食堂")
-    Options(listOf("粤海","丽湖"),setOf(p.campus)){p=p.copy(campus=it,place="")}
-    Space(9)
-    val places=s.menu.filter { it.kind=="校内" && it.campus==p.campus }.map{it.place}.distinct()
-    Options(listOf("不指定")+places,setOf(p.place.ifBlank{"不指定"})){p=p.copy(place=if(it=="不指定")"" else it)}
-    Section("每餐预算");SmallField(budget,"选填，1 至 500 元"){budget=it.filter(Char::isDigit).take(3)}
-    Section("偏好辣度")
-    Options(listOf("不辣","微辣","爱辣"),setOf(p.spice)){p=p.copy(spice=if(p.spice==it)"" else it)}
-    Section("喜欢的口味")
-    Options(flavors,p.likes){p=p.copy(likes=it.toggledIn(p.likes))}
-    Section("明确不吃")
-    Options(allergens,p.avoids){p=p.copy(avoids=it.toggledIn(p.avoids))}
-    Space()
-    Label("设置常用食堂后只看该处本餐已核实的菜。未指定时可先体验样例。",12,Grey)
-    Space()
-    Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
-        Action("清空选项",Modifier.weight(1f),false){p=Profile();budget=""}
-        Action("保存档案",Modifier.weight(1f),enabled=budget==""||budget.toIntOrNull() in 1..500){
-            s.update(s.me.copy(profile=p.copy(budget=budget.toIntOrNull())),"已保存档案")
-            s.set(s.filters.forNextDay(p));s.modal=""
-        }
-    }
-}
-
-@Composable private fun MealForm(s:AppState) {
-    val old=s.edit;val o=s.active
-    var m by remember { mutableStateOf(old?:Meal(offer=o?.id.orEmpty(),name=o?.name.orEmpty(),location=o?.location.orEmpty(),
-        price=o?.price,day=s.day.toString(),period=s.filters.period,source=if(o==null)"手动录入" else if(o.demo)"教学样例" else "公开目录")) }
-    var date by remember {mutableStateOf(m.day)}
-    var confirm by remember {mutableStateOf(false)}
-    var remove by remember {mutableStateOf(false)}
-    var keepExclusions by remember { mutableStateOf(true) }
-    if(remove) {
-        Label("删除后将重新计算相关偏好和统计。");Space()
-        Action("确认删除",Modifier.fillMaxWidth()) {s.update(s.me.copy(meals=s.me.meals.filterNot{it.id==m.id}),"已删除记录");s.modal=""}
-        return
-    }
-    if(confirm){
-        Label(m.name,16,strong=true);Space()
-        Label(listOf(m.day,m.period,m.location,m.source,m.rating,m.note,m.action.ifEmpty{"仅记录"}).filter{it!=""}.joinToString(" · "))
-        if(m.comment.isNotBlank()) Label(m.comment,13)
-        Space()
-        Label("确认实际吃过后，才会进入本人的就餐记录。",12,Grey)
-        val temporary=s.filters.exclude-s.me.profile.avoids
-        if(temporary.isNotEmpty() && s.filters.finishesMeal(m,old,s.day)) {
-            Space()
-            Label("本餐避开"+temporary.joinToString("、")+"，保存后是否继续避开？",12,Ink,true)
-            Space(6)
-            val choices=listOf("继续避开","仅本餐避开")
-            Options(choices,setOf(choices[if(keepExclusions)0 else 1])) {keepExclusions=it==choices[0]}
-        }
-        val preview=mealPreview(s.menu,s.filters,s.me,s.day,m,old,keepExclusions)
-        if(m.action.isNotEmpty() || !old?.action.isNullOrEmpty()) {
-            Space()
-            Label("本餐试算 · 不计跳过、已浏览和选定",12,Grey)
-            Label(preview.trial.description(s.me.profile),12,Grey)
-            Label((preview.before?.item?.name?:"无匹配")+" → "+(preview.after?.item?.name?:"无匹配"),14,Jade,true)
-            val after=preview.after
-            Label(if(after==null)"没有符合全部条件的菜" else
-                (if(preview.before?.item?.id==after.item.id)"首选未变 · " else "新首选 · ")+
-                after.reasons.joinToString("、"),12,Grey)
-        }
-        Space()
-        if(preview.savedFilters!=null) {
-            Label("保存后结束本餐，清空跳过和已选，恢复默认条件",12,Ink,true)
-            Label(preview.savedFilters.description(s.me.profile),12,Grey)
-            val top=preview.savedTop
-            Label(if(top==null)"当前目录下没有匹配项，更新供应后请重新查看。"
-                else "按当前目录预计首选 "+top.item.name+" · "+top.reasons.joinToString("、"),12,Jade)
+    val estimate = trial
+    LaunchedEffect(estimate!=null){ scroll.scrollTo(0) }
+    if(estimate==null) {
+        Heading(when { editing -> "编辑记录";manual -> "手填记餐";else -> "确认吃过" })
+        if(manual) {
+            JournalInput("菜名",name,enabled) { name=it }
+            Secondary("粘贴菜名",enabled=enabled) {
+                val text=runCatching {
+                    device.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip
+                        ?.getItemAt(0)?.text?.toString()?.trim()
+                }.getOrNull().orEmpty()
+                if(text.isEmpty()) b.error="剪贴板暂无文字" else name=text
+            }
+            JournalInput("日期 · 不确定可留空",day,enabled) { day=it }
+            Options(b.cfg.strings("periods"),period,enabled) { period=it }
+            JournalInput("金额（元，可选）",price,enabled,true) { price=it }
+            JournalInput("用餐地点（可选）",location,enabled) { if(it.length<=256) location=it }
+            JournalInput("规格（可选）",spec,enabled) { if(it.length<=120) spec=it }
+            Caption("菜品分类 · 可选")
+            Options(b.cfg.strings("categories"),category,enabled){ category=if(category==it) "" else it }
         } else {
-            Label("本次记餐保留当前筛选。若原选择不再符合条件，需重新选择。",12,Grey)
-        }
-        Space()
-        Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
-            Action("回去修改",Modifier.weight(1f),false){confirm=false}
-            Action("确认保存",Modifier.weight(1f)){
-                preview.savedFilters?.let { s.set(it) }
-                s.update(s.me.put(m),"已保存就餐记录")
-                s.modal=""
+            if(offer!=null) Caption("$day · $period · 推荐")
+            Column(Modifier.fillMaxWidth().background(Mint,corners).padding(14.dp)) {
+                Receipt(offer ?: old,true)
             }
         }
+        HorizontalDivider()
+        Text("这餐感觉如何？",style=MaterialTheme.typography.titleMedium)
+        Caption("可跳过，重选可取消。评分和原因不会自动修改口味档案。")
+        Options(b.cfg.strings("ratings"),rating,enabled){ rating=if(rating==it) "" else it }
+        Options(b.cfg.strings("notes"),note,enabled){ note=if(note==it) "" else it }
+        JournalInput("补充备注（可选）",comment,enabled){ if(it.length<=120) comment=it }
+        Text("后续推荐",style=MaterialTheme.typography.titleMedium)
+        val actions=b.cfg.strings("actions").filter { !manual || it=="仅记录" || (editing && it=="以后少油") }
+        Options(actions,action,enabled){action=if(action==it) "" else it }
+        Caption(when(action){
+            "只避开这道菜" -> "停止推荐这一道菜，不影响同类其他菜品。"
+            "以后少油" -> "提高少油菜的排序。可在「我的」里的反馈来源撤回。"
+            else -> if (manual && !editing) "手填只记录。需要调整推荐时，请保存后编辑这餐。" else "默认仅记录，不影响后续推荐。"
+        })
+        Primary("预览就餐记录",Modifier.fillMaxWidth(),enabled) { preview(keep) }
+        if (editing) Caption("确认保存后将重新计算报表与推荐。")
         return
     }
-    if(o==null)SmallField(m.name,"填写或长按粘贴菜名"){m=m.copy(name=it.take(80))}
-    else Label(o.name+"　"+o.location,14,strong=true)
-    Space();SmallField(date,"日期 YYYY-MM-DD"){date=it.take(10)}
-    val validDate=runCatching{LocalDate.parse(date)<=s.day}.getOrDefault(false)
-    if(!validDate) Label("请输入不晚于今天的有效日期",12,Orange)
-    Space();Options(periods,setOf(m.period)){m=m.copy(period=it)}
-    Section("吃完感觉怎么样？")
-    Options(listOf("喜欢","一般","不喜欢"),setOf(m.rating)){m=m.copy(rating=if(it==m.rating)"" else it)}
-    Space(8);Options(listOf("太油","太辣","分量少","刚刚好"),setOf(m.note)){
-        m=m.copy(note=if(it==m.note)"" else it)
+    BackHandler(enabled=enabled){trial=null}
+    Heading("核对这餐")
+    val receipt=J((offer ?: old).toString())
+    if (offer!=null) receipt.put("day",day).put("period",period).put("source","推荐")
+    data.keys().forEach { key -> if (key!="context") receipt.put(key,data.get(key)) }
+    Receipt(receipt,true)
+    if (fresh && b.f.exclude.isNotEmpty()) {
+        Text("临时避开 · "+b.f.exclude.joinToString("、"),style=MaterialTheme.typography.titleMedium)
+        Options(listOf("继续避开","仅本餐避开"),if(keep) "继续避开" else "仅本餐避开",enabled){
+            preview(it=="继续避开")
+        }
+        Caption("只调整本次使用的临时条件，不改变长期忌口。")
     }
-    Space(8);SmallField(m.comment,"随手记一句（选填）"){m=m.copy(comment=it.take(120))}
-    Section("这条反馈如何使用？")
-    Options(listOfNotNull("仅记录",if(m.offer!="")"只避开这道菜" else null,"以后少油"),setOf(m.action.ifBlank{"仅记录"})){
-        m=m.copy(action=if(it=="仅记录")"" else it)
+    if (estimate.has("before")) Estimate(estimate)
+    else Caption("尚未写入。手填记录不会清空选定的菜和本餐条件。")
+    Primary("确认保存",Modifier.fillMaxWidth(),enabled){
+        val after=if(editingChoice || (fresh && b.chosen==null)) MealScope(
+            campus=b.f.campus,day=b.f.day,period=b.f.period,exclude=if(keep) b.f.exclude else emptySet()
+        ) else null
+        b.save("meals",data,if(editing) "已更新记录" else "已记入就餐记录",
+            when { editing->b.route; manual->Route.Records;else->Route.Home },after)
     }
-    Space()
-    Action("预览就餐记录",Modifier.fillMaxWidth(),enabled=m.name.isNotBlank()&&validDate) {
-        m=m.copy(name=m.name.trim(),day=date);confirm=true
+    Secondary("继续修改",Modifier.fillMaxWidth(),enabled){ trial=null }
+}
+
+@Composable
+fun Journal(b:Bites) {
+    val filter=remember(b.route){ReportFilter()}
+    var date by remember(b.route,b.f.day){mutableStateOf("")}
+    var selected by remember(b.route,b.me.i("revision")) { mutableStateOf("") }
+    var editing by remember(b.route,selected) { mutableStateOf(false) }
+    val row=b.me.rows("meals").firstOrNull{it.id()==selected}
+    fun close(){ if(editing) editing=false else selected="" }
+    BackHandler(enabled=row!=null && !b.busy){close()}
+    key(b.route,selected,editing,b.target.id,b.me.i("revision")){
+        val scroll=remember{ScrollState(0)}
+        val open:(String)->Unit={selected=it}
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal=18.dp,vertical=14.dp),
+            verticalArrangement=gap) {
+            when {
+                b.route==Route.Manual -> Editor(b,null,null,scroll)
+                b.route==Route.Eat -> b.target.item?.let { Editor(b,it,null,scroll) }
+                row!=null && editing -> Editor(b,null,row,scroll)
+                row!=null -> ReviewRow(b,row,{editing=true},::close)
+                b.route==Route.Report -> Report(b,filter,open)
+                b.route==Route.Feedback -> FeedbackLog(b,open)
+                else -> Timeline(b,date,{date=it},open)
+            }
+            Spacer(Modifier.height(16.dp))
+        }
     }
-    if(old!=null){ Space();Action("删除记录",Modifier.fillMaxWidth(),false){remove=true} }
 }

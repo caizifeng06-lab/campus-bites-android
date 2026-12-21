@@ -12,6 +12,8 @@ from urllib.parse import urlencode
 from wsgiref.util import setup_testing_defaults
 
 import server
+from test_support import fixture, migrate
+from test_public import get
 import catalog_store as store
 
 
@@ -20,6 +22,22 @@ def uid():
 
 
 class ImportTest(unittest.TestCase):
+    def test_upgrade_keys_transactionally(self):
+        with closing(server.connect(":memory:")) as c:
+            c.executescript(server.SCHEMA+store.SCHEMA.replace(
+                "PRIMARY KEY(offer_id,day,period,epoch)","PRIMARY KEY(offer_id,day,period)"))
+            with self.assertRaises(RuntimeError), c:
+                c.execute("BEGIN IMMEDIATE")
+                store.migrate_epochs(c)
+                raise RuntimeError("simulate migration interruption")
+            pk=lambda:[row[1] for row in c.execute("PRAGMA table_info(menu_checks)") if row[5]]
+            self.assertEqual(pk(),["offer_id","day","period"])
+            with c:
+                c.execute("BEGIN IMMEDIATE")
+                store.migrate_epochs(c)
+                store.migrate_epochs(c)
+            self.assertEqual(pk(),["offer_id","day","period","epoch"])
+
     def test_idempotent_import_new_source_and_rollback(self):
         with tempfile.TemporaryDirectory() as folder:
             db = Path(folder) / "original.sqlite3"
@@ -27,9 +45,9 @@ class ImportTest(unittest.TestCase):
                 c.executescript(server.SCHEMA)
                 c.execute("""INSERT INTO users(name,uid,salt,password_hash,role,snapshot)
                              VALUES('saved','uid',X'00',X'00','student','existing')""")
-            server.initialize(db)
-            server.initialize(db)
-            rows = server.catalog()[1]
+            fixture(self, db)
+            migrate.run(db)
+            rows = migrate.rows()
             first = rows[0]
             changed = dict(first, price=11, url="https://example.org/updated", id=uid())
             revised = [changed] + rows[1:]
@@ -38,23 +56,22 @@ class ImportTest(unittest.TestCase):
                 self.assertEqual(c.execute("SELECT snapshot FROM users").fetchone()[0], "existing")
                 self.assertEqual((count(), store.current(c)), (545, 1))
                 with self.assertRaises(RuntimeError), c:
-                    self.assertEqual(store.import_seeds(c, revised), 2)
+                    self.assertEqual(migrate.load(c, revised)["version"], 2)
                     raise RuntimeError("simulated rollback")
                 self.assertEqual((count(), store.current(c)), (545, 1))
                 with c:
-                    self.assertEqual(store.import_seeds(c, revised), 2)
-                    self.assertEqual(store.import_seeds(c, revised), 2)
+                    self.assertEqual(migrate.load(c, revised)["version"], 2)
+                    self.assertEqual(migrate.load(c, revised)["version"], 2)
                 self.assertEqual(count(), 545)
                 aliases = c.execute("SELECT legacy FROM menu_ids WHERE offer_id=?", (first["id"],))
                 self.assertEqual({r[0] for r in aliases}, {changed["id"], first["id"]})
-                updated = next(store.select_items(c, first["campus"], store.today(), "午餐", first["id"]))
+                updated = next(store.select_items(c, first["campus"], "2026-12-21", "午餐", first["id"]))
                 self.assertEqual((updated["price"], updated["url"]), (11, changed["url"]))
                 self.assertEqual(updated["id"], first["id"])
-                bindings = dict(c.execute("SELECT legacy,offer_id FROM menu_ids"))
-                baseline = server.stable_baseline(bindings, ("new", revised))
-                public = server.menus("limit=1", baseline)
+                public = get(self,server.application(db),"/v1/menus",limit=1)
                 self.assertEqual(public["total"], 545)
                 self.assertEqual(public["items"][0]["id"], updated["id"])
+                self.assertEqual(public["items"][0]["priceCents"],1100)
 
 
 class CatalogTest(unittest.TestCase):
@@ -62,6 +79,7 @@ class CatalogTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.db = Path(folder.name) / "campus.sqlite3"
+        fixture(self,self.db)
         self.app = server.application(self.db)
         self.auth = {}
         # These tests exercise token lookup. Registration and scrypt are covered in test_sync.
@@ -89,7 +107,7 @@ class CatalogTest(unittest.TestCase):
         return obj
 
     def page(self, period="午餐", day=None, campus="粤海"):
-        return self.send("catalog", query=urlencode(dict(period=period, day=day or store.today(), campus=campus)))
+        return self.send("catalog", query=urlencode(dict(period=period, day=day or "2026-12-21", campus=campus)))
 
     def item(self, row, **kwargs):
         return next(i for i in self.page(**kwargs)["items"] if i["id"] == row["id"])
@@ -97,7 +115,7 @@ class CatalogTest(unittest.TestCase):
     def proposal(self, op="新增", item=None, **updates):
         values = dict(item or dict(id=uid(), name="蔬菜饭", campus="粤海", place="测试食堂", stall="01号",
                                    price=12, kind="校内", revision=0))
-        values.update(checked=store.today(), period="午餐")
+        values.update(checked="2026-12-21", period="午餐")
         values.update(updates)
         return dict(operation=op, item=values, id=uid(), proof="当日午餐窗口价目牌与配料表")
 
@@ -129,6 +147,9 @@ class CatalogTest(unittest.TestCase):
         self.submit(proposal, actor="", expected=401)
         pending = self.submit(proposal)
         self.assertEqual(pending["author"], "学生")
+        self.assertTrue(self.send("changes","student")["items"][0]["mine"])
+        self.assertTrue(self.send("changes","manager")["items"][0]["canReview"])
+        self.assertFalse(self.send("changes","student")["items"][0]["canReview"])
         self.assertEqual(pending["result"], "待审核")
         self.assertEqual(self.submit(proposal), pending)
         self.submit(dict(proposal, proof="changed"), expected=409)
@@ -182,6 +203,9 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(self.item(second)["status"], "待核实")
         self.assertEqual(self.decide(pending)["result"], "版本冲突")
         self.assertEqual(self.accept("核实供应", self.item(second), price=8)["status"], "供应")
+        with closing(server.connect(self.db)) as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM menu_checks WHERE offer_id=?",
+                                       (second["id"],)).fetchone()[0],2)
 
     def test_concurrent_reviews_commit_only_once(self):
         offer = self.accept()
@@ -199,3 +223,32 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(self.page()["version"], before + 1)
         self.assertEqual(self.item(offer), next(r["item"] for r in results if r["result"] == "已采纳"))
         self.submit(self.proposal("价格变更", offer, price=9), expected=409)
+
+    def test_reference_is_independent_of_supply(self):
+        nearby=self.send("menus",query=urlencode(dict(kind="周边",campus="粤海",limit=1)))["items"][0]
+        req=self.proposal("周边纠错",nearby,price=17)
+        pending=self.submit(req)
+        self.assertEqual(self.submit(req),pending)
+        self.decide(pending,actor="outside",expected=403)
+        unchanged=self.send("menus",query=urlencode(dict(kind="周边",campus="粤海",limit=1)))["items"][0]
+        self.assertEqual(nearby,unchanged)
+        result=self.decide(pending)
+        changed=self.send("menus",query=urlencode(dict(kind="周边",campus="粤海",limit=1)))["items"][0]
+        self.assertEqual((changed["priceCents"],changed["id"],changed["status"]),(1700,nearby["id"],"待核实"))
+        self.assertEqual(result["old"],nearby)
+        self.assertEqual(self.decide(pending),result)
+        self.assertFalse(any(i["id"]==nearby["id"] for i in self.page()["items"]))
+        self.submit(self.proposal("周边纠错",nearby,price=18),expected=409)
+        self.submit(self.proposal("周边纠错",self.page()["items"][0]),expected=400)
+
+    def test_pending_review_after_meal_and_role_revocation(self):
+        pending=self.submit(self.proposal())
+        self.time.return_value+=6*3600
+        self.assertEqual(self.decide(pending)["result"],"版本冲突")
+        self.assertEqual(self.page()["version"],1)
+        self.time.return_value-=6*3600
+        pending=self.submit(self.proposal())
+        with closing(server.connect(self.db)) as c,c:
+            c.execute("DELETE FROM menu_scopes WHERE owner='manager'")
+        self.decide(pending,expected=403)
+        self.assertEqual(self.page()["version"],1)

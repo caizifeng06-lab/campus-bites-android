@@ -1,8 +1,23 @@
 plugins {
     id 'com.android.application'
     id 'org.jetbrains.kotlin.android'
-    id 'org.jetbrains.kotlin.plugin.serialization'
     id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+def debugCertDir = layout.buildDirectory.dir('generated/labTrust/res')
+def publicLeaf = rootProject.layout.buildDirectory.file('lab/tls/leaf.crt')
+def labTrust = tasks.register('generateLabTrust') {
+    inputs.file(publicLeaf)
+    outputs.dir(debugCertDir)
+    doLast {
+        def pem = publicLeaf.get().asFile.getText('US-ASCII').trim()
+        if (!(pem ==~ /(?s)-----BEGIN CERTIFICATE-----[\r\nA-Za-z0-9+\/=]+-----END CERTIFICATE-----/)) {
+            throw new GradleException('Expected one public PEM certificate only')
+        }
+        def output = debugCertDir.get().file('raw/lab_leaf.crt').asFile
+        output.parentFile.mkdirs()
+        output.setText(pem + '\n', 'US-ASCII')
+    }
 }
 
 android {
@@ -12,17 +27,16 @@ android {
         applicationId 'cn.campusbites'
         minSdk 26
         targetSdk 35
-        versionCode 4
-        versionName '0.4.0'
-        buildConfigField 'String', 'SYNC_BASE', '"https://api.qianban.cloud/campus-bites/v1/"'
+        versionCode 5
+        versionName '0.5.0'
+        buildConfigField 'String', 'API_ROOT', '"https://api.qianban.cloud/campus-bites/"'
     }
     buildTypes {
         debug {
-            if (providers.gradleProperty('campusLocal').orNull == 'true') {
-                buildConfigField 'String', 'SYNC_BASE', '"http://10.0.2.2:8765/v1/"'
-            }
+            buildConfigField 'String', 'API_ROOT', '"https://127.0.0.1:9443/"'
         }
     }
+    sourceSets.debug.res.srcDir(debugCertDir)
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -32,11 +46,12 @@ android {
     buildFeatures { compose true; buildConfig true }
 }
 
+tasks.matching { it.name == 'preDebugBuild' }.configureEach { dependsOn(labTrust) }
+
 dependencies {
     implementation platform('androidx.compose:compose-bom:2025.05.01')
     implementation 'androidx.compose.material3:material3'
     implementation 'androidx.activity:activity-compose:1.10.1'
-    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1'
     implementation 'androidx.compose.material:material-icons-extended:1.7.8'
     implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7'
     testImplementation 'org.robolectric:robolectric:4.14.1'

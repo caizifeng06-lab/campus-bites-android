@@ -1,0 +1,82 @@
+package cn.campusbites
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+val Jade = Color(0xFF006452)
+val Ink = Color(0xFF15342F)
+val Muted = Color(0xFF536B64)
+val Mint = Color(0xFFE8F5EF)
+
+private val palette = lightColorScheme(
+    primary = Jade, onPrimary = Color.White, primaryContainer = Mint, onPrimaryContainer = Jade,
+    secondary = Jade, onSecondary = Color.White, secondaryContainer = Mint, onSecondaryContainer = Ink,
+    background = Color.White, onBackground = Ink, surface = Color.White, onSurface = Ink,
+    surfaceVariant = Color(0xFFF3F7F5), onSurfaceVariant = Muted,
+    outline = Color(0xFF81968E), outlineVariant = Color(0xFFDCE7E1),
+    error = Color(0xFFA03C17), onError = Color.White, errorContainer = Color(0xFFFFF0E5)
+)
+
+private fun type(size: Int, height: Int, weight: FontWeight = FontWeight.Normal) =
+    TextStyle(fontSize = size.sp, lineHeight = height.sp, fontWeight = weight, letterSpacing = 0.sp)
+
+private val mealType = Typography(
+    headlineLarge = type(24, 32, FontWeight.Bold),
+    headlineMedium = type(22, 30, FontWeight.Bold),
+    headlineSmall = type(20, 28, FontWeight.SemiBold),
+    titleLarge = type(21, 29, FontWeight.Bold),
+    titleMedium = type(16, 24, FontWeight.SemiBold),
+    titleSmall = type(14, 21, FontWeight.SemiBold),
+    bodyLarge = type(16, 24),
+    bodyMedium = type(15, 22),
+    bodySmall = type(13, 20),
+    labelLarge = type(15, 21, FontWeight.SemiBold),
+    labelMedium = type(13, 19, FontWeight.Medium),
+    labelSmall = type(12, 18, FontWeight.Medium)
+)
+
+@Composable
+fun MealTheme(content: @Composable () -> Unit) {
+    // Even framework fields and scroll positions must not serialize page data into activity state.
+    CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
+        MaterialTheme(colorScheme = palette, typography = mealType, content = content)
+    }
+}
+
+private val mealButtonShape = RoundedCornerShape(14.dp)
+private val buttonInsets = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+
+@Composable
+fun Primary(
+    text: String, modifier: Modifier = Modifier, enabled: Boolean = true, action: () -> Unit
+) {
+    Button(
+        onClick = action, enabled = enabled, shape = mealButtonShape, contentPadding = buttonInsets,
+        modifier = modifier.defaultMinSize(minWidth = 48.dp).heightIn(min = 50.dp)
+    ) { Text(text, textAlign = TextAlign.Center) }
+}
+
+@Composable
+fun Secondary(
+    text: String, modifier: Modifier = Modifier, enabled: Boolean = true, action: () -> Unit
+) {
+    OutlinedButton(
+        onClick = action, enabled = enabled, shape = mealButtonShape, contentPadding = buttonInsets,
+        border = BorderStroke(1.dp, if (enabled) Color(0xFFB0C9BE) else palette.outlineVariant),
+        modifier = modifier.defaultMinSize(minWidth = 48.dp).heightIn(min = 50.dp)
+    ) { Text(text, textAlign = TextAlign.Center) }
+}

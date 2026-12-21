@@ -1,0 +1,28 @@
+{
+  "python": "3.13.1",
+  "openssl": "OpenSSL 3.0.15 3 Sep 2024",
+  "sqlite": "3.45.3",
+  "wheels": {
+    "markupsafe-3.0.4-cp313-cp313-win_amd64.whl": "1f1f9477e174582b0a1b583d60b66e1f2cf5d3fe12cee985e4aedf44766600e5",
+    "werkzeug-3.1.9-py3-none-any.whl": "6392e50c78460ba618e5b21f08a71f59c99ce99cdc6cf6e3dd7e6ccca8754fab"
+  },
+  "packages": {
+    "MarkupSafe": [
+      "3.0.4",
+      "BSD-3-Clause"
+    ],
+    "Werkzeug": [
+      "3.1.9",
+      "BSD-3-Clause"
+    ]
+  },
+  "existing_format": "separate BLOBs for salt and verifier",
+  "existing_method": "scrypt:32768:8:3",
+  "existing_length": 32,
+  "alternate_method": "scrypt:32768:8:1",
+  "alternate_length": 64,
+  "login_success": true,
+  "wrong_password_rejected": true,
+  "distinct_salts": true,
+  "same_storage_layout": false
+}

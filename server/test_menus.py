@@ -5,11 +5,15 @@ from urllib.parse import urlencode
 from wsgiref.util import setup_testing_defaults
 
 import server
+from test_support import fixture
 
 
 class MenuTest(unittest.TestCase):
+    def setUp(self):
+        self.app = server.application(fixture(self))
+
     def query(self, query, expect=200):
-        app = server.application(":memory:")
+        app = self.app
         env = dict(PATH_INFO="/v1/menus", QUERY_STRING=query)
         setup_testing_defaults(env)
         result = app(env, lambda status, headers: self.assertEqual(int(status[:3]), expect))
@@ -25,7 +29,7 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(self.query("offset=545")["items"], [])
 
     def test_public_gzip_is_negotiated_and_complete(self):
-        app = server.application(":memory:")
+        app = self.app
         for accept, compressed in [("gzip", True), ("br, gzip", True), ("gzip;q=0", False), ("", False)]:
             env = dict(PATH_INFO="/v1/menus", QUERY_STRING="limit=100", HTTP_ACCEPT_ENCODING=accept)
             setup_testing_defaults(env)

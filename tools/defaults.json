@@ -1,0 +1,190 @@
+{
+  "campuses": [
+    "粤海",
+    "丽湖"
+  ],
+  "configuration": {
+    "minimumClient": 5,
+    "utcOffset": 480,
+    "dayStart": 0,
+    "holidays": [],
+    "periods": [
+      "早餐",
+      "午餐",
+      "晚餐",
+      "夜宵"
+    ],
+    "slots": {
+      "早餐": [
+        0,
+        630
+      ],
+      "午餐": [
+        630,
+        900
+      ],
+      "晚餐": [
+        900,
+        1260
+      ],
+      "夜宵": [
+        1260,
+        1440
+      ]
+    },
+    "ttlSeconds": 14400,
+    "categories": [
+      "其他",
+      "小吃",
+      "轻食",
+      "面食",
+      "饭类",
+      "饮品"
+    ],
+    "cuisines": [
+      "粤菜",
+      "川菜",
+      "湘菜",
+      "西餐",
+      "其他"
+    ],
+    "placeTypes": [
+      "校内",
+      "周边"
+    ],
+    "hierarchy": [
+      "校区",
+      "地点",
+      "楼层",
+      "窗口"
+    ],
+    "states": [
+      "待核实",
+      "供应",
+      "暂停供应",
+      "窗口暂停",
+      "窗口关闭"
+    ],
+    "units": [
+      "元",
+      "份"
+    ],
+    "specs": [
+      "小份",
+      "大份",
+      "单份",
+      "套餐"
+    ],
+    "budgets": [
+      10,
+      12,
+      15,
+      18,
+      20,
+      25,
+      30,
+      40
+    ],
+    "defaultBudget": 15,
+    "tags": [
+      "清淡",
+      "家常",
+      "浓味",
+      "香辣",
+      "少油",
+      "甜口",
+      "不辣"
+    ],
+    "allergens": [
+      "花生",
+      "香菜",
+      "牛肉",
+      "海鲜",
+      "鸡蛋",
+      "猪肉"
+    ],
+    "spice": [
+      "不辣",
+      "爱辣"
+    ],
+    "tastes": [
+      "清淡",
+      "家常",
+      "浓味",
+      "香辣",
+      "少油",
+      "甜口"
+    ],
+    "ingredientHint": "若有忌口，请到窗口再次确认配料。",
+    "synonyms": {
+      "芫荽": "香菜"
+    },
+    "searchFields": [
+      "菜名",
+      "地点",
+      "窗口",
+      "别名"
+    ],
+    "sorts": [
+      "综合",
+      "价格升序",
+      "价格降序",
+      "核实时间"
+    ],
+    "weights": {
+      "like": 3,
+      "favorite": 2,
+      "lessOil": 6,
+      "recent": -2,
+      "yesterday": 0,
+      "noSpice": -4,
+      "spicy": 3,
+      "pinned": 1
+    },
+    "recentDays": 3,
+    "feedbackThreshold": 2,
+    "topN": 3,
+    "pins": [],
+    "replacementOrder": [
+      "sameWindow",
+      "price",
+      "id"
+    ],
+    "homeSections": [
+      "条件",
+      "首选",
+      "备选"
+    ],
+    "listScope": "campus",
+    "imageMode": "approved",
+    "announcement": "",
+    "empty": {
+      "offline": "暂时连不上菜单服务，请稍后重试。",
+      "pending": "本餐供应还没核实，可查看参考菜单。",
+      "filtered": "没有符合全部条件的菜，忌口保持不变。",
+      "exhausted": "本轮已看完，可以重新开始。"
+    },
+    "help": "先选校区和餐次，确认吃过后才会记入个人记录。",
+    "ratings": [
+      "喜欢",
+      "一般",
+      "不喜欢"
+    ],
+    "notes": [
+      "太油",
+      "太辣",
+      "分量少",
+      "刚刚好"
+    ],
+    "actions": [
+      "仅记录",
+      "只避开这道菜",
+      "以后少油"
+    ],
+    "flags": {
+      "showImages": true,
+      "showNotice": true,
+      "showReasons": true
+    }
+  }
+}

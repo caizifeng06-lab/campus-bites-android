@@ -1,0 +1,142 @@
+"""Isolated acceptance infrastructure. No production URL, DB, emulator or shared AVD."""
+from contextlib import contextmanager, ExitStack
+import hashlib
+import os
+from pathlib import Path
+import secrets
+import shutil
+from socketserver import ThreadingMixIn
+import ssl
+import subprocess as sp
+import tempfile
+import threading
+import time
+from wsgiref.simple_server import make_server, WSGIServer, WSGIRequestHandler
+
+from verify import Blocked, guard, isolated, pair
+
+
+def create_tls(directory):
+    """Leaf trust restricted to 127.0.0.1. Keep the private key outside evidence."""
+    directory.mkdir(parents=True,exist_ok=True)
+    key = directory/'leaf.key'
+    cert = directory/'leaf.crt'
+    openssl = shutil.which('openssl') or 'C:/Program Files/Git/usr/bin/openssl.exe'
+    if not Path(openssl).exists():
+        raise Blocked('install OpenSSL 3 for isolated HTTPS')
+    sp.run([openssl,'req','-x509','-newkey','rsa:2048','-nodes','-days','30','-sha256',
+            '-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1',
+            '-addext','extendedKeyUsage=serverAuth','-addext','basicConstraints=critical,CA:FALSE',
+            '-keyout',key,'-out',cert],check=True,stderr=sp.PIPE)
+    return cert
+
+
+class Quiet(WSGIRequestHandler):
+    def log_message(self,*args):
+        pass
+
+    def get_environ(self):
+        env = super().get_environ()
+        env['HTTPS'] = 'on'
+        return env
+
+
+class Server(ThreadingMixIn, WSGIServer):
+    def process_request_thread(self, sock, addr):
+        try:
+            sock.settimeout(15)
+            with self.tls.wrap_socket(sock,server_side=True) as conn:
+                self.finish_request(conn,addr)
+        except (ConnectionError,TimeoutError,ssl.SSLError):
+            pass
+        finally:
+            self.shutdown_request(sock)
+
+
+@contextmanager
+def https(app, cert, port=0):
+    guard(os.environ)
+    if not cert.is_file() or not cert.with_suffix('.key').is_file():
+        raise Blocked('missing isolated TLS key pair')
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert,cert.with_suffix('.key'))
+    with make_server('127.0.0.1',port,app,server_class=Server,handler_class=Quiet) as srv:
+        srv.tls = ctx
+        url = f'https://127.0.0.1:{srv.server_port}/'
+        isolated(url)
+        thread = threading.Thread(target=srv.serve_forever,args=(0.1,))
+        thread.start()
+        try:
+            yield url,ssl.create_default_context(cafile=str(cert))
+        finally:
+            srv.shutdown()
+            thread.join()
+
+
+def adb(serial,*args,timeout=45,check=True,raw=False):
+    if serial not in ['emulator-5582','emulator-5584']:
+        raise Blocked('unmanaged device')
+    result = sp.run(['adb','-s',serial,*args],timeout=timeout,stdout=sp.PIPE,stderr=sp.PIPE,check=check)
+    return result.stdout if raw else result.stdout.decode('utf-8',errors='replace').strip()
+
+
+def avd_name(serial):
+    try:
+        return adb(serial,'emu','avd','name',timeout=5,check=False).splitlines()[0].strip()
+    except (IndexError, sp.TimeoutExpired):
+        return ''
+
+
+@contextmanager
+def device(sdk, home, port, log, visible=False):
+    serial = 'emulator-'+str(port)
+    if serial in sp.check_output(['adb','devices']).decode():
+        raise Blocked(f'{serial} is in use, refusing to touch it')
+    name = f'CB050_{port}_{secrets.token_hex(4)}'
+    env = dict(os.environ, ANDROID_AVD_HOME=str(home))
+    manager = sdk/'cmdline-tools/latest/bin/avdmanager.bat'
+    sp.run([manager,'create','avd','-n',name,'-k','system-images;android-35;default;x86_64'],
+           input=b'no\n',env=env,stdout=log,stderr=log,check=True,timeout=90)
+    with (home/(name+'.avd')/'config.ini').open('a',encoding='utf-8') as config:
+        config.write('\nhw.lcd.width=780\nhw.lcd.height=1688\nhw.lcd.density=320\n'
+                     'hw.keyboard=yes\nhw.mainKeys=no\nhw.audioInput=no\n')
+    args = [sdk/'emulator/emulator.exe','-avd',name,'-port',str(port),'-no-window','-no-audio',
+            '-no-snapshot','-no-boot-anim','-gpu','swiftshader_indirect','-memory','1536',
+            '-cores','2','-camera-front','none','-camera-back','none']
+    if visible:
+        args.remove('-no-window')
+    proc = sp.Popen(args,stdout=log,stderr=log,env=env,creationflags=getattr(sp,'CREATE_NO_WINDOW',0))
+    try:
+        deadline = time.monotonic()+200
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                raise Blocked(f'AVD {name} stopped with {proc.returncode}')
+            if avd_name(serial) == name and adb(serial,'shell','getprop','sys.boot_completed',check=False) == '1':
+                break
+            time.sleep(2)
+        else:
+            raise Blocked(f'AVD {name} boot timeout')
+        for k in ('window_animation_scale','transition_animation_scale','animator_duration_scale'):
+            adb(serial,'shell','settings','put','global',k,'0')
+        adb(serial,'shell','input','keyevent','82')
+        yield serial
+    finally:
+        if avd_name(serial) == name:
+            adb(serial,'emu','kill',check=False)
+        try:
+            proc.wait(timeout=25)
+        except sp.TimeoutExpired:
+            proc.terminate()
+            proc.wait(timeout=15)
+
+
+@contextmanager
+def devices(logfile, count=2,visible=False):
+    guard(os.environ)
+    sdk = Path(os.environ['ANDROID_HOME'])
+    with tempfile.TemporaryDirectory(dir=sdk.parent,prefix='cb050-avd-') as temp, \
+            logfile.open('wb') as log, ExitStack() as stack:
+        ids = [stack.enter_context(device(sdk,Path(temp),port,log,visible)) for port in (5582,5584)[:count]]
+        if count == 2:
+            pair(ids)
+        yield ids

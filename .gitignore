@@ -18,3 +18,7 @@ study/local/
 *.pem
 *.sqlite*
 campus_bites_CZF
+
+__pycache__/
+*.pyc
+*.key

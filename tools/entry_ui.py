@@ -1,0 +1,312 @@
+"""ENTRY/GUEST acceptance via the real Android UI and the disposable HTTPS database.
+
+No traffic or device setup here. The caller owns the fresh acceptance AVD, server and
+active request recorder. Evidence never serializes form values, headers or tokens.
+"""
+from contextlib import closing
+import secrets
+import time
+from uuid import uuid4
+
+from client_lab import launch, login, findtap, PACKAGE, PASSWORD, requests
+from lab import adb
+import catalog_store as store
+import server
+from test_ranking import FIXTURE, SCOPE, uid
+
+# Independent checklist for #9. Use a valid stable offer in every item link and
+# also probe the item links with no identifier to check guard order.
+PRIVATE = {
+    "records": "记录", "me": "我的", "report": "报表", "profile": "口味档案",
+    "favorite": "收藏", "block": "避雷", "eat": "确认吃过", "manual": "手填记餐",
+    "yesterday": "排除昨天", "history": "推荐历史", "feedback": "反馈",
+    "correction": "纠错", "changes": "纠错进度", "review": "审核", "marks": "收藏与避雷",
+}
+ITEM_LINKS = {"favorite", "block", "eat", "correction"}
+OFFER_IDS = {dish[0]: uid(index) for index, dish in enumerate(FIXTURE, 1)}
+
+
+def _visible(ui):
+    return {n[k] for n in ui.nodes() if n["password"] != "true"
+            for k in ("text", "content-desc") if n[k]}
+
+
+def _wait_call(start, path, status, method="POST"):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        rows = [r for r in requests[start:] if r["method"] == method and r["path"] == path]
+        if rows and rows[0]["status"]:
+            assert [r["status"] for r in rows] == [status], (path, status, len(rows))
+            return rows[0]
+        time.sleep(.08)
+    raise AssertionError("Missing request " + path)
+
+
+def _welcome(ui):
+    for label in ("登录","注册","游客访问"):
+        ui.wait(label, exact=True)
+    assert _visible(ui).isdisjoint({"选餐","发现","记录","我的","本餐条件"})
+
+
+def _submit(ui, user, register=False, password=PASSWORD):
+    ui.wait("注册食间" if register else "登录食间")
+    ui.field(0, user)
+    ui.field(1, password)
+    start = len(requests)
+    findtap(ui, "注册" if register else "登录")
+    return start
+
+
+def _logout(ui, user):
+    ui.tap("我的", exact=True)
+    ui.wait(user, timeout=15)
+    start = len(requests)
+    findtap(ui, "退出登录")
+    _welcome(ui)
+    assert _wait_call(start, "/v1/logout", 200)["auth"]
+
+
+def _restart(ui):
+    # launch() force-stops the package before starting the main activity.
+    launch(ui)
+    _welcome(ui)
+
+
+def entry(ui, db, apk, old):
+    start = len(requests)
+    launch(ui)
+    _welcome(ui)
+    welcome = ui.shot("entry-welcome").name
+    assert not requests[start:], "Cold start must wait for an explicit identity"
+    ui.tap("登录", exact=True)
+    ui.wait("登录食间")
+    ui.shot("entry-login")
+    ui.tap("登录", exact=True)
+    ui.wait("请输入账号")
+    ui.tap("显示密码")
+    ui.wait("隐藏密码")
+    ui.tap("隐藏密码")
+    ui.wait("显示密码")
+    assert not requests[start:], "Empty input must be rejected locally"
+
+    bad = _submit(ui, "studenta", password=PASSWORD+"x")
+    ui.wait("账号或密码错误", timeout=15)
+    bad_status = _wait_call(bad, "/v1/login", 401)["status"]
+    ui.wait("studenta", exact=True)
+    ui.tap("返回", exact=True)
+    _welcome(ui)
+    ui.tap("注册", exact=True)
+    ui.wait("注册食间")
+    ui.shot("entry-register")
+    duplicate = _submit(ui, "studenta", register=True)
+    ui.wait("账号已被使用", timeout=15)
+    duplicate_status = _wait_call(duplicate, "/v1/register", 409)["status"]
+    ui.wait("studenta", exact=True)
+
+    # Use a new synthetic identity. Verify the successful response against the isolated DB.
+    user = "entry_" + secrets.token_hex(4)
+    fresh = _submit(ui, user, register=True)
+    ui.wait("本餐条件", timeout=20)
+    registered_status = _wait_call(fresh, "/v1/register", 200)["status"]
+    with closing(server.connect(db)) as conn:
+        role = conn.execute("SELECT role FROM users WHERE name=?", (user,)).fetchone()[0]
+    assert role == "student"
+    ui.shot("entry-registered")
+    _logout(ui, user)
+    ui.shot("entry-logout")
+    # Back from the root can exit the app, but must never reveal private screens.
+    ui.back()
+    assert user not in _visible(ui)
+    _restart(ui)
+    signed_in = len(requests)
+    login(ui, "studenta")
+    _wait_call(signed_in, "/v1/login", 200)
+    ui.tap("我的", exact=True)
+    ui.wait("studenta")
+    before_resume = len(requests)
+    adb(ui.serial, "shell", "input", "keyevent", "KEYCODE_HOME")
+    time.sleep(.45)
+    adb(ui.serial, "shell", "am", "start", "-W", "-n", PACKAGE+"/.MainActivity")
+    ui.wait("studenta", timeout=15)
+    assert not any(r["path"] == "/v1/login" for r in requests[before_resume:])
+    ui.shot("entry-resume")
+    _restart(ui)
+    assert "studenta" not in _visible(ui)
+    ui.shot("entry-restart")
+    return dict(welcome=welcome, entries=["登录","注册","游客访问"], invalidInputRequests=0,
+                wrongPassword=bad_status, duplicate=duplicate_status,
+                registeredRole=role, success=registered_status, logout="回到三入口",
+                resume="短暂切后台无需重登", restart="结束进程后不展示上一人的页面")
+
+
+def _wait_dish(ui, previous=None):
+    deadline = time.monotonic() + 18
+    while time.monotonic() < deadline:
+        for node in ui.nodes():
+            if node["text"] in OFFER_IDS:
+                if node["text"] == previous:
+                    break
+                return node["text"]
+        time.sleep(.1)
+    raise AssertionError("No verified fixture name visible in the guest list")
+
+
+def _guard(ui, title, start, cancel_to=None):
+    ui.wait("登录食间")
+    ui.wait("登录后继续"+title, exact=True)
+    assert _visible(ui).isdisjoint({"studenta", "studentb", "退出登录", "本餐条件"})
+    time.sleep(.16)
+    assert len(requests) == start, "Request during guest guard: "+title
+    if cancel_to:
+        ui.tap("返回", exact=True)
+        ui.wait(cancel_to, exact=True)
+
+
+def _guest_home(ui):
+    ui.tap("游客访问", exact=True)
+    ui.wait("本餐条件", timeout=20)
+    return _wait_dish(ui)
+
+
+def _links(ui):
+    checked = []
+    for link, title in PRIVATE.items():
+        for suffix in (("", "/"+uid(1)) if link in ITEM_LINKS else ("",)):
+            start = len(requests)
+            target = "campusbites://open/"+link+suffix
+            adb(ui.serial, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
+                "-d", target, "-p", PACKAGE)
+            _guard(ui, title, start, cancel_to="本餐条件")
+            checked.append(dict(target=target, title=title, requestsBeforeLogin=0))
+    return checked
+
+
+def _detail(ui):
+    ui.tap("发现", exact=True)
+    ui.wait("发现", exact=True)
+    deadline=time.monotonic()+20
+    while len([n for n in ui.nodes() if n["text"]=="发现"])<2:
+        if time.monotonic()>deadline: raise AssertionError("Discover did not load")
+        time.sleep(.1)
+    name = _wait_dish(ui)
+    ui.tap(name, exact=True)
+    ui.wait("详情", exact=True)
+    ui.wait(name, exact=True)
+    return name
+
+
+def _reprice(db, name):
+    """A second session publishes an actual correction during the user's authentication."""
+    key = OFFER_IDS[name]
+    with closing(server.connect(db)) as c, c:
+        c.execute("BEGIN IMMEDIATE")
+        row = next(store.select_items(c, SCOPE["campus"], SCOPE["day"], SCOPE["period"], key))
+        assert row["name"] == name and row["status"] == "供应"
+        data = dict(row, price=row["price"]+1)
+        proposal = store.create(c, dict(name="rankauthor", role="maintainer"),
+                                dict(operation="价格变更", id=str(uuid4()), proof="隔离联调", item=data))
+        review = store.review(c, dict(name="rankreviewer", role="maintainer"),
+                              proposal["id"], dict(ok=True, reason="复核涨价"))
+        updated = review["item"]
+        assert review["result"] == "已采纳" and updated["id"] == key
+        assert updated["revision"] > row["revision"] and updated["priceCents"] == row["priceCents"]+100
+        return dict(offer=key, before=row["revision"], after=updated["revision"],
+                    oldCents=row["priceCents"], newCents=updated["priceCents"])
+
+
+def _favorites(db, user):
+    with closing(server.connect(db)) as c:
+        return [r[0] for r in c.execute("""SELECT m.offer FROM marks m JOIN users u ON m.uid=u.uid
+                    WHERE u.name=? AND m.kind='favorite' ORDER BY m.offer""", (user,))]
+
+
+def guest(ui, db, apk, old):
+    launch(ui)
+    _welcome(ui)
+    start = len(requests)
+    first = _guest_home(ui)
+    ui.shot("guest-home")
+    for title in ("记录", "我的"):
+        at = len(requests)
+        ui.tap(title, exact=True)
+        _guard(ui, title, at, cancel_to="本餐条件")
+    links = _links(ui)
+    batch = len(requests)
+    findtap(ui, "换一批")
+    assert not _wait_call(batch, "/v2/selection", 200)["auth"]
+    changed = _wait_dish(ui, previous=first)
+    assert first != changed, "Fresh batch must advance"
+    ui.shot("guest-batch")
+
+    name = _detail(ui)
+    ui.shot("guest-detail")
+    at = len(requests)
+    findtap(ui, "收藏")
+    _guard(ui, "收藏", at)
+    ui.shot("guest-guard")
+    findtap(ui, "没有账号，去注册")
+    ui.wait("注册食间")
+    ui.wait("登录后继续收藏", exact=True)
+    findtap(ui, "已有账号，去登录")
+    _guard(ui, "收藏", at)
+    ui.tap("返回", exact=True)
+    ui.wait("详情", exact=True)
+    ui.wait(name, exact=True)
+    ui.shot("guest-return")
+    public = requests[start:]
+    assert public and not any(r["auth"] or r["path"].startswith(("/v2/me/", "/v1/changes"))
+                              or r["path"] == "/v2/me" for r in public)
+    assert all(r["method"] == "GET" or r["path"] == "/v2/selection" for r in public)
+    assert not _favorites(db,"studenta") and not _favorites(db,"studentb")
+
+    at = len(requests)
+    findtap(ui, "收藏")
+    _guard(ui, "收藏", at)
+    difference = _reprice(db, name)
+    sign = _submit(ui,"studenta")
+    ui.wait("菜品已变更", timeout=20)
+    ui.shot("guest-changed")
+    _wait_call(sign, "/v1/login", 200)
+    assert not _favorites(db,"studenta")
+    assert not any(r["path"] == "/v2/me/marks" and r["method"] == "POST" for r in requests[sign:])
+
+    _restart(ui)
+    _guest_home(ui)
+    name2 = _detail(ui)
+    at = len(requests)
+    findtap(ui, "收藏")
+    _guard(ui, "收藏", at)
+    sign = _submit(ui, "studentb")
+    ui.wait("确认收藏", exact=True, timeout=20)
+    _wait_call(sign, "/v1/login", 200)
+    ui.wait(name2, exact=True)
+    assert not _favorites(db, "studentb")
+    assert not any(r["path"] == "/v2/me/marks" and r["method"] == "POST" for r in requests[sign:])
+    ui.shot("guest-confirm")
+    save = len(requests)
+    findtap(ui, "确认收藏")
+    ui.wait("已收藏", timeout=15)
+    assert _wait_call(save, "/v2/me/marks", 200)["auth"]
+    assert _favorites(db,"studentb") == [OFFER_IDS[name2]] and not _favorites(db,"studenta")
+    ui.shot("guest-saved")
+    # A read-only destination should resume directly after registration.
+    _restart(ui)
+    _guest_home(ui)
+    at = len(requests)
+    ui.tap("我的", exact=True)
+    _guard(ui, "我的", at)
+    findtap(ui, "没有账号，去注册")
+    ui.wait("注册食间")
+    ui.wait("登录后继续我的", exact=True)
+    account = "return_" + secrets.token_hex(4)
+    sign = _submit(ui, account, register=True)
+    ui.wait(account, timeout=20)
+    _wait_call(sign, "/v1/register", 200)
+    assert not _favorites(db, account)
+    assert not any(r["path"] == "/v2/me/marks" and r["method"] == "POST" for r in requests[sign:])
+    ui.shot("guest-register-return")
+    return dict(publicRequests=len(public), publicWrites=0, first=first, next=changed,
+                registeredReadTarget="我的",
+                restrictedLinks=links, protectedTabs=["记录","我的"], cancelledDetail=name,
+                changedDuringLogin=difference, staleWrites=0, confirmedOffer=OFFER_IDS[name2],
+                favoritesBefore=0, favoritesAfter=1, otherAccountFavorites=0)

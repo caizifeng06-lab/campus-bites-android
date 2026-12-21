@@ -1,0 +1,319 @@
+"""Read-only server ranking and previews. The caller holds one SQLite snapshot."""
+from collections import Counter
+from datetime import date, timedelta
+
+if __package__:
+    from . import catalog_store as store, policy, public_api as api
+else:
+    import catalog_store as store
+    import policy
+    import public_api as api
+
+Problem = store.Problem
+FIELDS = {"campus", "period", "day", "budget", "place", "light", "strict", "yesterday", "exclude",
+          "skipped", "seen", "previous", "action", "offer", "revision", *api.PINS}
+
+
+def _check(condition, error="bad_selection"):
+    if not condition:
+        raise Problem(400, error)
+
+
+def _id(value):
+    try:
+        return store.identifier(value)
+    except ValueError:
+        raise Problem(400, "bad_identifier") from None
+
+
+def _list(values):
+    _check(type(values) is list and len(values) <= 10000 and
+           all(type(x) is str for x in values) and len(values) == len(set(values)))
+    return values
+
+
+def _request(conn, state, body, *, require_version=False):
+    _check(type(body) is dict and not body.keys() - FIELDS)
+    _check(all(type(body.get(k)) is str and body[k] for k in ("campus", "day", "period")))
+    try:
+        day = date.fromisoformat(body["day"])
+    except ValueError:
+        raise Problem(400, "bad_day") from None
+    _check(day.isoformat() == body["day"] and day.toordinal() > 90)
+    for k in (*api.PINS, "revision"):
+        if require_version or k in body:
+            _check(type(body.get(k)) is int and body[k] >= 0, "missing_or_invalid_revision")
+    cfg, meta = api.context(conn, body["campus"], body)
+    _check(body["period"] in cfg["periods"])
+    meta.update(day=body["day"], period=body["period"])
+    profile = (state or {}).get("profile", {})
+    effective = {}
+    for key in ("light", "strict", "yesterday"):
+        value = body.get(key, False)
+        _check(type(value) is bool)
+        effective[key] = value
+    if effective["yesterday"] and state is None:
+        raise Problem(401, "login_required")
+    if "budget" in body:
+        budget, source = body["budget"], "meal"
+    elif profile.get("budget") is not None:
+        budget, source = profile["budget"], "profile"
+    else:
+        budget, source = cfg["defaultBudget"], "default"
+    _check(type(budget) is int and 1 <= budget <= 500, "bad_budget")
+    place = body.get("place", profile.get("place", "") if profile.get("campus") == body["campus"] else "")
+    _check(type(place) is str and len(place) <= 100 and place == place.strip() and place.isprintable())
+    temporary = _list(body.get("exclude", []))
+    _check(set(temporary) <= set(cfg["allergens"]), "unknown_restriction")
+    avoids = sorted(set(temporary) | set(profile.get("avoids", [])))
+    if (not set(avoids) <= set(cfg["allergens"]) or
+            (effective["strict"] and "不辣" not in cfg["tags"]) or
+            (effective["light"] and "清淡" not in cfg["tags"])):
+        raise Problem(409, "reconfirm_restriction")
+    action = body.get("action", "rank")
+    _check(action in ("rank", "confirm", "replace", "batch"))
+    seen = [_id(k) for k in _list(body.get("seen", []))]
+    skipped = [_id(k) for k in _list(body.get("skipped", []))]
+    if action == "replace":
+        previous = _id(body.get("previous"))
+        if previous not in skipped:
+            skipped.append(previous)
+    effective.update(budget=budget, budgetSource=source, place=place, exclude=temporary,
+                     avoids=avoids, skipped=skipped, seen=seen)
+    return cfg, meta, effective
+
+
+def _signals(cfg, meta, state, rows):
+    member = state or {}
+    eaten = member.get("meals", [])
+    today = date.fromisoformat(meta["day"])
+    prior_day = (today - timedelta(days=1)).isoformat()
+    start = (today - timedelta(days=cfg["recentDays"])).isoformat()
+    yesterday = [m for m in eaten if m["day"] == prior_day]
+    prior_ids = {m["offer"] for m in yesterday if m["offer"]}
+    dishes = {(m["name"].strip(), m.get("category", ""), m.get("spec", ""))
+              for m in yesterday if m["offer"]}
+    # Older receipts may lack category/spec. Stable IDs can resolve a live variant.
+    dishes.update((r["name"].strip(), r["category"], r["spec"]) for r in rows if r["id"] in prior_ids)
+    typed = {store.normalized(m["name"]) for m in yesterday if not m["offer"]}
+    blocked = set(member.get("blocked", []))
+    blocked.update(m["offer"] for m in eaten if m.get("action") == "只避开这道菜")
+    return dict(less_oil=any(m.get("action") == "以后少油" for m in eaten),
+                blocked=blocked, favorites=set(member.get("favorites", [])),
+                profile=member.get("profile", {}), dishes=dishes, typed=typed, prior_ids=prior_ids,
+                recent={m["offer"] for m in eaten if start <= m["day"] <= meta["day"]},
+                pins={p["id"] for p in cfg["pins"] if p["from"] <= meta["server_time"] < p["to"]})
+
+
+def _yesterday(row, signals):
+    name = row["name"].strip()
+    return (row["id"] in signals["prior_ids"] or
+            (name, row["category"], row["spec"]) in signals["dishes"] or
+            store.normalized(name) in signals["typed"] or
+            (row["spec"] and store.normalized(name+"（"+row["spec"]+"）") in signals["typed"]))
+
+
+def _unavailable(row, meta):
+    if row["kind"] != "校内":
+        return "仅供参考"
+    if row["status"] != "供应":
+        return row["status"]
+    if (row["period"] != meta["period"] or row["checked"] != meta["day"] or
+            not row["verifiedAt"] <= meta["server_time"] < row["expiresAt"]):
+        return "已过期"
+    if type(row["priceCents"]) is not int or row["priceCents"] < 0:
+        return "缺价"
+    return None
+
+
+def _exclude(row, f, signals, batch):
+    if f["place"] and row["place"] != f["place"]:
+        return "地点不符"
+    if row["id"] in f["skipped"]:
+        return "本餐已跳过"
+    if row["id"] in signals["blocked"]:
+        return "已避雷"
+    if not set(f["avoids"]) <= set(row["knownFree"]):
+        return "忌口冲突或配料未知"
+    if f["strict"] and ("不辣" not in row["tags"] or "香辣" in row["tags"]):
+        return "未确认不辣"
+    if f["light"] and "清淡" not in row["tags"]:
+        return "不符合清淡要求"
+    if f["yesterday"] and _yesterday(row, signals):
+        return "昨天已吃过"
+    if batch and row["id"] in f["seen"]:
+        return "本轮已看过"
+    if row["priceCents"] > f["budget"] * 100:
+        return "超预算"
+    return None
+
+
+def _ranked(row, cfg, f, signals, previous):
+    reasons = []
+    if previous is not None:
+        if not previous["windowId"] or not row["windowId"]:
+            reasons.append("窗口待核实")
+        elif previous["windowId"] == row["windowId"]:
+            reasons.append("同窗口替换")
+        else:
+            reasons.append("换到其他窗口")
+    weights = cfg["weights"]
+    tags = set(row["tags"]) & set(cfg["tags"])
+    profile = signals["profile"]
+    matches = sorted(tags.intersection(profile.get("likes", [])))
+    score = len(matches)*weights["like"]
+    if matches:
+        reasons.append("偏好" + "、".join(matches))
+    for applies, key, reason in (
+        (row["id"] in signals["favorites"], "favorite", "已收藏"),
+        (signals["less_oil"] and "少油" in tags, "lessOil", "按反馈优先少油"),
+        (row["id"] in signals["recent"], "recent", "近期吃过"),
+        (_yesterday(row, signals), "yesterday", "昨天吃过"),
+        (profile.get("spice")=="不辣" and "香辣" in tags, "noSpice", "含辣，已按偏好降低排序"),
+        (profile.get("spice")=="爱辣" and "香辣" in tags, "spicy", "偏好辣味"),
+        (row["id"] in signals["pins"], "pinned", "校区推荐"),
+    ):
+        if applies:
+            score += weights[key]
+            reasons.append(reason)
+    if f["avoids"]:
+        reasons.append("已筛除忌口和配料未知项")
+    if f["strict"]:
+        reasons.append("已确认不辣")
+    if f["light"]:
+        reasons.append("清淡")
+    if f["yesterday"]:
+        reasons.append("昨天未记录")
+    reasons.append("预算内")
+    return dict(row, score=score, reasons=reasons)
+
+
+def _eligible(conn, offer_id, cfg, meta, state, f, body, purpose):
+    _check(body.get("offer", offer_id) == offer_id, "wrong_offer")
+    row = api.detail(conn, meta["campus"], meta["day"], meta["period"], _id(offer_id))
+    if row["revision"] != body["revision"]:
+        raise Problem(409, "changed", revision=row["revision"])
+    if purpose == "marks":
+        return row
+    signals = _signals(cfg, meta, state, [row])
+    reason = _unavailable(row, meta) or _exclude(row, f, signals, False)
+    if reason:
+        raise Problem(409, "no_longer_eligible", reason=reason)
+    return _ranked(row, cfg, f, signals, None)
+
+
+def validate(conn, state, offer_id, context, purpose):
+    """Check just this item, never implicitly substitute another affordable meal."""
+    _check(purpose in ("marks", "meals"))
+    cfg, meta, f = _request(conn, state, context, require_version=True)
+    row = _eligible(conn, offer_id, cfg, meta, state, f, context, purpose)
+    return {k: v for k, v in row.items() if k not in ("score", "reasons")}
+
+
+def _suggestion(state, cfg):
+    meals = (state or {}).get("meals", [])
+    if "以后少油" not in cfg["actions"] or any(m.get("action") == "以后少油" for m in meals):
+        return None
+    sources = [m["id"] for m in meals if m.get("note") == "太油" and m.get("id")]
+    if len(sources) >= cfg["feedbackThreshold"]:
+        return dict(action="以后少油", sources=sources)
+    return None
+
+
+def select(conn, state, body):
+    confirming = type(body) is dict and body.get("action") == "confirm"
+    cfg, meta, f = _request(conn, state, body, require_version=confirming)
+    previous = None
+    failures = Counter()
+    suggestion = None
+    if confirming:
+        choices = [_eligible(conn, body.get("offer", body.get("previous")), cfg, meta, state, f, body, "meals")]
+        status = "ok"
+    else:
+        rows = list(store.select_items(conn, meta["campus"], meta["day"], meta["period"]))
+        signals = _signals(cfg, meta, state, rows)
+        if body.get("action") == "replace":
+            previous = next((r for r in rows if r["id"] == body["previous"]), None)
+            if previous is None:
+                raise Problem(404, "offer_gone")
+        available = 0
+        choices = []
+        batch = body.get("action") == "batch"
+        for row in rows:
+            reason = _unavailable(row, meta)
+            if not reason:
+                available += 1
+                reason = _exclude(row, f, signals, batch)
+            if reason:
+                failures[reason] += 1
+                if reason == "超预算" and row["priceCents"] <= 50000 and (
+                        suggestion is None or (row["priceCents"],row["id"]) <
+                        (suggestion["priceCents"],suggestion["id"])):
+                    suggestion = dict(id=row["id"], name=row["name"], priceCents=row["priceCents"],
+                                      budget=(row["priceCents"]+99)//100)
+            else:
+                choices.append(_ranked(row, cfg, f, signals, previous))
+        if previous:
+            window = previous["windowId"]
+            choices.sort(key=lambda r: (not (window and window == r["windowId"]), r["priceCents"], r["id"]))
+        else:
+            choices.sort(key=lambda r: (-r["score"], r["priceCents"], r["id"]))
+        if choices:
+            status = "ok"
+        elif not available:
+            status = "pending"
+        elif failures["本轮已看过"]:
+            status = "exhausted"
+        else:
+            status = "filtered"
+        if status != "filtered":
+            suggestion = None
+    items = choices[:cfg["topN"]]
+    return dict(meta, effective=f, state=status, items=items, total=len(choices),
+                feedbackSuggestion=_suggestion(state, cfg),
+                failures=dict(failures), reasons=items[0]["reasons"] if items else list(failures),
+                suggestion=suggestion, message=cfg["empty"].get(status, ""),
+                ingredientHint=cfg["ingredientHint"] if f["avoids"] else "")
+
+
+def preview(conn, state, body):
+    if state is None:
+        raise Problem(401, "login_required")
+    _check(type(body) is dict and not body.keys()-{"context","offer","action","keep","mealId","rating","note"})
+    context = body.get("context")
+    cfg, meta, f = _request(conn, state, context, require_version=True)
+    action, keep = body.get("action", ""), body.get("keep", True)
+    _check(type(keep) is bool and (action == "" or action in cfg["actions"]))
+    for key, choices in (("rating", "ratings"), ("note", "notes")):
+        _check(body.get(key, "") == "" or body[key] in cfg[choices])
+    meal_id = body.get("mealId")
+    meals = list(state["meals"])
+    if meal_id is not None:
+        item = next((m for m in meals if m["id"] == meal_id), None)
+        if item is None or item["offer"] != body.get("offer", item["offer"]):
+            raise Problem(404, "unknown_meal")
+        if not item["offer"] and action == "只避开这道菜":
+            raise Problem(400, "missing_offer")
+        meals[meals.index(item)] = dict(item, action=action)
+    else:
+        row = _eligible(conn, body.get("offer"), cfg, meta, state, f, context, "meals")
+        meals.append(dict(offer=row["id"], name=row["name"], category=row["category"], spec=row["spec"],
+                          day=meta["day"], action=action, note=body.get("note", "")))
+    updated = dict(state, meals=meals)
+    # A trial ranks the same supply twice. Neither call mutates history or user preferences.
+    query = dict(context, action="rank")
+    before = select(conn, state, query)
+    after = select(conn, updated, query)
+    forecast = None
+    if meal_id is None:
+        next_query = {k:meta[k] for k in ("campus", "day", "period", *api.PINS)}
+        forecast = select(conn, updated, dict(next_query, exclude=f["exclude"] if keep else []))
+    def first(result):
+        return result["items"][0]["id"] if result["items"] else None
+    if not after["items"]:
+        explanation = after["message"]
+    elif first(before) == first(after):
+        explanation = "首选未变，仍符合本餐条件。" + "、".join(after["reasons"])
+    else:
+        explanation = "调整后首选变化。" + "、".join(after["reasons"])
+    return dict(meta, before=before, after=after, next=forecast, message=explanation)

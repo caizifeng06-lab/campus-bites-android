@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import json
 import sqlite3
 import tempfile
@@ -8,6 +9,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 import server
+from test_support import migrate
 
 
 class SyncTest(unittest.TestCase):
@@ -15,6 +17,7 @@ class SyncTest(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.db = Path(cls.tmp.name) / "test.sqlite3"
+        migrate.run(cls.db)
         cls.http = server.service(cls.db, 0)
         cls.thread = threading.Thread(target=cls.http.serve_forever, daemon=True)
         cls.thread.start()
@@ -31,7 +34,7 @@ class SyncTest(unittest.TestCase):
         if token:
             headers["Authorization"] = "Bearer " + token
         with closing(HTTPConnection(*self.http.server_address, timeout=10)) as c:
-            c.request(method, "/v1/" + path, json.dumps(body) if body is not None else None, headers)
+            c.request(method, path if path.startswith("/") else "/v1/" + path, json.dumps(body) if body is not None else None, headers)
             response = c.getresponse()
             obj = json.loads(response.read())
         self.assertEqual(response.status, expect, obj)
@@ -49,6 +52,17 @@ class SyncTest(unittest.TestCase):
             server.create_user(c, "admin", "testing-local", "maintainer")
         m = self.account("admin","login")
         self.assertEqual(m["role"],"maintainer")
+        self.assertEqual(m["scopes"],["粤海"])
+        self.assertEqual(a["scopes"],[])
+        self.send("GET","/v2/me",expect=401)
+        for other in [b,m]:
+            self.send("GET","/v2/me?uid="+a["uid"],token=other["token"],expect=403)
+            self.send("POST","/v2/me/profile",dict(base=0,requestId="1"*32,
+                      data={"budget":20},uid=a["uid"]),other["token"],403)
+        self.send("POST","/v2/me/profile",dict(base=0,requestId="1"*32,
+                  data={"budget":18}),a["token"])
+        for other in [b,m]:
+            self.assertNotEqual(self.send("GET","/v2/me",token=other["token"])["profile"].get("budget"),18)
         for session in (b,m):
             for method in ("GET","PUT","DELETE"):
                 self.send(method,"data/alice",token=session["token"],expect=403)
@@ -60,6 +74,7 @@ class SyncTest(unittest.TestCase):
         self.send("POST","login",dict(user="carol",password="wrong-local"),expect=401)
         self.send("POST","logout",token=token)
         self.send("GET","data/carol",token=token,expect=401)
+        self.send("GET","/v2/me",token=token,expect=401)
         token = self.account("carol","login")["token"]
         with closing(sqlite3.connect(self.db)) as c,c:
             c.execute("UPDATE sessions SET expires=0 WHERE owner='carol'")
@@ -68,33 +83,49 @@ class SyncTest(unittest.TestCase):
     def test_retries_and_version_conflict(self):
         a = self.account("delta")["token"]
         b = self.account("delta","login")["token"]
-        req = dict(base=0, requestId="a"*32, data='{"feedback":"清淡"}')
-        self.assertEqual(self.send("PUT","data/delta",req,a)["revision"],1)
-        self.assertTrue(self.send("PUT","data/delta",req,a)["replay"])
-        self.send("PUT","data/delta",dict(req,data="{}"),a,409)
-        self.send("PUT","data/delta",dict(req,requestId="b"*32),b,409)
-        self.assertEqual(self.send("GET","data/delta",token=b)["data"],req["data"])
+        req = dict(base=0,requestId="a"*32,data={"budget":13})
+        self.assertEqual(self.send("POST","/v2/me/profile",req,a)["revision"],1)
+        self.assertTrue(self.send("POST","/v2/me/profile",req,a)["replay"])
+        self.send("POST","/v2/me/profile",dict(req,data={"budget":20}),a,409)
+        self.send("POST","/v2/me/profile",dict(req,requestId="b"*32),b,409)
+        self.assertEqual(self.send("GET","/v2/me",token=b)["profile"]["budget"],13)
+        self.assertEqual(self.send("GET","/v2/me/requests/"+req["requestId"],token=b)["revision"],1)
 
     def test_restore_after_delete_never_resurrects(self):
         a = self.account("echo")["token"]
-        req = dict(base=0,requestId="c"*32,data='{"history":["noodles"]}')
-        self.send("PUT","data/echo",req,a)
+        req = dict(base=0,requestId="c"*32,data=dict(name="面",day="2025-01-01",period="午餐",source="手填"))
+        self.send("POST","/v2/me/meals",req,a)
         self.send("POST","logout",token=a)
         b = self.account("echo","login")["token"]
-        self.assertEqual(self.send("GET","data/echo",token=b)["data"],req["data"])
-        erase = dict(base=1,requestId="d"*32)
-        self.send("DELETE","data/echo",erase,b)
-        self.assertTrue(self.send("DELETE","data/echo",erase,b)["replay"])
-        self.send("PUT","data/echo",req,b,409)
-        self.send("PUT","data/echo",dict(req,base=1,requestId="e"*32),b,409)
+        meal = self.send("GET","/v2/me",token=b)["meals"][0]
+        self.assertEqual(meal["name"],"面")
+        erase = dict(base=1,requestId="d"*32,data=dict(delete=True,id=meal["id"]))
+        self.send("POST","/v2/me/meals",erase,b)
+        self.assertTrue(self.send("POST","/v2/me/meals",erase,b)["replay"])
+        self.send("POST","/v2/me/meals",req,b,409)
+        self.send("POST","/v2/me/meals",dict(req,base=1,requestId="e"*32),b,409)
         c = self.account("echo","login")["token"]
-        self.assertEqual(self.send("GET","data/echo",token=c),dict(revision=2,data=None))
+        self.assertEqual(self.send("GET","/v2/me",token=c)["meals"],[])
+        self.assertEqual(self.send("GET","/v2/me",token=c)["revision"],2)
+        self.send("PUT","data/echo",dict(base=0,requestId="f"*32,data="{}"),c,410)
+        self.assertEqual(self.send("GET","/v2/me",token=c)["meals"],[])
 
     def test_no_invalid_snapshot(self):
         token = self.account("foxtrot")["token"]
-        for data in (None, [], "[]", "invalid"):
-            self.send("PUT","data/foxtrot",dict(base=0,requestId="a"*32,data=data),token,400)
-        self.assertEqual(self.send("GET","data/foxtrot",token=token)["revision"],0)
+        for data in (None, [], "[]", "invalid", {"budget":True}):
+            body=dict(base=0,requestId="a"*32,data=data)
+            self.send("PUT","data/foxtrot",body,token,410)
+            self.send("POST","/v2/me/profile",body,token,400)
+        self.assertEqual(self.send("GET","/v2/me",token=token)["revision"],0)
+
+    def test_bad_auth_retries_are_bounded(self):
+        for i in range(8):
+            self.send("POST","login",dict(user="limited",password="wrong-local"),expect=401)
+        self.send("POST","login",dict(user="limited",password="wrong-local"),expect=429)
+        self.send("POST","register",dict(user="valid",password="test-entry"))
+        for name in ("","A","a"*25,":uid"):
+            self.send("POST","register",dict(user=name,password="test-entry"),expect=400)
+        self.send("POST","register",dict(user="valid2",password=" "),expect=400)
 
 
 if __name__ == "__main__":
