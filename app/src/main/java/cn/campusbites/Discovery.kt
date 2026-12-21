@@ -74,6 +74,18 @@ private fun OfferFacts(b:Bites,x:J,compact:Boolean){
         val until=x.optLong(if(x.active(b))"expiresAt" else "lastExpiresAt")
         if(until>0)Text((if(x.active(b))"价格与供应有效至 " else "上次有效期至 ")+stampTime(until,b.cfg,true),
             color=Muted,style=MaterialTheme.typography.bodySmall)
+        if(x.s("status")=="售罄" && x.optLong("expiresAt")>0)
+            Text("本餐售罄至 "+stampTime(x.optLong("expiresAt"),b.cfg),color=Muted,style=MaterialTheme.typography.bodySmall)
+        if(x.s("ingredientState").isNotBlank()){
+            val expiry=x.optLong("ingredientExpiresAt")
+            val note=when{
+                x.s("ingredientState")=="verified" && expiry>b.cfg.optLong("server_time")->
+                    "配料核实有效至 "+stampTime(expiry,b.cfg,true)
+                x.s("ingredientState")=="expired"->"配料证据已过期，当前成分未知"
+                else->"配料未核实，不能确认不含忌口食材"
+            }
+            Text(note,color=Muted,style=MaterialTheme.typography.bodySmall)
+        }
         if(x.s("supplySource").isNotEmpty())
             Text("供应依据 · "+x.s("supplySource"),color=Muted,style=MaterialTheme.typography.bodySmall)
         if(!x.isNull("referencePriceCents") && x.active(b) && x.i("referencePriceCents")!=x.i("priceCents"))

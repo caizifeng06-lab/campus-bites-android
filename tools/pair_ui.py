@@ -304,6 +304,7 @@ def student_and_reviewer(a,b,db,watch):
     a.wait("价格变更",15,True)
     a.field(0,"13")
     a.field(1,NOTE)
+    tap(a,"清空配料")
     tap(a,"提交审核")
     a.wait("待审核",15,True)
     a.shot("a-pending")

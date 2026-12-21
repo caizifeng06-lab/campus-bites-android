@@ -32,13 +32,23 @@ fun checkPins(a:J,b:J){
         throw CloudError(409,"changed")
 }
 fun validId(value:String)=Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").matches(value)
+internal fun validQuote(x:J):Boolean {
+    if(!x.has("priceCents"))return false
+    if(x.isNull("priceCents"))return x.isNull("price")
+    val cents=x.opt("priceCents") as? Int ?: return false
+    if(cents !in 0..99999)return false
+    if(!x.has("price"))return true
+    val yuan=x.opt("price") as? Number ?: return false
+    return yuan.toString().toBigDecimalOrNull()?.compareTo(BigDecimal.valueOf(cents.toLong(),2))==0
+}
+
 fun checkOffer(x:J,f:MealScope,active:Boolean){
     if(!x.isNull("media") && !x.o("media").s("url").startsWith("/v2/media/"+x.id()+"/")) x.put("media",J.NULL)
     if (!validId(x.id()) || x.s("name").isBlank() || x.s("place").isBlank() ||
         x.s("campus")!=f.campus || x.s("source").isBlank() || x.s("kind").isBlank() ||
-        x.s("status").isBlank() || x.opt("revision") !is Number || x.i("revision")<0 ||
-        !x.has("priceCents") || (!x.isNull("priceCents") && (x.opt("priceCents") !is Int || x.i("priceCents")<0)) ||
-        (active && (x.optString("supplyState","verified")!="verified" || x.s("checked")!=f.day || x.s("period")!=f.period ||
+        x.s("status").isBlank() || x.opt("revision") !is Int || x.i("revision")<0 ||
+        !validQuote(x) ||
+        (active && (x.s("status")!="供应" || x.optString("supplyState","verified")!="verified" || x.s("checked")!=f.day || x.s("period")!=f.period ||
             x.isNull("priceCents") || x.optLong("verifiedAt")<=0 || x.optLong("expiresAt")<=x.optLong("verifiedAt"))))
         throw CloudError(0,"invalid_response")
 }
@@ -97,6 +107,8 @@ fun refreshAfter(config:J,offers:List<J>):Long{
     for(row in offers){
         val permission=row.o("media").optLong("validUntil")
         if(permission>now)earliest=minOf(earliest,permission-now)
+        val ingredients=row.optLong("ingredientExpiresAt")
+        if(ingredients>now)earliest=minOf(earliest,ingredients-now)
         val end=row.optLong("expiresAt")
         if(end>0)earliest=minOf(earliest,end-now)
     }
