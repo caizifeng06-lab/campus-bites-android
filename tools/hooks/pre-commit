@@ -1,0 +1,8 @@
+#!/bin/sh
+# CampusBites #56. Run the locally reviewed copy, not code from a checked-out branch.
+git ls-files --error-unmatch -- tools/experience.py >/dev/null 2>&1 || exit 0
+checker=$(git rev-parse --git-path hooks/campus-experience.py)
+if ! python -I -B -X utf8 "$checker" check --staged >&2; then
+  printf '%s\n' '食间 #56 体验证据未齐或检查器不可用。请检查 docs/体验验收.md，提交前核对上版与实装。此提醒不拦截提交。' >&2
+fi
+exit 0

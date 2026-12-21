@@ -1,5 +1,9 @@
 # 食间 CampusBites
 
+**每次开发先读**　[项目规则](AGENTS.md) · [体验复盘 #50](https://github.com/caizifeng06-lab/campus-bites-android/issues/50) · [每轮体验验收](docs/体验验收.md) · [记录模板](docs/reviews/TEMPLATE.md)
+
+开始前运行 `python tools/experience.py start`，提交前运行 `python tools/experience.py check`。工程验收、产品体验、真人试点和正式上线分别留证。
+
 本项目的原创内容采用 [MIT + NO CLAUDE 许可（MITNC-1.0）](LICENSE)。第 2 条列明的 Anthropic 及其他排除对象不获授权。其他使用者可依照许可条款使用、修改、分发和商用。
 
 第三方代码、依赖、[图片](docs/图片来源.md)、[校内数据](docs/校内数据.md)和[周边资料](docs/周边数据.md)各自适用原有条款。
