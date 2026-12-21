@@ -64,9 +64,9 @@ class Problem(Exception):
 
 
 if __package__:
-    from . import policy, media, venue
+    from . import policy, media, venue, maintenance_groups
 else:
-    import policy, media, venue
+    import policy, media, venue, maintenance_groups
 
 
 def migrate_epochs(conn):
@@ -386,6 +386,18 @@ def _scope(conn, owner, campus):
         raise Problem(403, "forbidden")
 
 
+def _conflict_snapshot(conn, op, item, code):
+    """Read the same campus and offer inside the failing transaction, never at GET time."""
+    campus = item["campus"]
+    row = next(select_items(conn,campus,policy.today(conn,campus),policy.current_period(conn,campus),
+                            item["id"],include_nearby=op==REFERENCE),None)
+    current_offer = None
+    if row:
+        current_offer = {k:row[k] for k in ("id","revision","status","checked","period")}
+        current_offer["priceCents"] = row["priceCents"] if row["status"]=="供应" else None
+    return dict(conflictReason=code,current=current_offer)
+
+
 def _plan(conn, key, op, proof, values, old, *, approving=False):
     """Build an audit-only proof and the labels that may be stored with this check."""
     tags, free = values["tags"], values["knownFree"]
@@ -425,7 +437,7 @@ def _plan(conn, key, op, proof, values, old, *, approving=False):
 def create(conn, user, body):
     if (type(body) is not dict or set(body) -
             {"id","operation","proof","item","author","at","old","reviewed","reviewer","explanation","result",
-             "requestId","baseRevision","reason"}):
+             "requestId","baseRevision","reason","groupId"}):
         raise Problem(400, "bad_change")
     key = identifier(body.get("id",body.get("requestId")))
     proof = field(body.get("proof",body.get("reason")), 160)
@@ -437,8 +449,10 @@ def create(conn, user, body):
         _scope(conn, user["name"], values["campus"])
     base = body.get("baseRevision",values["revision"])
     if type(base) is not int or base != values["revision"]:
-        raise Problem(409, "changed")
-    request = dump([op, proof, values])
+        raise Problem(409, "changed", **_conflict_snapshot(conn,op,values,"changed"))
+    group = identifier(body["groupId"]) if "groupId" in body else None
+    request = dump([op, proof, values, group] if group else [op, proof, values])
+    association = {}
     row = conn.execute("SELECT * FROM menu_changes WHERE id=?", (key,)).fetchone()
     if row:
         if row["owner"] != user["name"] or row["request"] != request:
@@ -446,7 +460,17 @@ def create(conn, user, body):
         record = json.loads(row["record"])
         location = record["old"] or record["item"]
     else:
-        old, epoch = target(conn, op, values)
+        if group:
+            association = maintenance_groups.membership(conn,user,group,values["campus"])
+            if conn.execute("""SELECT 1 FROM menu_changes WHERE owner=? AND request=?
+                    AND json_extract(record,'$.result')='待审核'""",(user["name"],request)).fetchone():
+                raise Problem(409,"duplicate_change")
+        try:
+            old, epoch = target(conn, op, values)
+        except Problem as conflict:
+            if conflict.status==409:
+                conflict.body.update(_conflict_snapshot(conn,op,values,conflict.body["error"]))
+            raise
         if old:
             location = old
         else:
@@ -454,7 +478,7 @@ def create(conn, user, body):
             window = wid if values["stall"] and not AMBIGUOUS.search(values["stall"]) else None
             location = dict(placeId=place, windowId=window)
     if any(body["item"][k] != location.get(k) for k in ("placeId","windowId") if k in body["item"]):
-        raise Problem(409, "changed")
+        raise Problem(409, "changed", **_conflict_snapshot(conn,op,values,"changed"))
     if row:
         return record
     audit, tags, free = _plan(conn, key, op, proof, values, old)
@@ -471,7 +495,7 @@ def create(conn, user, body):
     record = dict(id=key, requestId=key, traceId=key, baseRevision=values["revision"], ingredients=audit,
                   author="维护者" if user["role"] == "maintainer" else "学生",
                   operation=op, item=item, proof=proof, old=old, at=time.time_ns()//1_000_000,
-                  reviewer="", reviewed=0, result="待审核", explanation="")
+                  reviewer="", reviewed=0, result="待审核", explanation="", **association)
     conn.execute("""INSERT INTO menu_changes(id,owner,campus,request,epoch,record) VALUES(?,?,?,?,?,?)""",
                  (key, user["name"], item["campus"], request, epoch, dump(record)))
     return record
@@ -532,8 +556,13 @@ def review(conn, user, key, body):
             values = json.loads(row["request"])[2]
             audit, tags, free = _plan(conn, key, op, record["proof"], values, previous, approving=True)
         except Problem as conflict:
-            if conflict.status != 409 or (op == "售罄" and conflict.body["error"] in ("stale_day", "not_available")):
+            if conflict.status != 409:
                 raise
+            context = _conflict_snapshot(conn,op,item,conflict.body["error"])
+            if op == "售罄" and conflict.body["error"] in ("stale_day","not_available"):
+                conflict.body.update(context)
+                raise
+            record.update(context)
             result = "版本冲突"
         else:
             item.update(tags=tags, knownFree=free)
@@ -555,24 +584,32 @@ def changes(conn, method, path, user, body):
     if path == "/v1/changes" and method == "POST":
         return create(conn, user, body)
     if path == "/v1/changes" and method == "GET":
-        records = conn.execute("""SELECT owner,record FROM menu_changes
+        records = conn.execute("""SELECT owner,record,r.change_id FROM menu_changes c
+            LEFT JOIN menu_change_reads r ON r.change_id=c.id
             WHERE owner=? OR (?='maintainer' AND campus IN (SELECT campus FROM menu_scopes WHERE owner=?))
-            ORDER BY rowid DESC LIMIT 200""", (user["name"], user["role"], user["name"]))
+            ORDER BY c.rowid DESC LIMIT 200""", (user["name"], user["role"], user["name"]))
         items = []
         for row in records:
             item=json.loads(row["record"])
             mine=row["owner"]==user["name"]
-            items.append(dict(item,mine=mine,canReview=not mine and item["result"]=="待审核"))
+            items.append(dict(item,mine=mine,canReview=not mine and item["result"]=="待审核",
+                              **maintenance_groups.flags(item,mine,row["change_id"])))
         return {"items": items}
-    match = re.fullmatch(r"/v1/changes/([0-9a-f-]{36})(/review)?", path)
+    match = re.fullmatch(r"/v1/changes/([0-9a-f-]{36})(/review|/withdraw|/read)?", path)
     if match:
         key = identifier(match[1])
         if match[2] and method == "POST":
+            if match[2] != "/review":
+                return maintenance_groups.acknowledge(conn,user,key,match[2][1:],body)
             return review(conn, user, key, body)
         if not match[2] and method == "GET":
-            row = conn.execute("""SELECT record FROM menu_changes WHERE id=? AND
+            row = conn.execute("""SELECT owner,record,r.change_id FROM menu_changes c
+                LEFT JOIN menu_change_reads r ON r.change_id=c.id WHERE c.id=? AND
                 (owner=? OR (?='maintainer' AND campus IN (SELECT campus FROM menu_scopes WHERE owner=?)))""",
                                (key, user["name"], user["role"], user["name"])).fetchone()
             if row:
-                return json.loads(row["record"])
+                item = json.loads(row["record"])
+                if "groupId" in item:
+                    item.update(maintenance_groups.flags(item,row["owner"]==user["name"],row["change_id"]))
+                return item
     raise Problem(404, "unknown_endpoint")

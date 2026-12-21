@@ -20,10 +20,10 @@ from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 if __package__:
     from . import catalog_store, import_schema, media, policy, public_api, venue, ledger, legacy, ranking
-    from . import media_changes, directory
+    from . import media_changes, directory, maintenance_groups
 else:
     import catalog_store, import_schema, media, policy, public_api, venue, ledger, legacy, ranking
-    import media_changes, directory
+    import media_changes, directory, maintenance_groups
 
 Problem = catalog_store.Problem
 
@@ -63,7 +63,8 @@ def initialize(path):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with closing(connect(path)) as conn, conn:
         conn.executescript("BEGIN IMMEDIATE;\n" + "\n".join((
-            SCHEMA, catalog_store.SCHEMA, import_schema.SCHEMA, media.SCHEMA, policy.SCHEMA, venue.SCHEMA, ledger.SCHEMA)))
+            SCHEMA, catalog_store.SCHEMA, import_schema.SCHEMA, media.SCHEMA, policy.SCHEMA, venue.SCHEMA,
+            ledger.SCHEMA, maintenance_groups.SCHEMA)))
 
 
 def credentials(name, password):
@@ -193,7 +194,11 @@ def route(conn, method, path, auth, body, query=""):
         return directory.read(conn,user,body,query)
     if path in ("/v2/media-missing","/v2/media-changes") or path.startswith("/v2/media-changes/"):
         return media_changes.handle(conn,user,method,path,body,query)
+    if path=="/v2/groups" or path.startswith("/v2/groups/"):
+        return maintenance_groups.handle(conn,user,method,path,body,query)
     if path == "/v1/changes" or path.startswith("/v1/changes/"):
+        if query and (path.endswith(("/withdraw","/read")) or "groupId" in body):
+            raise Problem(400,"bad_query")
         return catalog_store.changes(conn, method, path, user, body)
     if path == "/v2/me" or path.startswith("/v2/me/"):
         if public_api.params(query).keys() & {"user","uid","owner"} or body.keys() & {"uid","user","owner"}:
