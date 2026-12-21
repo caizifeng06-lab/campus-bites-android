@@ -21,6 +21,7 @@ from device_ui import UI, bounds
 from journal_ui import _state
 from lab import PRIMARY, Blocked, adb, avd_name, devices, read_screen
 from layout_journey import guard
+from storage_ui import installed
 from verify import ROOT, pair, save
 from test_ranking import SCOPE, uid
 from test_support import NOON
@@ -48,6 +49,19 @@ def check_apk(path, cert):
         if not local or apk.read('res/raw/lab_leaf.crt').strip() != cert.read_bytes().strip():
             raise Blocked('rebuild the loopback debug APK with the current lab leaf')
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def installed_hashes(expected,*clients):
+    """Check every installed base.apk against the pinned digest on its original lab AVD."""
+    hashes = {}
+    for ui in clients:
+        guard(ui.serial,ui.avd)
+        actual = installed(ui,APK)
+        port = ui.serial.removeprefix('emulator-')
+        if actual!=expected or port in hashes:
+            raise ValueError('unexpected installed APK or repeated device')
+        hashes[port] = actual
+    return hashes
 
 
 def owners(ids):
@@ -473,12 +487,14 @@ def run(out):
             with sandbox(ids) as (db,_,proxy,clock), UI(ids[0],out) as a, UI(ids[1],out) as b:
                 for client in (a,b):
                     guard(client.serial,names[client.serial])
+                result['installedSha256'] = installed_hashes(digest,a,b)
                 configure(db)
                 proxy.inject = Watch()
                 try:
                     exercise(a,b,out,db,clock,proxy.inject,result)
                 finally:
                     proxy.inject = None
+                installed_hashes(digest,a,b)
         result['status'] = 'CAPTURED'
     except BaseException as exc:
         result['failureType'] = type(exc).__name__

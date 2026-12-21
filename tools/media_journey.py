@@ -26,6 +26,7 @@ from demo_catalog import DISHES,MAIN,WEST,NOON_SCOPE
 from device_record import Recording
 from device_ui import UI
 from lab import PRIMARY,adb,avd_name,devices
+from supply_journey import check_apk, installed_hashes
 from verify import ROOT,environment,isolated,save
 import catalog_store as store
 import media
@@ -476,7 +477,7 @@ def run(out):
             env['wsgi.input']=BytesIO(raw)
             uploads.append(inspect_upload(json.loads(raw)))
         return app(env,start)
-    digest=sha256(APK.read_bytes()).hexdigest()
+    digest=check_apk(APK,CERT)
     with devices(out/'avd.log',screen=PRIMARY) as ids,sandbox(ids,catalog='demo') as (db,url,proxy,clock):
         api=Api(db,url,CERT)
         report=dict(apk=digest,finished=finished,uploads=uploads,api=api.calls,complete=False)
@@ -488,7 +489,9 @@ def run(out):
             assert sha256(APK.read_bytes()).hexdigest()==digest
             install_card(ids[0])
             with UI(ids[0],out/'screens') as a,UI(ids[1],out/'screens') as b:
+                report['installedSha256']=installed_hashes(digest,a,b)
                 journey(a,b,api,clock,out,uploads,finished)
+                installed_hashes(digest,a,b)
             report['complete']=True
         finally:
             save(out/'tests/media.json',report)

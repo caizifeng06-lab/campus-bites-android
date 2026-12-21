@@ -16,6 +16,9 @@ import catalog_store as store
 import media
 import policy
 import public_api
+import reviews
+
+PAIR_VERSIONS=(*public_api.PINS,'rating_version')
 
 TARGET = uid(3)
 NAME = "宫保鸡丁饭"
@@ -130,13 +133,16 @@ class Observe:
     def __call__(self,app,env,start):
         response=app(env,start)
         path=env["PATH_INFO"]
-        if path not in ("/v1/menus","/v2/selection","/v2/bootstrap","/v2/offers/"+TARGET):
+        if path not in ("/v1/menus","/v2/directory","/v2/selection","/v2/bootstrap","/v2/offers/"+TARGET):
             return response
         payload=b"".join(response)
         reply=json.loads(gzip.decompress(payload) if payload.startswith(b"\x1f\x8b") else payload)
         if "error" not in reply:
             items=reply.get("items",[]) if "item" not in reply else [reply["item"]]
-            event=dict(path=path,versions=[reply[k] for k in public_api.PINS],
+            if path=="/v2/directory" and "store" not in reply:
+                items=[offer for card in items for offer in card["hits"]]
+            assert all(type(reply.get(k)) is int and reply[k]>=1 for k in PAIR_VERSIONS)
+            event=dict(path=path,versions=[reply[k] for k in PAIR_VERSIONS],
                        target=next((compact(x) for x in items if x["id"]==TARGET),None))
             if path=="/v2/selection":
                 event.update(ids=[x["id"] for x in items],effective=reply["effective"],failures=reply["failures"])
@@ -166,14 +172,23 @@ def browse(u,term=NAME):
     u.wait("详情",15,True)
 
 
+def refresh_snapshot(u,side,label):
+    # The reviewer is still in the moderation queue. Its own refresh only
+    # reloads /v1/changes. Go to the meal tab to refresh the catalog itself.
+    if side=="b" and label=="price":
+        tap(u,"选餐")
+        find(u,"本餐条件")
+    tap(u,"刷新","选餐")
+    find(u,"本餐条件")
+
+
 def snapshot(u,side,watch,label,expected,pins,photo,cfg):
     """Serialize active actions, leaving the peer signed in and online throughout."""
     start=len(watch.events)
     http=len(requests)
     # Refresh the current surface first. Navigating through a stale home page
     # before refresh can legitimately attempt the just-withdrawn URL (404).
-    tap(u,"刷新","选餐")
-    find(u,"本餐条件")
+    refresh_snapshot(u,side,label)
     selection=watch.last(start)
     active=expected["status"]=="供应"
     assert (TARGET in selection["ids"])==active,(label,side,selection)
@@ -207,7 +222,7 @@ def snapshot(u,side,watch,label,expected,pins,photo,cfg):
         assert "就吃这个" not in _visible(u)
     events=watch.events[start:]
     assert all(row["versions"]==pins for row in events), (side,events)
-    for path in ("/v1/menus","/v2/offers/"+TARGET):
+    for path in ("/v1/menus","/v2/directory","/v2/offers/"+TARGET):
         matches=[r["target"] for r in events if r["path"]==path and r["target"]]
         assert matches and all(r==expected for r in matches),(label,path,matches)
     boot=next(r for r in events if r["path"]=="/v2/bootstrap")
@@ -233,7 +248,8 @@ def snapshot(u,side,watch,label,expected,pins,photo,cfg):
 def both(clients,db,watch,label,status="供应",cents=1300,tags=("香辣","家常"),photo=None):
     with closing(server.connect(db)) as c:
         cfg,meta=public_api.context(c,SITE)
-        pins=[meta[k] for k in public_api.PINS]
+        meta["rating_version"]=reviews.version(c)
+        pins=[meta[k] for k in PAIR_VERSIONS]
         expected=compact(row(c))
         assert expected["status"]==status and expected["price"]==cents and expected["tags"]==list(tags),expected
         assert expected["media"]==(photo or {}).get("url")

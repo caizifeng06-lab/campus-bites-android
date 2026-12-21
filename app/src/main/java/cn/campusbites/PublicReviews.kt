@@ -49,7 +49,7 @@ internal fun RatingLabel(summary:J?){
 internal fun PlaceReviewLink(b:Bites,place:String,meal:String=""){
     if(validId(place))TextButton({
         b.open(Target(Route.PlaceReviews,obj("meal" to meal),place))
-    },enabled=!b.busy){Text("评店铺")}
+    },Modifier.heightIn(min=48.dp),enabled=!b.busy){Text("评店铺")}
 }
 
 @Composable

@@ -121,6 +121,70 @@ def discovery_only(clients,db,proxy,clock):
     from discover_ui import discover
     return discover(clients,db,proxy,clock)
 
+def auth_target(nodes,mode,viewport):
+    # The Text node alone understates the clickable region. Reject a clipped parent too.
+    from layout_journey import button
+    target=button(nodes,mode)
+    assert target,mode+' submission missing'
+    left,top,right,bottom=target
+    assert viewport[0]<=left<right<=viewport[2] and viewport[1]<=top<bottom<viewport[3],(mode,target,viewport)
+    assert min(right-left,bottom-top)>=96,(mode,'target below 48dp',target)
+    return target
+
+def auth_keyboard(u,shell,prefix,width,mode):
+    from device_record import content_rect
+    start=len(requests)
+    u.tap(mode,True)
+    u.wait(mode+'食间')
+    u.wait('显示密码')
+    seen=dict(auth=labels(u))
+    screen(u,prefix+('login' if mode=='登录' else 'register'))
+    field=next(n for n in u.nodes() if n['editable']=='true')
+    x,y,r,b=bounds(field)
+    u.tap_xy((x+r)//2,(y+b)//2)
+    time.sleep(.65)
+    assert 'mInputShown=true' in shell('dumpsys','input_method')
+    assert any(n['editable']=='true' and n['focused']=='true' for n in u.nodes())
+    shell('input','keyevent','KEYCODE_TAB')
+    time.sleep(.75)
+    assert any(n['password']=='true' and n['focused']=='true' for n in u.nodes())
+    screen(u,prefix+'keyboard')
+    seen['keyboard']=True
+    nodes=u.nodes()
+    password=seen['focusedPasswordBounds']=bounds(next(n for n in nodes if n['password']=='true' and n['focused']=='true'))
+    assert seen['focusedPasswordBounds'][3]<1688-96
+    assert 'mInputShown=true' in shell('dumpsys','input_method')
+    viewport=seen['imeViewport']=content_rect(shell('dumpsys','window','displays'),width*2,1688)
+    assert viewport[1]<=password[1]<password[3]<=viewport[3]<1688-96, (password,viewport)
+    # First frame must already expose the entire button, before any manual swipe.
+    submit=seen['submitBounds']=auth_target(nodes,mode,viewport)
+    assert password[3]<=submit[1]
+    # Drag within the form, never across the keyboard or a system bar.
+    switch='没有账号，去注册' if mode=='登录' else '已有账号，去登录'
+    y=(password[3]+submit[1])//2
+    u.swipe(width,y,width,viewport[1]+(y-viewport[1])//3)
+    time.sleep(.65)
+    screen(u,prefix+'keyboard-scroll')
+    assert 'mInputShown=true' in shell('dumpsys','input_method')
+    nodes=u.nodes()
+    assert any(n['password']=='true' and n['focused']=='true' for n in nodes)
+    seen['switchBounds']=auth_target(nodes,switch,viewport)
+    seen['scrolledSubmitBounds']=auth_target(nodes,mode,viewport)
+    assert seen['scrolledSubmitBounds'][3]<=seen['switchBounds'][1]
+    shell('input','keyevent','KEYCODE_BACK')
+    time.sleep(.6)
+    assert 'mInputShown=true' not in shell('dumpsys','input_method')
+    u.wait(mode+'食间')
+    full=seen['restoredSubmitBounds']=auth_target(u.nodes(),mode,[0,0,width*2,1688-96])
+    for rect in (submit,seen['scrolledSubmitBounds']):
+        assert (rect[2]-rect[0],rect[3]-rect[1])==(full[2]-full[0],full[3]-full[1]),(mode,rect,full)
+    screen(u,prefix+'keyboard-closed')
+    u.back()
+    u.wait('游客访问',exact=True)
+    assert not any(r['path'] in ('/v1/login','/v1/register') for r in requests[start:])
+    seen['returnedToWelcome']=True
+    return seen
+
 def matrix(u,db):
     serial=u.serial
     def shell(*args):
@@ -153,27 +217,8 @@ def matrix(u,db):
                 assert focus
                 seen=dict(width=width,scale=scale,entry=labels(u),focus=focus)
                 screen(u,prefix+'welcome')
-                u.tap('登录',True)
-                u.wait('登录食间')
-                u.wait('显示密码')
-                seen['auth']=labels(u)
-                screen(u,prefix+'login')
-                field=next(n for n in u.nodes() if n['editable']=='true')
-                x,y,r,b=bounds(field)
-                u.tap_xy((x+r)//2,(y+b)//2)
-                time.sleep(.65)
-                assert 'mInputShown=true' in shell('dumpsys','input_method')
-                assert any(n['editable']=='true' and n['focused']=='true' for n in u.nodes())
-                shell('input','keyevent','KEYCODE_TAB')
-                time.sleep(.75)
-                assert any(n['password']=='true' and n['focused']=='true' for n in u.nodes())
-                screen(u,prefix+'keyboard')
-                seen['keyboard']=True
-                seen['focusedPasswordBounds']=bounds(next(n for n in u.nodes() if n['password']=='true' and n['focused']=='true'))
-                assert seen['focusedPasswordBounds'][3]<1688-96
-                shell('input','keyevent','KEYCODE_BACK')
-                time.sleep(.3)
-                u.back()
+                seen.update(auth_keyboard(u,shell,prefix,width,'登录'))
+                seen['registration']=auth_keyboard(u,shell,prefix+'signup-',width,'注册')
                 findtap(u,'游客访问')
                 u.wait('本餐条件')
                 find(u,long,False)

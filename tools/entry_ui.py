@@ -12,6 +12,7 @@ from uuid import uuid4
 from client_lab import launch, login, find, findtap, PACKAGE, PASSWORD, requests
 from lab import adb
 from storage_ui import identity
+from frame_check import rendered_shot
 import catalog_store as store
 import server
 from test_ranking import FIXTURE, SCOPE, uid
@@ -110,7 +111,7 @@ def entry(ui, db, apk, old):
     user = "entry_" + secrets.token_hex(4)
     fresh = _submit(ui, user, register=True)
     ui.wait("先认识一下你的口味", timeout=20)
-    ui.shot("entry-first-profile")
+    rendered_shot(ui,"entry-first-profile",("先认识一下你的口味","平时在哪吃"))
     ui.tap("跳过",exact=True)
     ui.wait("本餐条件", timeout=20)
     registered_status = _wait_call(fresh, "/v1/register", 200)["status"]
@@ -135,7 +136,7 @@ def entry(ui, db, apk, old):
     adb(ui.serial, "shell", "am", "start", "-W", "-n", PACKAGE+"/.MainActivity")
     ui.wait("studenta", timeout=15)
     assert not any(r["path"] == "/v1/login" for r in requests[before_resume:])
-    ui.shot("entry-resume")
+    rendered_shot(ui,"entry-resume",("口味档案","推荐历史"))
     _restart(ui)
     assert "studenta" not in _visible(ui)
     ui.shot("entry-restart")

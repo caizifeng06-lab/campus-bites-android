@@ -70,7 +70,8 @@ class Bites:ViewModel(){
     var me by mutableStateOf(J())
     var f by mutableStateOf(MealScope())
     var rank by mutableStateOf(J())
-    var menu by mutableStateOf(emptyList<J>())
+    // Two empty menu results can still identify different snapshots.
+    var menu by mutableStateOf(emptyList<J>(),referentialEqualityPolicy())
     var comparison by mutableStateOf(J())
     var stack by mutableStateOf(listOf(Target(Route.Home)))
     val target get()=stack.last()
@@ -145,13 +146,17 @@ class Bites:ViewModel(){
         return try{
             val reply=withContext(Dispatchers.IO){CloudApi.call("/v2/directory",body,key)}
             if(current!=epoch || session!=key)throw CloudError(0,"superseded")
-            checkPins(cfg,reply)
-            observeRatings(reply)
-            reply
+            acceptDirectory(body,reply)
         }catch(e:CloudError){
             if(e.status==401 && key!=null && current==epoch && key==session)expireSession()
             throw e
         }
+    }
+
+    internal fun acceptDirectory(body:J,reply:J):J{
+        (menu as? DirectorySnapshot ?: DirectorySnapshot(menu)).check(cfg,f,body,reply)
+        observeRatings(reply)
+        return reply
     }
 
     fun auth(register:Boolean=false){

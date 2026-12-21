@@ -16,8 +16,9 @@ import org.robolectric.annotation.Config
 @Config(sdk=[35],qualifiers="zh-rCN-w411dp-h914dp-xxhdpi")
 class MealLayoutTest {
     @get:Rule val ui=createComposeRule()
-    private fun start(width:Int=411,scale:Float=1f,chosen:Boolean=false){
+    private fun start(width:Int=411,scale:Float=1f,chosen:Boolean=false,profile:J?=null){
         val b=Bites()
+        if(profile!=null)b.me=obj("uid" to "demo","profile" to profile)
         b.cfg=obj("budgets" to listOf(12,15,20),"campuses" to listOf("甲"),"periods" to listOf("午餐","晚餐"),"flags" to obj("showReasons" to true,"showImages" to true),
             "homeSections" to listOf("条件","首选","备选"),"day" to "2026-12-21")
         b.f=MealScope("甲","2026-12-21","午餐")
@@ -31,6 +32,33 @@ class MealLayoutTest {
                 androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density,scale)
             ){ MealTheme { Box(Modifier.requiredSize(width.dp,772.dp)){Home(b)} } }
         }
+    }
+    @Test fun skippedProfileOffersOneQuietWayBack(){
+        start(profile=obj("onboardingState" to "skipped"))
+        ui.onNodeWithText("补充口味").assertIsDisplayed().assertHasClickAction().assertHeightIsAtLeast(48.dp)
+        ui.onNodeWithText("不再提醒").assertDoesNotExist()
+        ui.onNodeWithText("就吃这个").assertIsDisplayed()
+        ui.onNodeWithText("口味档案").performScrollTo().assertHasClickAction()
+    }
+    @Test fun incompleteLegacyAccountCanDismissWithoutFillingPreferences(){
+        start(profile=obj("onboardingState" to ""))
+        ui.onNodeWithText("补充口味").assertIsDisplayed().assertHasClickAction()
+        ui.onNodeWithText("不再提醒").performScrollTo().assertHasClickAction()
+    }
+    @Test fun completedOrExistingPreferencesDoNotPrompt(){
+        start(profile=obj("likes" to listOf("清淡")))
+        ui.onNodeWithText("补充口味").assertDoesNotExist()
+        ui.onNodeWithText("不再提醒").assertDoesNotExist()
+    }
+    @Test fun guestHasNoPersonalPrompt(){
+        start()
+        ui.onNodeWithText("补充口味").assertDoesNotExist()
+        ui.onNodeWithText("不再提醒").assertDoesNotExist()
+    }
+    @Test fun largeTextLeavesPriorityToMealAndKeepsReturnReachable(){
+        start(320,2f,profile=obj("onboardingState" to "skipped"))
+        ui.onNodeWithText("就吃这个").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("补充口味").performScrollTo().assertHasClickAction().assertIsDisplayed()
     }
     @Test fun largeTypeAvoidsSingleCharacterWrapInSmallHeader(){
         start(320,2f)

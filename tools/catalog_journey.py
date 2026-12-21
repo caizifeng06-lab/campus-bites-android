@@ -5,21 +5,24 @@ import hashlib
 import json
 import time
 
-from client_lab import APK, find, findtap, launch, requests, sandbox, settled
+from client_lab import APK, CERT, find, findtap, launch, requests, sandbox, settled
 from device_record import Recording
 from device_ui import UI
 from lab import PRIMARY, adb, devices
+from supply_journey import check_apk, installed_hashes
 import demo_catalog
 import server
 
 
 def catalog(ids,out):
     serial=ids[0]
+    digest=check_apk(APK,CERT)
     with sandbox(ids,catalog='demo') as (db,_,proxy,_), UI(serial,out) as ui:
         with closing(server.connect(db)) as conn:
             report=demo_catalog.coverage(conn)
         report['apk']=hashlib.sha256(APK.read_bytes()).hexdigest()
         assert 'Success' in adb(serial,'install',str(APK))
+        report['installedSha256']=installed_hashes(digest,ui)
         with Recording(serial,out,'catalog',ui=ui) as rec:
             launch(ui)
             rec.shot('entry')
@@ -52,6 +55,7 @@ def catalog(ids,out):
         report['publicImages']=sum(row['path'].startswith('/v2/media/') and row['status']==200 for row in requests)
         report['privateWrites']=sum(row['auth'] and row['method']!='GET' for row in requests)
         assert report['privateWrites']==0
+        installed_hashes(digest,ui)
         (out/'tests'/'catalog.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf8')
 
 

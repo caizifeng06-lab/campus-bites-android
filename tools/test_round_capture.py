@@ -12,6 +12,71 @@ from zipfile import ZipFile
 import zlib
 
 import round_capture as rc
+import supply_journey as supply
+
+
+class Prerequisites(unittest.TestCase):
+    def test_utf8_checkout_even_on_cp936_host(self):
+        root = Path.cwd()/'食间'
+        def git(cmd, **kw):
+            results = {'rev-parse': str(root) if cmd[-1]=='--show-toplevel' else 'a'*40,
+                       'status':'','ls-files':'tools/pilot_journey.py'}
+            return results[cmd[2]].encode('utf8').decode(kw.get('encoding','cp936'),errors='replace')
+        with patch.object(rc,'ROOT',root), patch.object(rc.subprocess,'check_output',side_effect=git):
+            self.assertEqual(rc.source('pilot'),'a'*40)
+
+    def test_wrong_key_pair_is_rejected_without_echo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cert = Path(tmp)/'leaf.crt'
+            cert.write_bytes(b'test-only-invalid-certificate')
+            with self.assertRaisesRegex(ValueError,'TLS'):
+                rc.check_tls(cert)
+            cert.with_suffix('.key').write_bytes(b'test-only-invalid-key')
+            with self.assertRaisesRegex(ValueError,'TLS') as failure:
+                rc.check_tls(cert)
+            self.assertNotIn('test-only',str(failure.exception))
+
+    def test_installed_identity_on_every_client(self):
+        clients = [SimpleNamespace(serial=f'emulator-{p}',avd=f'CB050_{p}_abcdef12') for p in (5582,5584)]
+        with patch.object(supply,'guard') as guard, patch.object(supply,'installed',create=True) as installed:
+            installed.side_effect = ['a'*64,'c'*64]
+            with self.assertRaisesRegex(ValueError,'installed APK'):
+                supply.installed_hashes('a'*64,*clients)
+            self.assertEqual(guard.call_count,2)
+            installed.side_effect = ['a'*64,'a'*64]
+            self.assertEqual(supply.installed_hashes('a'*64,*clients),{'5582':'a'*64,'5584':'a'*64})
+
+    def test_history_failure_stops_early(self):
+        with patch.object(rc.subprocess,'check_output',return_value=b'bad') as git:
+            with self.assertRaisesRegex(ValueError,'history'):
+                rc.check_history()
+            self.assertEqual(git.call_count,1)
+            self.assertEqual(git.call_args.kwargs['env']['GIT_NO_LAZY_FETCH'],'1')
+        valid = [('one','校内',sha256(b'one').hexdigest()),('two','周边',sha256(b'two').hexdigest())]
+        with patch.object(rc.migrate,'FILES',valid), patch.object(rc.subprocess,'check_output',side_effect=[b'one',b'two']) as git:
+            rc.check_history()
+            self.assertEqual(git.call_count,2)
+        with patch.object(rc.subprocess,'check_output',side_effect=rc.subprocess.CalledProcessError(128,'git')):
+            with self.assertRaisesRegex(ValueError,'missing offline fixture history'):
+                rc.check_history()
+
+    def test_child_sdk_is_pinned_without_launching_any_tool(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            with patch.dict(os.environ,{'ANDROID_HOME':tmp,'JAVA_HOME':tmp,'PATH':'unknown'}):
+                with self.assertRaisesRegex(ValueError,'SDK'):
+                    rc.child_env()
+                for name in ('platform-tools/adb.exe','bin/javac.exe','bin/keytool.exe','emulator/emulator.exe',
+                             'cmdline-tools/latest/bin/avdmanager.bat','platforms/android-35/android.jar',
+                             'system-images/android-35/default/x86_64/system.img','build-tools/35.0.0/aapt.exe',
+                             'build-tools/35.0.0/d8.bat','build-tools/35.0.0/apksigner.bat'):
+                    f = tree/name
+                    f.parent.mkdir(parents=True,exist_ok=True)
+                    f.touch()
+                env = rc.child_env()
+                self.assertEqual(Path(env['PATH'].split(os.pathsep)[0]),tree/'platform-tools')
+                self.assertEqual(os.environ['PATH'],'unknown')
 
 
 def write(path, obj):
@@ -77,6 +142,9 @@ class Capture(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.source = self.start(patch.object(rc,'source',return_value=self.sha))
+        self.start(patch.object(rc,'child_env',return_value={'PATH':'stub'},create=True))
+        self.start(patch.object(rc,'check_tls',create=True))
+        self.start(patch.object(rc,'check_history',create=True))
         self.child = self.start(patch.object(rc.subprocess,'run',side_effect=self.run_fake))
         self.raw = self.folder/'tests/pilot/raw'
         self.index = self.raw.parent/'capture.json'
@@ -168,6 +236,69 @@ class Capture(unittest.TestCase):
         with self.assertRaises(ValueError):
             rc.capture(self.folder,'pilot')
         self.child.assert_not_called()
+
+    def test_unsupported_links_stop_before_child_and_leave_no_output(self):
+        with patch.object(Path,'hardlink_to',side_effect=OSError('unsupported')):
+            with self.assertRaisesRegex(ValueError,'hard links'):
+                rc.capture(self.folder,'pilot')
+        self.child.assert_not_called()
+        for d in ('tests','screens','video'):
+            self.assertFalse(list((self.folder/d).iterdir()))
+
+    def test_installed_hash_in_five_reports(self):
+        fake_media(self.raw,self.digest)
+        for name in ('catalog','store','media','supply','welcome'):
+            report = self.raw/'tests'/(rc.REPORT[name]+'.json')
+            obj = dict(apk=self.digest,status='CAPTURED',complete=True)
+            write(report,obj)
+            with self.subTest(journey=name), self.assertRaises(ValueError):
+                rc.validate(self.raw,name,self.digest)
+            obj['installedSha256'] = {'5582':self.digest}
+            if name in ('media','supply'):
+                write(report,obj)
+                with self.assertRaises(ValueError):
+                    rc.validate(self.raw,name,self.digest)
+                obj['installedSha256']['5584'] = self.digest
+            write(report,obj)
+            self.assertEqual(rc.validate(self.raw,name,self.digest)['recordings'],1)
+
+    def test_layout_needs_fixed_and_demo_primary_and_restored_size(self):
+        import layout_journey
+        fake_media(self.raw,self.digest)
+        path = self.raw/'tests/layout.json'
+        info = rc.read(self.raw/'tests/a-device.json')
+        screen = asdict(rc.PRIMARY)
+        data = dict(status='CAPTURED',apkSha256=self.digest,fullMatrix=True,planned=2,
+                    restored=screen,cases=[])
+        with patch.object(layout_journey,'SCREENS',(rc.PRIMARY,)):
+            for mode in ('demo','fixed'):
+                tag = 'layout-'+mode+'-1440-10'
+                meta = 'tests/'+tag+'-device.json'
+                info = rc.read(self.raw/'tests/a-device.json')
+                for kind in ('screens','video'):
+                    entry = info[kind][0]
+                    original = self.raw/entry['file']
+                    entry['file'] = kind+'/'+tag+original.suffix
+                    (self.raw/entry['file']).write_bytes(original.read_bytes())
+                write(self.raw/meta,info)
+                data['cases'].append(dict(id=tag,catalog=mode,expected=screen,actual=screen,recording=meta,
+                                          findings=[],files=[info['screens'][0]['file']]))
+            for file in ('tests/a-device.json','screens/first.png','video/movie.mp4'):
+                (self.raw/file).unlink()
+            write(path,data)
+            self.assertEqual(rc.validate(self.raw,'layout',self.digest)['recordings'],2)
+            for change in (dict(restored=screen|{'dpi':320}),dict(fullMatrix=False),dict(cases=data['cases'][:1]),
+                           dict(cases=data['cases'][:1]*2),dict(planned=1)):
+                write(path,data|change)
+                with self.assertRaises(ValueError):
+                    rc.validate(self.raw,'layout',self.digest)
+            fixed = data['cases'].pop()
+            (self.raw/fixed['recording']).unlink()
+            (self.raw/fixed['files'][0]).unlink()
+            (self.raw/('video/'+fixed['id']+'.mp4')).unlink()
+            write(path,data)
+            with self.assertRaises(ValueError):
+                rc.validate(self.raw,'layout',self.digest)
 
     def test_clean_exit_without_raw_media_is_not_ready(self):
         self.child.return_value = SimpleNamespace(returncode=0)

@@ -1,0 +1,175 @@
+"""No-device regression tests for US27 / US06, including the actual demo HTTPS service."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+import client_lab
+from lab import create_tls
+from place_reviews_journey import Probe
+import welcome_journey as j
+
+
+class WelcomeTests(unittest.TestCase):
+    def test_private_folder_and_capture_guard(self):
+        with patch.object(j,'devices') as avds,patch.object(j,'adb') as adb:
+            with self.assertRaises(j.Blocked):
+                j.run(j.ROOT/'build'/'welcome')
+            avds.assert_not_called()
+            adb.assert_not_called()
+        ok = dict(text=j.TITLE,editable='false',password='false')
+        j.public_page([ok])
+        for row in (dict(text='登录食间'),dict(text='注册食间'),dict(text='退出登录'),
+                    dict(editable='true'),dict(password='true'),dict(text='账号'),
+                    {'content-desc':'welcome_8dbfe127'},dict(hint=client_lab.PASSWORD)):
+            with self.assertRaises(j.Blocked):
+                j.public_page([ok,row])
+        with self.assertRaises(j.Blocked):
+            j.public_page([])
+
+    def test_guest_write_or_misplaced_private_request_fails(self):
+        rank = dict(method='POST',path=j.SELECT,status=200,auth=False)
+        j.check_guest([rank,dict(rank,path=j.SELECT+'/inspect')])
+        for row in (dict(rank,auth=True),dict(rank,status=409),dict(rank,path='/v2/me/history'),
+                    dict(rank,method='GET',path='/v2/me'),dict(rank,path='/v1/register')):
+            with self.assertRaises(AssertionError):
+                j.check_guest([rank,row])
+        saved = dict(rank,path='/v2/me/profile',auth=True)
+        j.check_save([saved,dict(rank,auth=True)])
+        for bad in ([],[saved,saved],[dict(saved,status=409)],[dict(saved,auth=False)],
+                    [saved,dict(saved,path='/v2/me/meals')]):
+            with self.assertRaises(AssertionError):
+                j.check_save(bad+[dict(rank,auth=True)])
+
+    def test_skipped_requires_an_action_but_no_nag_and_no_clipped_action(self):
+        control = dict(index=0,parent=-1,text='补充口味',**{'content-desc':''},
+                       enabled='true',clickable='true',bounds='[28,420][340,588]')
+        self.assertEqual(j.skipped_entry([control]),(28,420,340,588))
+        for bad in ([],[dict(control,text='口味档案')],[dict(control,enabled='false')],
+                    [dict(control,bounds='[28,421][340,522]')],
+                    [control,dict(text='不再提醒',index=1)],
+                    [control,dict(text='',index=1,**{'content-desc':'常用口味还没填，马上补充'})]):
+            with self.assertRaises(AssertionError):
+                j.skipped_entry(bad)
+
+    def test_return_from_empty_profile_checks_lower_reminder_area_and_rejects_writes(self):
+        def sample(*labels):
+            return [dict(index=i,parent=-1,text=label,selected='false',enabled='true',
+                         clickable='true',bounds='[20,45][300,260]',**{'content-desc':''})
+                    for i,label in enumerate(labels)]
+        landing = sample('补充口味',j.HERO,'本餐条件','15 元 · 默认预算')
+        empty = sample('口味档案','常去校区','常用预算','未指定时使用云端默认预算 15 元。','清淡','12 元')
+        footer = sample('排除昨天','最近记录','刷新')
+        def check(bottom,write):
+            ui = Mock()
+            ui.actions = {'tap':0}
+            ui.nodes.side_effect = [landing,empty,landing,landing,bottom]
+            def tap(label,exact):
+                ui.actions['tap'] += 1
+                if write:
+                    j.requests.append(dict(path='/v2/me/profile',method='POST'))
+            ui.tap.side_effect = tap
+            with patch.object(j,'identity',return_value=dict(profile=dict(onboardingState='skipped'))), \
+                    patch.object(j,'requests',[]),patch.object(j,'shot'):
+                info = j.revisit_empty_profile(ui,None,None,None)
+            self.assertEqual([c.args[0] for c in ui.tap.call_args_list],['补充口味','返回'])
+            ui.scroll.assert_called_once()
+            self.assertEqual(info['profileWrites'],0)
+        check(footer,False)
+        with self.assertRaises(AssertionError):
+            check(footer+sample('常用口味还没填'),False)
+        with self.assertRaises(AssertionError):
+            check(footer,True)
+
+    def test_one_screen_choices_and_recording_only_after_rendered_check(self):
+        ui = Mock()
+        rows = [dict(text=t,index=i,parent=-1,enabled='true',clickable='true',selected='false',
+                     bounds='[24,20][340,200]',**{'content-desc':''}) for i,t in enumerate(j.INTRO)]
+        ui.nodes.return_value = rows
+        self.assertIn(j.SAVE,j.intro(ui,False))
+        with self.assertRaises(AssertionError):
+            j.intro(ui,True)
+        for r in rows:
+            if r['text'] in j.CHOSEN:
+                r['selected']='true'
+        j.intro(ui,True)
+        ui.nodes.return_value = rows[:-1]
+        with self.assertRaises(AssertionError):
+            j.intro(ui,True)
+        with patch.object(j,'Recording') as recorder,patch.object(j,'visible_pair',return_value=False), \
+                patch.object(j,'settled'),patch.object(j.time,'sleep'),patch.object(j,'frame',return_value=b''):
+            with self.assertRaises(j.Blocked):
+                with j.clip(ui,None,'bad',j.TITLE,j.SKIP):
+                    self.fail('unexpected recording')
+            recorder.assert_not_called()
+
+    def test_https_register_choose_skip_and_distinct_unknowns(self):
+        with TemporaryDirectory() as tmp,patch.object(client_lab,'CERT',create_tls(Path(tmp))), \
+                client_lab.sandbox([],catalog='demo') as (db,url,proxy,clock):
+            api = Probe(url,client_lab.CERT)
+            proxy.inject = j.Trace()
+            cold = api.call(None,j.SELECT,'POST',j.SCOPE)
+            first = j.rank(cold,False)
+            self.assertEqual(first['priceCents'],900)
+            pins = {k:cold[k] for k in ('catalog_version','media_version','config_version')}
+            selection = dict(j.SCOPE,revision=first['revision'],action='confirm',offer=first['id'],**pins)
+            confirmed, = j.checked(api.call(None,j.SELECT,'POST',selection))
+            self.assertEqual(confirmed['id'],first['id'])
+            j.check_guest(j.requests)
+            names = [j.new_name() for _ in range(2)]
+            self.assertNotEqual(*names)
+            for name,completed in zip(names,(True,False)):
+                api.tokens[name] = api.call(None,'/v1/register','POST',
+                                            dict(user=name,password=client_lab.PASSWORD))['token']
+                before = api.call(name,'/v2/me')
+                j.account(before,name,'')
+                self.assertEqual(before['revision'],0)
+                data = dict(onboardingState='skipped')
+                if completed:
+                    data = dict(onboardingState='completed',campus='',place='',budget=12,spice='',
+                                likes=['清淡'],avoids=[],strictNoSpice=True)
+                start = len(j.requests)
+                api.call(name,'/v2/me/profile','POST',dict(requestId=str(uuid4()),base=0,data=data))
+                after = api.call(name,'/v2/me')
+                page = api.call(name,j.SELECT,'POST',j.SCOPE)
+                j.check_save(j.requests[start:])
+                self.assertEqual(proxy.inject.snapshots[-1],after)
+                self.assertEqual(proxy.inject.results[-1],page)
+                j.account(after,name,data['onboardingState'])
+                self.assertEqual(after['profile']['spice'],'')
+                for error in (dict(campus='粤海'),dict(avoids=['花生']),dict(spice='爱辣'),
+                              dict(onboardingState=''),dict(strictNoSpice=not completed)):
+                    with self.assertRaises(AssertionError):
+                        j.account(dict(after,profile=dict(after['profile'],**error)),name,data['onboardingState'])
+                with self.assertRaises(AssertionError):
+                    j.account(after,names[1] if completed else names[0],data['onboardingState'])
+                hero = j.rank(page,completed)
+                with self.assertRaises(AssertionError):
+                    j.rank(page,not completed)
+                if completed:
+                    self.assertEqual(hero['name'],'清汤抄手')
+                    self.assertEqual(hero['priceCents'],950)
+                    self.assertEqual(hero['factors'][0]['withoutRank'],2)
+                    for bad in (dict(factors=[]),dict(shortReason='预算内'),dict(media=None),
+                                dict(tags=['香辣']),dict(ingredientState='unknown')):
+                        with self.assertRaises(AssertionError):
+                            j.rank(dict(page,items=[dict(hero,**bad),*page['items'][1:]]),True)
+                else:
+                    self.assertEqual(first['id'],hero['id'])
+                    self.assertIsNone(after['profile']['budget'])
+                    self.assertEqual(after['profile']['likes'],[])
+                safe = json.dumps(j.summary(page,completed))
+                for secret in (client_lab.PASSWORD,name,api.tokens[name],after['uid']):
+                    self.assertNotIn(secret,safe)
+                api.call(name,'/v1/logout','POST',{})
+                api.call(name,'/v2/me',code=401)
+            again = Probe(url,client_lab.CERT)
+            again.tokens[names[0]] = again.call(None,'/v1/login','POST',
+                                                dict(user=names[0],password=client_lab.PASSWORD))['token']
+            j.account(again.call(names[0],'/v2/me'),names[0],'completed')
+
+
+if __name__=='__main__':
+    unittest.main()

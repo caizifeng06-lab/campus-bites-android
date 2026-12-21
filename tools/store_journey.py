@@ -4,7 +4,8 @@ import argparse
 import json
 import hashlib
 
-from client_lab import APK, findtap, launch, requests, sandbox
+from client_lab import APK, CERT, findtap, launch, requests, sandbox
+from supply_journey import check_apk, installed_hashes
 from device_record import Recording
 from device_ui import UI
 from lab import PRIMARY, adb, devices
@@ -14,8 +15,10 @@ from discover_ui import discover
 
 def stores(ids, out):
     serial = ids[0]
+    digest = check_apk(APK,CERT)
     with sandbox(ids, catalog='demo'), UI(serial, out) as ui:
         assert 'Success' in adb(serial, 'install', str(APK))
+        installed_hashes(digest,ui)
         with Recording(serial, out, 'stores', ui=ui) as rec:
             launch(ui)
             ui.tap('游客访问', exact=True)
@@ -41,7 +44,9 @@ def stores(ids, out):
         assert any(row['path']=='/v2/directory' and row['status']==200 for row in requests)
         assert not any(row['auth'] for row in requests)
     with sandbox(ids) as (db, _, proxy, clock), UI(serial, out) as ui:
+        installed_hashes(digest,ui)
         result = discover([ui], db, proxy, clock)
+        result['installedSha256'] = installed_hashes(digest,ui)
         result['apk'] = hashlib.sha256(APK.read_bytes()).hexdigest()
         (out/'tests'/'stores.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf8')
 

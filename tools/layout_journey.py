@@ -14,6 +14,7 @@ import re
 import time
 
 from client_lab import APK, PACKAGE, launch, requests, sandbox, settled
+from demo_catalog import MAIN
 from device_record import Recording
 from device_ui import UI, bounds
 from lab import PRIMARY, Blocked, Screen, adb, avd_name, devices, read_screen
@@ -133,6 +134,131 @@ def reach(ui,label,screen,reverse=False):
     raise AssertionError(label+' not reachable with 48 dp target')
 
 
+def wide_store(screen,mode):
+    return mode=='demo' and screen.width*160==600*screen.dpi
+
+
+def target_size(rect,screen,content):
+    if not rect:
+        return dict(rect=None,usable=False)
+    density=screen.dpi/160
+    width,height=rect[2]-rect[0],rect[3]-rect[1]
+    return dict(rect=rect,widthDp=round(width/density,2),heightDp=round(height/density,2),
+                usable=intersect(rect,content)==rect and min(width,height)>=48*density-1)
+
+
+def split_view(nodes,screen,content):
+    fields=sorted(bounds(n) for n in nodes if n.get('editable')=='true')
+    findings=[]
+    report=dict(fields=fields,findings=findings,targets={})
+    if len(fields)!=2 or fields[0][2]>=fields[1][0]:
+        findings.append('missing side-by-side directory and store search fields')
+        return report
+    left,right=fields
+    report.update(left=left,right=right)
+    divider=(left[2]+right[0])//2
+    for label,rect,on_left in (
+            ('门店搜索',left,True),('店内搜索',right,False),
+            ('校内食堂',button(nodes,'校内食堂'),True),('周边商家',button(nodes,'周边商家'),True),
+            ('返回发现',button(nodes,'返回发现'),False),('评店铺',button(nodes,'评店铺'),False)):
+        size=target_size(rect,screen,content)
+        report['targets'][label]=size
+        if not size['usable'] or not (rect[2]<=divider if on_left else rect[0]>=divider):
+            findings.append('wrong pane, clipped or undersized target: '+label)
+    if not any(n['text']==MAIN and bounds(n)[0]>=divider for n in nodes):
+        findings.append('store title missing from right pane')
+    report['overlaps']=measure(nodes,screen,content)['overlaps']
+    return report
+
+
+def pane_text(nodes,field,bottom):
+    # Compare only visible text below each search field, excluding static headers and rail.
+    left,_,right,top=field
+    return sorted((n['text'],bounds(n)) for n in nodes if n['text'].strip()
+                  and left<=(bounds(n)[0]+bounds(n)[2])//2<right and top<bounds(n)[3]
+                  and bounds(n)[1]<bottom)
+
+
+def store_walk(ui,rec,screen,row):
+    store=dict(targets={},scroll={},returned=False)
+    row['store']=store
+    content=rec.info['screens'][-1]['content_px']
+
+    def tap(label):
+        size=target_size(button(ui.nodes(),label),screen,content)
+        store['targets'][label]=size
+        if not size['usable']:
+            row['findings'].append('missing, clipped or undersized action: '+label)
+            raise AssertionError('unsafe store target')
+        x,y,r,b=size['rect']
+        ui.tap_xy((x+r)//2,(y+b)//2)
+
+    row['step']='directory'
+    tap('发现')
+    ui.wait('进店',20,True)
+    ui.wait(MAIN,10,True)
+    settled(ui)
+    rec.shot('directory')
+    row['step']='store-entry'
+    tap('进店')
+    ui.wait('返回发现',15,True)
+    ui.wait('评店铺',15,True)
+    settled(ui)
+    time.sleep(.5)
+    rec.shot('split')
+    nodes=ui.nodes()
+    view=split_view(nodes,screen,content)
+    store['split']=view
+    row['findings'].extend(view['findings'])
+    if view.get('overlaps'):
+        row['review'].append('inspect intersecting text in store panes')
+    if 'left' not in view:
+        raise AssertionError('cannot exercise collapsed store panes')
+    bottom=content[3]
+    for side,other in [('right','left'),('left','right')]:
+        row['step']='store-scroll-'+side
+        field=view[side]
+        x=(field[0]+field[2])//2
+        low=field[3]+(bottom-field[3])*3//4
+        high=field[3]+(bottom-field[3])//3
+        before=ui.nodes()
+        ui.swipe(x,low,x,high)
+        time.sleep(.8)
+        rec.shot('split-'+side)
+        after=ui.nodes()
+        def moved(key):
+            return pane_text(before,view[key],bottom)!=pane_text(after,view[key],bottom)
+        result=dict(moved=moved(side),otherStable=not moved(other),gesturePx=[x,low,x,high])
+        store['scroll'][side]=result
+        if not result['moved'] or not result['otherStable']:
+            row['findings'].append('pane did not scroll independently: '+side)
+        if side=='left':
+            # Restore the parent list, leaving the dish list scrolled for the back action.
+            for _ in range(3):
+                ui.swipe(x,high,x,low)
+                time.sleep(.8)
+                restored=ui.nodes()
+                result['restored']=pane_text(restored,field,bottom)==pane_text(before,field,bottom)
+                if result['restored']:
+                    break
+            result['rightStableOnRestore']=(pane_text(restored,view['right'],bottom)==
+                                            pane_text(after,view['right'],bottom))
+            if not result['restored'] or not result['rightStableOnRestore']:
+                row['findings'].append('restoring the store list moved the menu or lost the starting position')
+            rec.shot('split-restore')
+    row['step']='store-return'
+    tap('返回发现')
+    ui.wait('周边商家',15,True)
+    ui.wait('进店',15,True)
+    settled(ui)
+    rec.shot('directory-return')
+    nodes=ui.nodes()
+    store['returned']=(sum(n.get('editable')=='true' for n in nodes)==1
+                       and button(nodes,'返回发现') is None and any(n['text']==MAIN for n in nodes))
+    if not store['returned']:
+        row['findings'].append('back did not restore the original store list')
+
+
 def home(ui,rec,screen,mode,row):
     start=len(requests)
     row['step']='entry'
@@ -194,9 +320,13 @@ def home(ui,rec,screen,mode,row):
     rec.shot('bottom')
     reach(ui,'调整条件',screen,reverse=True)
     rec.shot('return')
-    row['guestPrivateWrites']=sum(r['method']!='GET' and r['auth'] for r in requests[start:])
-    if row['guestPrivateWrites']:
-        row['findings'].append('unexpected authenticated mutation')
+    try:
+        if wide_store(screen,mode):
+            store_walk(ui,rec,screen,row)
+    finally:
+        row['guestPrivateWrites']=sum(r['method']!='GET' and r['auth'] for r in requests[start:])
+        if row['guestPrivateWrites']:
+            row['findings'].append('unexpected authenticated mutation')
     row['step']='complete'
 
 
@@ -222,7 +352,8 @@ def layout(ids,out,expected_avd,*,install=True,screens=SCREENS,include_fixed=Tru
     report=dict(status='INCOMPLETE',apkSha256=digest,planned=len(jobs),cases=[],
                 fullMatrix=(set(screens)==set(SCREENS) and include_fixed),
                 manual='PENDING: inspect PNGs and video, glyph clipping, contrast, visual hierarchy, '
-                       'hero crop, long labels and spoken output. Focus is not a speech recording.')
+                       'hero crop, long labels, the 600 dp store split and spoken output. '
+                       'Focus is not a speech recording.')
     with manifest.open('x',encoding='utf8') as f:
         json.dump(report,f,ensure_ascii=False,indent=2)
 

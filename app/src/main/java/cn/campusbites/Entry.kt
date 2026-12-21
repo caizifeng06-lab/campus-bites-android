@@ -3,6 +3,8 @@ package cn.campusbites
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -68,7 +70,7 @@ fun Welcome(login: () -> Unit, register: () -> Unit, guest: () -> Unit,signout:S
 @Composable
 private fun Credential(
     title: String, value: String, change: (String) -> Unit, password: Boolean, enabled: Boolean,
-    requester: FocusRequester, invalid: Boolean, next: () -> Unit
+    requester: FocusRequester, invalid: Boolean, focusChanged: (Boolean) -> Unit = {}, next: () -> Unit
 ) {
     var visible by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
@@ -88,7 +90,7 @@ private fun Credential(
         BasicTextField(
             value = value, onValueChange = change, enabled = enabled, singleLine = true,
             modifier = Modifier.weight(1f).testTag(if (password) "password" else "account")
-                .focusRequester(requester).onFocusChanged { focused = it.isFocused }
+                .focusRequester(requester).onFocusChanged { focused = it.isFocused; focusChanged(it.isFocused) }
                 .semantics { contentDescription = title }
                 .heightIn(min = 54.dp),
             cursorBrush = SolidColor(Jade),
@@ -170,7 +172,17 @@ fun AuthPage(
             }
         }
         val mode = if (register) "注册" else "登录"
-        Box(Modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.TopCenter) {
+        val submitView = remember { BringIntoViewRequester() }
+        var passwordFocused by remember { mutableStateOf(false) }
+        BoxWithConstraints(Modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.TopCenter) {
+            // The parent consumes IME insets. Request the whole action after focus or a viewport
+            // resize, once the password field has made its own caret visible.
+            LaunchedEffect(passwordFocused, maxHeight, alert) {
+                if (passwordFocused) {
+                    withFrameNanos { }
+                    submitView.bringIntoView()
+                }
+            }
             Column(
                 Modifier.widthIn(max = 470.dp).fillMaxWidth().verticalScroll(remember { ScrollState(0) })
                     .padding(horizontal = 22.dp, vertical = 12.dp)
@@ -195,15 +207,17 @@ fun AuthPage(
                 }
                 Spacer(Modifier.height(16.dp))
                 Credential("密码", secret, { secret = it; localError = ""; edited = true },
-                    true, !blocked, passwordFocus, localError == "请输入密码", send)
+                    true, !blocked, passwordFocus, localError == "请输入密码", { passwordFocused = it }, send)
                 if (register) {
                     Text("密码长度为 8–128 位", Modifier.padding(top = 5.dp),
                         color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
                 InlineProblem(alert)
                 Spacer(Modifier.height(24.dp))
-                Primary(if (blocked) "正在$mode…" else mode, Modifier.fillMaxWidth().testTag("auth-submit"),
-                    enabled = !blocked, action = send)
+                Box(Modifier.fillMaxWidth().bringIntoViewRequester(submitView).padding(bottom = 6.dp)) {
+                    Primary(if (blocked) "正在$mode…" else mode, Modifier.fillMaxWidth().testTag("auth-submit"),
+                        enabled = !blocked, action = send)
+                }
                 TextButton(onClick = { secret = ""; switchMode() }, enabled = !blocked,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text(if (register) "已有账号，去登录" else "没有账号，去注册")
@@ -272,6 +286,9 @@ private fun MealTab(index: Int, selected: Boolean, modifier: Modifier, open: () 
     }
 }
 
+// Descendants see the remaining content width, which already excludes the rail.
+internal val LocalNavigationRail = staticCompositionLocalOf { false }
+
 @Composable
 fun Destinations(selected: Int, select: (Int) -> Unit, content: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.White)) {
@@ -288,7 +305,9 @@ fun Destinations(selected: Int, select: (Int) -> Unit, content: @Composable () -
                 }
                 VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
-                    Box(Modifier.widthIn(max = 800.dp).fillMaxSize()) { content() }
+                    CompositionLocalProvider(LocalNavigationRail provides true) {
+                        Box(Modifier.widthIn(max = 800.dp).fillMaxSize()) { content() }
+                    }
                 }
             }
         } else {

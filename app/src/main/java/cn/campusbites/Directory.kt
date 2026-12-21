@@ -19,9 +19,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -134,25 +136,26 @@ internal data class DirectoryPage(
 }
 
 @Composable
-internal fun DirectoryList(b:Bites){
+internal fun DirectoryList(b:Bites, load:suspend (J)->J = b::directory){
     val d=b.discovery
     BackHandler(enabled=d.shop.shop){d.leave()}
     BoxWithConstraints(Modifier.fillMaxSize()){
-        val split=maxWidth>=600.dp && d.shop.shop
+        val split=(LocalNavigationRail.current || maxWidth>=600.dp) && d.shop.shop
+        val compact=split && maxWidth.value/LocalDensity.current.fontScale<680
         Row(Modifier.fillMaxSize()){
             if(!d.shop.shop || split){
-                Box(Modifier.weight(1f)){DirectoryPanel(b,d.filter)}
+                Box(Modifier.weight(1f)){DirectoryPanel(b,d.filter,compact,load)}
             }
             if(split)VerticalDivider()
             if(d.shop.shop) Box(Modifier.weight(if(split)1.18f else 1f)){
-                key(d.shop.placeId){DirectoryPanel(b,d.shop)}
+                key(d.shop.placeId){DirectoryPanel(b,d.shop,compact,load)}
             }
         }
     }
 }
 
 @Composable
-private fun DirectoryPanel(b:Bites,filter:DirectoryFilter){
+private fun DirectoryPanel(b:Bites,filter:DirectoryFilter,compact:Boolean,load:suspend (J)->J){
     val d=b.discovery
     val inside=filter.shop
     val focus=LocalFocusManager.current
@@ -174,7 +177,7 @@ private fun DirectoryPanel(b:Bites,filter:DirectoryFilter){
             var result=page?:DirectoryPage()
             var n=loaded
             while(n<wanted && (n==0 || result.cursor.isNotEmpty())){
-                val reply=b.directory(filter.request(scope,cfg,result.cursor))
+                val reply=load(filter.request(scope,cfg,result.cursor))
                 result=result.append(reply,scope,filter)
                 n++
             }
@@ -193,29 +196,33 @@ private fun DirectoryPanel(b:Bites,filter:DirectoryFilter){
         }finally{loading=false}
     }
     val result=page
+    val title=if(inside)result?.store?.s("place")?:"店内菜单" else "发现"
+    var longTitle by remember(title){mutableStateOf(false)}
     Column(Modifier.fillMaxSize().padding(horizontal=16.dp)){
         Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
-            if(inside)IconButton({d.leave()}){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回发现")}
-            Text(if(inside)result?.store?.s("place")?:"店内菜单" else "发现",
-                Modifier.weight(1f).semantics{heading()},style=MaterialTheme.typography.headlineMedium)
-            if(!inside)TextButton({expand("校区")},enabled=!b.busy){
+            if(inside)IconButton({d.leave()},Modifier.size(48.dp)){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回发现")}
+            Text(title,Modifier.weight(1f).semantics{heading()},
+                maxLines=2,overflow=TextOverflow.Ellipsis,onTextLayout={longTitle=it.hasVisualOverflow},
+                style=if(compact)MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium)
+            if(!inside)TextButton({expand("校区")},Modifier.heightIn(min=48.dp),enabled=!b.busy){
                 Text(scope.campus+"校区",color=Muted)
                 Icon(Icons.Outlined.ExpandMore,null,Modifier.size(18.dp))
             }
         }
         val holder=if(inside)"搜这家店的菜或窗口" else "搜食堂、窗口、商家或菜名"
+        val hint=if(!compact)holder else if(inside)"搜店内" else "搜门店"
         val background=MaterialTheme.colorScheme.surfaceVariant
         TextField(value=filter.q,onValueChange={
             section=""
             d.edit(filter.copy(q=it.take(80)))
-        },singleLine=true,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),
+        },singleLine=true,modifier=Modifier.fillMaxWidth().semantics{contentDescription=holder},shape=RoundedCornerShape(14.dp),
             textStyle=MaterialTheme.typography.bodyMedium,
             colors=TextFieldDefaults.colors(focusedContainerColor=background,unfocusedContainerColor=background,
                 focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent),
             leadingIcon={Icon(Icons.Outlined.Search,null,Modifier.size(20.dp))},
-            placeholder={Text(holder,maxLines=1,style=MaterialTheme.typography.bodyMedium)},
+            placeholder={Text(hint,maxLines=1,style=MaterialTheme.typography.bodyMedium)},
             trailingIcon=if(filter.q.isEmpty())null else ({
-                IconButton({d.edit(filter.copy(q=""))}){Icon(Icons.Outlined.Close,"清空搜索")}
+                IconButton({d.edit(filter.copy(q=""))},Modifier.size(48.dp)){Icon(Icons.Outlined.Close,"清空搜索")}
             }),keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
             keyboardActions=KeyboardActions(onSearch={focus.clearFocus()}))
         if(failure.isNotEmpty()){
@@ -232,14 +239,15 @@ private fun DirectoryPanel(b:Bites,filter:DirectoryFilter){
                 contentPadding=PaddingValues(bottom=18.dp)){
                 item("controls"){
                     result.store?.let{
+                        if(longTitle)Text(title,style=MaterialTheme.typography.titleMedium)
                         StoreSummary(it)
                         PlaceReviewLink(b,it.s("placeId"))
                     }
                     DirectoryControls(b,filter,section,::expand,result.store)
-                    if(result.rows.isEmpty() || b.menu.isEmpty())
+                    if(result.rows.isEmpty())
                         Text("没有符合条件的菜品",Modifier.padding(vertical=18.dp),color=Ink)
                 }
-                if(b.menu.isNotEmpty()){
+                if(result.rows.isNotEmpty()){
                     if(inside){
                         val groups=result.rows.groupBy{it.s("windowId") to it.s("stall")}
                         for((id,group) in groups){
@@ -248,10 +256,10 @@ private fun DirectoryPanel(b:Bites,filter:DirectoryFilter){
                                     Modifier.padding(top=16.dp,bottom=5.dp).semantics{heading()},
                                     style=MaterialTheme.typography.titleMedium)
                             }
-                            items(group,key={it.id()}){x->DirectoryDish(b,x)}
+                            items(group,key={it.id()}){x->DirectoryDish(b,x,compact)}
                         }
                     }else{
-                        items(result.rows,key={it.s("placeId")}){place->StoreCard(b,place,filter)}
+                        items(result.rows,key={it.s("placeId")}){place->StoreCard(b,place,filter,compact)}
                     }
                     if(result.cursor.isNotEmpty())item("next"){
                         Secondary(if(loading)"正在加载…" else "加载更多 · "+result.rows.size+"/"+result.total,
@@ -313,7 +321,7 @@ private fun DirectoryControls(b:Bites,f:DirectoryFilter,section:String,expand:(S
             }
             if(windows.size>2)Chip("更多窗口",windows.drop(2).any{it.s("stall")==f.stall}){expand("窗口")}
         }
-        TextButton({expand("筛选")}){Text("筛选",color=if(f.narrowed)Jade else Muted)}
+        TextButton({expand("筛选")},Modifier.heightIn(min=48.dp)){Text("筛选",color=if(f.narrowed)Jade else Muted)}
     }
     if(section=="窗口")FlowRow(horizontalArrangement=choices){
         shop?.rows("windows")?.filter{it.s("windowId").isNotEmpty()}?.drop(2)?.forEach{
@@ -407,7 +415,7 @@ private fun StoreSummary(place:J){
 }
 
 @Composable
-private fun StoreCard(b:Bites,place:J,filter:DirectoryFilter){
+private fun StoreCard(b:Bites,place:J,filter:DirectoryFilter,compact:Boolean){
     val d=b.discovery
     val id=place.s("placeId")
     val searching=filter.q.isNotBlank() || filter.narrowed
@@ -422,11 +430,11 @@ private fun StoreCard(b:Bites,place:J,filter:DirectoryFilter){
             d.enter(id)
         }){
             Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
-                if(covers.isEmpty() && !searching){
+                if(covers.isEmpty() && !searching && !compact){
                     Icon(Icons.Outlined.Restaurant,null,Modifier.padding(end=8.dp).size(21.dp),tint=Muted)
                 }
                 Text(place.s("place"),Modifier.weight(1f).semantics{heading()},
-                    style=MaterialTheme.typography.headlineSmall)
+                    style=if(compact)MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall)
                 Text("进店",color=Jade,style=MaterialTheme.typography.titleSmall)
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight,null,Modifier.size(20.dp),tint=Jade)
             }
@@ -441,7 +449,7 @@ private fun StoreCard(b:Bites,place:J,filter:DirectoryFilter){
         }
         if(searching){
             val hits=place.rows("hits")
-            hits.forEach{DirectoryDish(b,it)}
+            hits.forEach{DirectoryDish(b,it,compact)}
             val more=place.i("hitCount")-hits.size
             if(more>0)TextButton({focus.clearFocus();d.enter(id,true)}){Text("再看 $more 道符合筛选的菜")}
         }
@@ -450,7 +458,7 @@ private fun StoreCard(b:Bites,place:J,filter:DirectoryFilter){
 }
 
 @Composable
-private fun DirectoryDish(b:Bites,x:J){
+private fun DirectoryDish(b:Bites,x:J,compact:Boolean){
     val image=x.authorizedPhoto(b.cfg.optLong("server_time"))
     val focus=LocalFocusManager.current
     Row(Modifier.fillMaxWidth().heightIn(min=56.dp).clickable(enabled=!b.busy){
@@ -458,11 +466,13 @@ private fun DirectoryDish(b:Bites,x:J){
         b.go(Route.Detail,x)
     }.padding(vertical=9.dp),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(10.dp)){
-        if(b.discovery.photos){
+        val stackPhoto=compact && LocalDensity.current.fontScale>1.2f && image!=null
+        if(b.discovery.photos && !stackPhoto){
             if(image!=null)CloudPhoto(image,Modifier.size(76.dp))
             else Icon(Icons.Outlined.Restaurant,"暂无可用图片",Modifier.size(24.dp),tint=Muted)
         }
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+            if(b.discovery.photos && stackPhoto)CloudPhoto(image,Modifier.fillMaxWidth().height(104.dp))
             FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                 Text(x.s("name"),style=MaterialTheme.typography.titleMedium)
                 Text(x.money(),color=if(x.active(b))Ink else Muted,style=MaterialTheme.typography.titleSmall)

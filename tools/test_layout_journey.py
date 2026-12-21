@@ -28,6 +28,82 @@ class LayoutChecks(unittest.TestCase):
         for screen in [PRIMARY, Screen(1080,2400,480), Screen(640,1688,320), Screen(), Screen(1200,1688,320)]:
             self.assertEqual([s.font_scale for s in lj.SCREENS if s.width==screen.width],[1.0,1.3,2.0])
 
+    def test_only_three_wide_demo_frames(self):
+        self.assertEqual([s.font_scale for s in lj.SCREENS if lj.wide_store(s,'demo')],[1.0,1.3,2.0])
+        self.assertFalse(any(lj.wide_store(s,'fixed') for s in lj.SCREENS))
+
+    @staticmethod
+    def panels(left=0,right=0):
+        return [dict(node(0,"",(210,175,610,295)),editable="true"),
+                dict(node(1,"",(665,245,1180,365)),editable="true"),
+                node(2,"校内食堂",(220,320-left,410,420-left),click=True),
+                node(3,"周边商家",(420,320-left,603,420-left),click=True),
+                node(4,"",(670,80,766,176),desc="返回发现",click=True),
+                node(5,"评店铺",(665,490-right,855,590-right),click=True),
+                node(6,"牛肉炒河粉",(710,980-right,1160,1060-right)),
+                node(7,"进店",(230,900-left,600,1080-left),click=True),
+                node(8,lj.MAIN,(780,70,1170,200))]
+
+    def test_side_by_side_scrolled_text_and_targets(self):
+        screen=Screen(1200,1688,320,2.0)
+        panels=lj.split_view(self.panels(),screen,[0,50,1200,1650])
+        self.assertEqual(panels['findings'],[])
+        self.assertEqual(panels['targets']['返回发现']['heightDp'],48)
+        self.assertLess(panels['left'][2],panels['right'][0])
+        for index,box in ((1,(520,245,1180,365)),(4,(670,80,740,150)),(4,(670,15,766,111)),
+                          (0,(205,190,610,258)),(5,(200,550,500,650))):
+            sample=self.panels()
+            sample[index]['bounds']=str(box)
+            with self.subTest(index=index,box=box):
+                self.assertTrue(lj.split_view(sample,screen,[0,50,1200,1650])['findings'])
+        self.assertTrue(lj.split_view(self.panels()[1:],screen,[0,50,1200,1650])['findings'])
+
+    @patch.object(lj,"settled")
+    @patch.object(lj.time,"sleep")
+    def test_discovery_store_independent_scroll_and_real_return(self,_sleep,_settled):
+        screen=Screen(1200,1688,320,1.3)
+        for coupled in (False,True):
+            taps=[]
+            offsets=[0,0]
+            ui=Mock(actions={})
+            home=[node(0,"发现",(20,320,180,490),click=True)]
+            directory=[dict(node(0,"",(220,160,1170,284)),editable="true"),
+                       node(1,"进店",(235,490,1160,1100),click=True),
+                       node(2,lj.MAIN,(250,500,850,595),1),
+                       node(3,"周边商家",(420,315,606,420),click=True)]
+            def nodes():
+                if not taps:
+                    return home
+                if len(taps)==2:
+                    return self.panels(*offsets)
+                return directory
+            def swipe(x,y,end_x,end_y):
+                self.assertEqual(x,end_x)
+                offsets[0 if x<640 else 1]=0 if y<end_y else 110
+                if coupled:
+                    offsets[0]=offsets[1]
+            ui.nodes.side_effect=nodes
+            ui.swipe.side_effect=swipe
+            ui.tap_xy.side_effect=lambda x,y:taps.append((x,y))
+            rec=Mock(info={'screens':[{'content_px':[0,50,1200,1650]}]})
+            row=dict(findings=[],review=[])
+            lj.store_walk(ui,rec,screen,row)
+            self.assertEqual(len(taps),3)
+            self.assertGreater(taps[-1][0],640)
+            self.assertTrue(row['store']['returned'])
+            self.assertGreaterEqual(rec.shot.call_count,5)
+            self.assertEqual(bool(row['findings']),coupled)
+            self.assertEqual(row['store']['scroll']['right']['otherStable'],not coupled)
+            self.assertTrue(row['store']['scroll']['left']['restored'])
+
+    def test_split_targets_use_clickable_parent_of_icon(self):
+        nodes=self.panels()
+        nodes[4]=node(4,"",(690,100,730,140),9,desc="返回发现")
+        nodes.append(node(9,"",(665,70,761,166),click=True))
+        report=lj.split_view(nodes,Screen(1200,1688,320),[0,50,1200,1650])
+        self.assertEqual(report['targets']['返回发现']['widthDp'],48)
+        self.assertFalse(report['findings'])
+
     def test_click_parent_and_hero_ratio(self):
         view=lj.measure(self.rows,PRIMARY,[0,100,1440,3100])
         self.assertTrue(view["actionVisible"])

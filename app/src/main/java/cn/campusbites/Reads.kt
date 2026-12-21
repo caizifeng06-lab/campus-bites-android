@@ -34,6 +34,7 @@ private fun page(cfg:J,f:MealScope,row:J){
 }
 fun readMenu(cfg:J,f:MealScope):List<J>{
     val menu=mutableListOf<J>()
+    var header:J?=null
     var version=""
     var total=-1
     do{
@@ -41,10 +42,12 @@ fun readMenu(cfg:J,f:MealScope):List<J>{
             if(version.isEmpty())"" else "&"+query("version" to version))
         page(cfg,f,p)
         if(total<0){
+            header=p
             total=p.getInt("total")
             version=p.getString("version")
             require(total in 0..50000 && version.isNotBlank())
         }
+        if(p.opt("rating_version")!=header?.opt("rating_version"))throw CloudError(409,"changed")
         require(p.s("version")==version && p.getInt("offset")==menu.size && total==p.getInt("total"))
         val rows=p.rows()
         require(rows.size==minOf(100,total-menu.size))
@@ -52,7 +55,7 @@ fun readMenu(cfg:J,f:MealScope):List<J>{
         menu+=rows
     }while(menu.size<total)
     require(menu.map{it.id()}.distinct().size==menu.size)
-    return menu.sortedByDescending{it.s("status")=="供应"}
+    return DirectorySnapshot(menu.sortedByDescending{it.s("status")=="供应"},header)
 }
 
 fun readItem(cfg:J,f:MealScope,id:String):J {

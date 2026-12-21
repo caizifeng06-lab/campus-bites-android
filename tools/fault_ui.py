@@ -19,6 +19,18 @@ def altered(app,env,start,change):
     change(payload)
     return emit(start,200,payload)
 
+def empty_directory(app,env,start):
+    """A genuinely empty directory requires both projections to be empty."""
+    path=env['PATH_INFO']
+    if path not in ('/v1/menus','/v2/directory'):
+        return app(env,start)
+    def clear(data):
+        data.update(items=[],total=0)
+        if path=='/v2/directory':
+            data.update(state='empty',nextCursor='')
+    return altered(app,env,start,clear)
+
+
 def fault(clients,db,proxy,clock):
     a,b=clients
     report={}
@@ -118,7 +130,15 @@ def fault(clients,db,proxy,clock):
             findtap(a,'重试')
             check(a,'本餐条件')
         else:
+            # Empty menus alongside nonempty cards are a version/ownership error.
+            check(a,'菜单已变更，请刷新核对')
+            assert '没有符合条件的菜品' not in visible(a)
+            screen(a,'fault-inconsistent-directory')
+            begin=len(requests)
+            proxy.inject=empty_directory
+            findtap(a,'重试')
             check(a,'没有符合条件的菜品')
+            assert all(count(path,begin)>0 for path in ('/v1/menus','/v2/directory'))
             screen(a,'fault-empty-directory')
             assert '番茄滑蛋饭' not in visible(a)
     proxy.inject=None

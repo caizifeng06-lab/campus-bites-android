@@ -64,6 +64,10 @@ fun Home(b: Bites) {
         val scale=androidx.compose.ui.platform.LocalDensity.current.fontScale
         val wide = maxWidth >= 560.dp && scale<=1.35f
         val largeText = maxWidth.value / scale < 265f
+        val profile=b.me.o("profile")
+        val needsProfile=b.member && profileNeedsChoices(profile)
+        // Keep the primary choice visible. Move this secondary link below the meal at large scales.
+        val inlineProfile=needsProfile && maxWidth.value / scale >= 360f
         val height=(maxHeight*0.27f).coerceIn(135.dp,245.dp)
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 18.dp, vertical = 6.dp),
             verticalArrangement=Arrangement.spacedBy(9.dp)){
@@ -76,7 +80,7 @@ fun Home(b: Bites) {
             if(BuildConfig.DEBUG)Text("隔离演示 · "+b.f.day+" "+b.f.period+" · 非实际在售",
                 color=Muted,style=MaterialTheme.typography.labelSmall)
             if(chosen==null){
-                Conditions(b,largeText){panel=HomePanel.Filters}
+                Conditions(b,largeText,inlineProfile){panel=HomePanel.Filters}
                 b.priorTrial?.let{before->
                     HomeLink("撤销本次调整",b,Icons.AutoMirrored.Outlined.Undo){b.change(before)}
                 }
@@ -97,7 +101,16 @@ fun Home(b: Bites) {
                 color=Muted,style=MaterialTheme.typography.bodySmall)
             if(chosen==null){
                 HorizontalDivider()
+                if(needsProfile && profile.s("onboardingState").isEmpty()){
+                    ChoiceGroup{
+                        Text("常用口味还没填",style=MaterialTheme.typography.bodySmall,color=Muted)
+                        HomeLink("不再提醒",b){
+                            b.save("profile",obj("onboardingState" to "skipped"),"已关闭提醒",Route.Home)
+                        }
+                    }
+                }
                 ChoiceGroup{
+                    if(needsProfile && !inlineProfile)HomeLink("补充口味",b){b.go(Route.Profile)}
                     HomeLink(if(b.f.yesterday)"取消排除昨天" else "排除昨天",b){b.go(Route.Yesterday)}
                     HomeLink("重置本餐",b){panel=HomePanel.Reset}
                     HomeLink("回到当前餐次",b){b.retryClock()}
@@ -115,8 +128,15 @@ fun Home(b: Bites) {
     }
 }
 
+private fun profileNeedsChoices(profile:J):Boolean =
+    profile.s("onboardingState")!="completed" &&
+    profile.s("campus").isBlank() && profile.s("place").isBlank() &&
+    profile.isNull("budget") && profile.strings("likes").isEmpty() &&
+    profile.strings("avoids").isEmpty() && profile.s("spice").isBlank() &&
+    !profile.optBoolean("strictNoSpice")
+
 @Composable
-private fun Conditions(b:Bites,largeText:Boolean,edit:()->Unit){
+private fun Conditions(b:Bites,largeText:Boolean,inlineProfile:Boolean,edit:()->Unit){
     val f=b.f
     val effective=b.rank.o("effective")
     val origin=when(effective.s("budgetSource")){
@@ -142,6 +162,7 @@ private fun Conditions(b:Bites,largeText:Boolean,edit:()->Unit){
             Text(if(largeText)budget else "$budget · $origin",style=MaterialTheme.typography.titleSmall)
             if(largeText)Text(origin,style=MaterialTheme.typography.labelSmall,color=Muted)
         }
+        if(inlineProfile)HomeLink("补充口味",b){b.go(Route.Profile)}
         HomeLink("调整条件",b,Icons.Outlined.Tune,action=edit)
     }
     if(text.isNotEmpty())Text(text.joinToString(" · "),color=Muted,style=MaterialTheme.typography.bodySmall)
