@@ -68,6 +68,11 @@ def revision(conn, uid):
     return row[0] if row else 0
 
 
+def profile_campus(conn, uid):
+    row = conn.execute("SELECT value FROM profiles WHERE uid=? AND field='campus'", (uid,)).fetchone()
+    return (json.loads(row[0]) or None) if row else None
+
+
 def state(conn, uid):
     profile = dict(campus="", place="", budget=None, likes=[], avoids=[], spice="")
     for key,val in conn.execute("SELECT field,value FROM profiles WHERE uid=?", (uid,)):

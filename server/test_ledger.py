@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from threading import Barrier
+import hashlib
 import unittest
 import uuid
 from urllib.parse import urlencode
@@ -82,6 +83,31 @@ class Ledger(unittest.TestCase):
         self.assertFalse(ledger.import_legacy(self.c,self.a["uid"],dict(revision=3,meals=[meal])))
         self.assertEqual(self.get()["meals"],[])
         self.assertEqual(self.post("meals",self.manual,key,0,self.b)["revision"],1)
+
+    def test_subresources_and_lost_reply_use_committed_profile_campus(self):
+        c = self.c
+        for actor in ("editor", "approver"):
+            c.execute("INSERT INTO menu_scopes VALUES(?, '丽湖')", (actor,))
+        draft = policy.draft(c, "editor", "丽湖", 1, {"announcement":"测试公告"})
+        version = policy.publish(c, "approver", draft)
+        token = uuid.uuid4().hex
+        c.execute("INSERT INTO sessions VALUES(?, 'a', ?)",
+                  (hashlib.sha256(token.encode()).digest(), 9_999_999_999))
+        key = uuid.uuid4().hex
+        def send(area, body=None):
+            return server.route(c, "POST" if body else "GET", "/v2/me"+area, "Bearer "+token, body or {})
+
+        request = dict(requestId=key, base=0, data={"campus":"丽湖"})
+        writes = [send("/profile", request), send("/profile", request)]
+        self.assertTrue(writes[1]["replay"])
+        for response in writes + [send(area) for area in ("", "/profile", "/marks", "/meals",
+                                         "/feedback", "/history", "/report", "/requests/"+key)]:
+            with self.subTest(resource=list(response)):
+                self.assertEqual((response["campus"], response["config_version"]), ("丽湖", version))
+        send("/profile", dict(requestId=uuid.uuid4().hex, base=1, data={"campus":"粤海"}))
+        old = send("/requests/"+key)
+        self.assertNotIn("result", old)
+        self.assertEqual((old["campus"], old["config_version"], old["currentRevision"]), ("粤海", 1, 2))
 
     def test_reports_drilldown_feedback_undo_and_deletion(self):
         for i in range(6):

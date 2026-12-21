@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS receipts (
     digest BLOB NOT NULL, revision INTEGER NOT NULL,
     PRIMARY KEY(owner, request_id)
 );
-"""
+""" + legacy.SCHEMA  # Session readiness also checks migration markers.
 
 
 def connect(path):
@@ -61,7 +61,7 @@ def initialize(path):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with closing(connect(path)) as conn, conn:
         conn.executescript("BEGIN IMMEDIATE;\n" + "\n".join((
-            SCHEMA, catalog_store.SCHEMA, import_schema.SCHEMA, media.SCHEMA, policy.SCHEMA, venue.SCHEMA, ledger.SCHEMA, legacy.SCHEMA)))
+            SCHEMA, catalog_store.SCHEMA, import_schema.SCHEMA, media.SCHEMA, policy.SCHEMA, venue.SCHEMA, ledger.SCHEMA)))
 
 
 def credentials(name, password):
@@ -114,7 +114,10 @@ def require_fields(body, *names):
 
 
 def ready(conn,user):
-    if (user["snapshot"] is not None or user["revision"]>0) and not legacy.migrated(conn,user["uid"]):
+    has_legacy = (user["snapshot"] is not None or user["revision"] != 0 or
+                  conn.execute("SELECT 1 FROM receipts WHERE owner=? LIMIT 1", (user["name"],)).fetchone() or
+                  conn.execute("SELECT 1 FROM legacy_imports WHERE uid=?", (user["uid"],)).fetchone())
+    if has_legacy and not legacy.migrated(conn,user["uid"]):
         raise Problem(503,"migration_required")
 
 
@@ -186,7 +189,9 @@ def route(conn, method, path, auth, body, query=""):
         data = ledger.handle(conn,user,method,path,body,query)
         if path=="/v2/me":
             data.update(identity(conn,user))
-        _,meta=public_api.context(conn,data.get("profile",{}).get("campus") or None)
+        # Subresources and receipts do not carry a profile, and a replay
+        # may predate a campus switch. Read the current owner in this transaction.
+        _,meta=public_api.context(conn,ledger.profile_campus(conn,user["uid"]))
         return {**meta,**data}
     if path in ("/v2/selection","/v2/preview") and method=="POST":
         if body.keys() & {"uid","user","owner"}:
