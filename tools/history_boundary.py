@@ -292,7 +292,10 @@ def run(out):
             with sandbox(ids,catalog='fixed') as (db,url,proxy,_), UI(serial,out) as ui:
                 isolated(url)
                 guard(serial,owner)
-                assert ui.avd==owner and installed(ui,APK)==digest
+                assert ui.avd==owner
+                actual=installed(ui,APK)
+                assert actual==digest
+                report['installedSha256']={serial.removeprefix('emulator-'):actual}
                 proxy.inject=Trace()
                 try:
                     exercise(ui,out,db,proxy.inject,report)

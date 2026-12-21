@@ -32,14 +32,38 @@ REPORT = dict(catalog='catalog', change_recovery='change-recovery', choice='choi
               layout='layout', meal_media='meal-media', media='media', offer_reviews='offer-reviews',
               pilot='pilot', place_reviews='place-reviews', recall='recall', receipt='receipts', recovery='recovery',
               store='stores', supply='supply', welcome='welcome')
+# These four commands take the same output-only argument, without the legacy
+# _journey filename suffix. Never try the other spelling if a script is absent.
+EXTRA_PORTS = dict(choice_boundary=(5582,5584),history_boundary=(5582,),
+                   feedback_boundary=(5582,5584),guest_compare=(5582,))
+REPORT.update({name:name.replace('_','-') for name in EXTRA_PORTS})
+
+# Exact recorder ownership. Hashes for both APKs alone do not prove that
+# the two sides of a cross-device interaction were actually captured.
+BOUNDARY = {
+    'choice_boundary': {'yesterday':5582,'same-window':5584,'unaffected-peer':5582},
+    'history_boundary': {'boundary-'+s:5582 for s in ('select','history','same-name','delete','restart')},
+    'feedback_boundary': {
+        'boundary-third-meal':5582,'boundary-suggestion':5582,
+        'boundary-later-edit':5584,'boundary-edit-readback':5584,
+        'boundary-undo-feedback':5582,'boundary-clear':5584,'boundary-clear-readback':5582,
+        'boundary-undo-clear':5584,'boundary-undo-readback':5582,'boundary-different-account':5584,
+    },
+}
+
+
+def script_path(name):
+    require(name in REPORT,'unrecognized journey')
+    return 'tools/'+name+('.py' if name in EXTRA_PORTS else '_journey.py')
 
 
 def source(name):
+    path = script_path(name)
     def git(*args):
         return subprocess.check_output(['git','--no-optional-locks',*args],cwd=ROOT,encoding='utf8').strip()
     require(Path(git('rev-parse','--show-toplevel')).resolve()==ROOT, 'unexpected checkout')
     require(not git('status','--porcelain','--untracked-files=all'), 'use a clean committed checkout')
-    git('ls-files','--error-unmatch','--','tools/'+name+'_journey.py')
+    git('ls-files','--error-unmatch','--',path)
     return git('rev-parse','--verify','HEAD')
 
 
@@ -145,8 +169,41 @@ def check_layout(report,records):
                 'missing or inconsistent layout evidence for '+key)
 
 
+def check_extra(name,report,apk,records):
+    ports = EXTRA_PORTS[name]
+    require(report.get('apkSha256')==apk and report.get('visualReview')=='REQUIRED'
+            and report.get('installedSha256')=={str(p):apk for p in ports}
+            and 'failureType' not in report,'incomplete extra capture or incorrect installed APK')
+    require({info['port'] for info in records.values()}==set(ports)
+            and all(info['screens'] for info in records.values()),'missing display or wrong device coverage')
+    if name not in BOUNDARY:
+        return
+    expected = BOUNDARY[name]
+    require(report.get('formalRound') is False and len(records)==len(expected),'unexpected boundary recordings')
+    key = {'choice_boundary':'captures','feedback_boundary':'sessions'}.get(name)
+    if key:
+        require(isinstance(report.get(key),list) and len(report[key])==len(expected),'missing session index')
+    for i,(stem,port) in enumerate(expected.items()):
+        filename = stem+'-device.json'
+        info = records.get('tests/'+filename)
+        require(info and info['port']==port,'missing or misassigned boundary recording')
+        for group in ('screens','video'):
+            require(all(e['file'].startswith(group+'/'+stem+'-') for e in info[group]),
+                    'media assigned to another recording')
+        if key:
+            row = report[key][i]
+            actions = info.get('actions')
+            require(row.get('manifest')==filename and actions and row.get('actions')==actions
+                    and all(type(actions.get(k)) is int and actions[k]>=0 for k in ('tap','swipe','back'))
+                    and (key!='sessions' or row.get('label')==stem.removeprefix('boundary-')),
+                    'inconsistent boundary session index')
+
+
 def validate(raw,name,apk):
-    report = read(raw/'tests'/(REPORT[name]+'.json'))
+    require(name in REPORT,'unrecognized journey')
+    path = raw/'tests'/(REPORT[name]+'.json')
+    require(path.is_file() and path.resolve()==path,'missing or redirected report')
+    report = read(path)
     require(report.get('apkSha256',report.get('apk'))==apk,'unexpected journey APK')
     if name in ('catalog','store','media','supply','welcome'):
         ports = ('5582','5584') if name in ('media','supply') else ('5582',)
@@ -162,15 +219,17 @@ def validate(raw,name,apk):
     manifests = sorted((raw/'tests').glob('*-device.json'))
     require(manifests,'missing device records')
     for manifest in manifests:
+        require(manifest.is_file() and manifest.resolve()==manifest,'redirected recording manifest')
         info = read(manifest)
         records[manifest.relative_to(raw).as_posix()] = info
-        require(info['port'] in (5582,5584) and info['api']=='35' and info['package']=='cn.campusbites'
+        require(type(info['port']) is int and info['port'] in (5582,5584) and info['api']=='35' and info['package']=='cn.campusbites'
                 and info['status']=='CAPTURED' and info['version'] and type(info['code']) is int
                 and info['code']>0 and info['video'],'unexpected device, version or partial recording')
         versions.add((info['version'],info['code']))
         screen = display(info['display'])
         for kind,ext in [('screens','.png'),('video','.mp4')]:
             for entry in info[kind]:
+                require(re.fullmatch(kind+r'/[a-zA-Z0-9_-]+'+re.escape(ext),entry['file']),'unexpected media path')
                 path = raw/entry['file']
                 require(path.parent==raw/kind and path.suffix==ext and path.resolve()==path
                         and path.is_file() and path not in files and digest(path)==entry['sha256'],
@@ -185,6 +244,8 @@ def validate(raw,name,apk):
                             'video metadata mismatch')
     actual = {path for sub in ('screens','video') for path in (raw/sub).rglob('*') if path.is_file()}
     require(files==actual and len(versions)==1,'untracked media or mixed app versions')
+    if name in EXTRA_PORTS:
+        check_extra(name,report,apk,records)
     if name=='layout':
         from layout_journey import SCREENS
         require(screens==set(SCREENS),'missing layout presets')
@@ -224,7 +285,7 @@ def archive(folder,name,raw,index):
 def capture(folder,name):
     require(__debug__ and name in REPORT,'only an allowlisted P0 journey with assertions enabled')
     folder = Path(folder).absolute()
-    script = ROOT/'tools'/(name+'_journey.py')
+    script = ROOT/script_path(name)
     require(script.resolve()==script and script.is_file(),'missing or redirected journey script')
     LOCK.mkdir()
     try:

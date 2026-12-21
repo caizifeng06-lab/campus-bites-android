@@ -16,6 +16,43 @@ import supply_journey as supply
 
 
 class Prerequisites(unittest.TestCase):
+    def test_boundary_scripts_use_exact_tracked_filenames(self):
+        for name in EXTRA:
+            files=[]
+            def git(cmd,**kw):
+                if cmd[2]=='ls-files':
+                    files.append(cmd[-1])
+                return str(rc.ROOT) if cmd[-1]=='--show-toplevel' else ('a'*40 if cmd[-1]=='HEAD' else '')
+            with self.subTest(name=name),patch.object(rc.subprocess,'check_output',side_effect=git):
+                self.assertEqual(rc.source(name),'a'*40)
+                self.assertEqual(files,['tools/'+name+'.py'])
+        with patch.object(rc.subprocess,'check_output') as git:
+            for bad in ('../choice_boundary','guest_compare.py','feedback_boundary_journey','pilot/../../x'):
+                with self.assertRaises(ValueError):
+                    rc.source(bad)
+            git.assert_not_called()
+
+    def test_history_digest_is_read_from_device_before_and_after_the_journey(self):
+        import history_boundary as h
+        from contextlib import nullcontext
+        ui=SimpleNamespace(serial='emulator-5582',avd='owner')
+        db=(None,'https://127.0.0.1:9443/',SimpleNamespace(inject=None),None)
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(h,'devices',return_value=nullcontext([ui.serial])), \
+                patch.object(h,'source',return_value=('a'*40,'b'*64)), \
+                patch.object(h,'guard'),patch.object(h,'check_apk',return_value='c'*64), \
+                patch.object(h,'owner_of',return_value=ui.avd),patch.object(h,'adb',return_value='Success'), \
+                patch.object(h,'sandbox',return_value=nullcontext(db)),patch.object(h,'exercise'), \
+                patch.object(h,'UI',return_value=nullcontext(ui)),patch.object(h,'installed') as installed:
+            installed.side_effect=['c'*64,'c'*64,'c'*64,'d'*64]
+            h.run(Path(tmp)/'valid')
+            report=rc.read(Path(tmp)/'valid/tests/history-boundary.json')
+            self.assertEqual(report['installedSha256'],{'5582':'c'*64})
+            self.assertEqual(installed.call_count,2)
+            with self.assertRaises(AssertionError):
+                h.run(Path(tmp)/'drift')
+            self.assertEqual(rc.read(Path(tmp)/'drift/tests/history-boundary.json')['status'],'INCOMPLETE')
+
     def test_utf8_checkout_even_on_cp936_host(self):
         root = Path.cwd()/'食间'
         def git(cmd, **kw):
@@ -106,6 +143,49 @@ def fake_media(raw, apk):
     write(raw/'tests/pilot.json',dict(apkSha256=apk,status='CAPTURED'))
 
 
+EXTRA = {
+    'choice_boundary': [('yesterday',5582),('same-window',5584),('unaffected-peer',5582)],
+    'history_boundary': [('boundary-'+step,5582) for step in ('select','history','same-name','delete','restart')],
+    'feedback_boundary': [('boundary-'+step,port) for step,port in zip(
+        ('third-meal','suggestion','later-edit','edit-readback','undo-feedback','clear',
+         'clear-readback','undo-clear','undo-readback','different-account'),
+        (5582,5582,5584,5584,5582,5584,5582,5584,5582,5584))],
+    'guest_compare': [('anonymous',5582)]
+}
+
+
+def extra_media(raw,name,digest):
+    """Temporary format-only fixtures for the queue. Never target real round output."""
+    from copy import deepcopy
+    fake_media(raw,digest)
+    initial=raw/'tests/a-device.json'
+    template=rc.read(initial)
+    initial.unlink()
+    (raw/'tests/pilot.json').unlink()
+    report=dict(apkSha256=digest,visualReview='REQUIRED',formalRound=False,status='CAPTURED',
+                installedSha256={str(p):digest for _,p in EXTRA[name]})
+    original={kind:(raw/template[kind][0]['file']) for kind in ('screens','video')}
+    for stem,port in EXTRA[name]:
+        manifest=stem+'-device.json'
+        item=deepcopy(template)
+        item.update(port=port,actions=dict(tap=2,swipe=1,back=0))
+        for kind,path in original.items():
+            row=item[kind][0]
+            row['file']=kind+'/'+stem+'-001'+path.suffix
+            (raw/row['file']).write_bytes(path.read_bytes())
+        write(raw/'tests'/manifest,item)
+        rec=dict(manifest=manifest,actions=item['actions'])
+        if name=='choice_boundary':
+            report.setdefault('captures',[]).append(rec)
+        if name=='feedback_boundary':
+            report.setdefault('sessions',[]).append(dict(rec,label=stem.removeprefix('boundary-')))
+    for path in original.values():
+        path.unlink()
+    dest=raw/'tests'/(name.replace('_','-')+'.json')
+    write(dest,report)
+    return dest
+
+
 class Capture(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -170,6 +250,68 @@ class Capture(unittest.TestCase):
             write(manifest,dict(info,version=name,code=code))
             with self.assertRaises(ValueError):
                 rc.validate(self.raw,'pilot',self.digest)
+
+    def test_extra_reports_require_all_installations_and_owner_recordings(self):
+        for name,parts in EXTRA.items():
+            with self.subTest(name=name):
+                raw=self.folder/'tests'/name/'raw'
+                dest=extra_media(raw,name,self.digest)
+                report=rc.read(dest)
+                self.assertEqual(rc.validate(raw,name,self.digest)['recordings'],len(parts))
+                for patching in [dict(visualReview='PASS'),dict(status='PASS'),dict(installedSha256={}),
+                                 dict(installedSha256=dict(report['installedSha256'],**{'5580':self.digest})),
+                                 dict(installedSha256=dict(report['installedSha256'],**{'5582':'f'*64})),
+                                 dict(apkSha256='f'*64)]:
+                    write(dest,report|patching)
+                    with self.assertRaises(ValueError):
+                        rc.validate(raw,name,self.digest)
+                if name in ('choice_boundary','feedback_boundary'):
+                    for key in ('5582','5584'):
+                        write(dest,report|dict(installedSha256={key:self.digest}))
+                        with self.assertRaises(ValueError):
+                            rc.validate(raw,name,self.digest)
+                write(dest,report)
+                path=raw/'tests'/(parts[0][0]+'-device.json')
+                item=rc.read(path)
+                for changes in [dict(port=5584),dict(port=5580),dict(video=[]),dict(screens=[]),
+                                dict(port=5582.0),dict(status='INTERRUPTED')]:
+                    write(path,item|changes)
+                    with self.assertRaises(ValueError):
+                        rc.validate(raw,name,self.digest)
+                write(path,item)
+                path.unlink()
+                with self.assertRaises(ValueError):
+                    rc.validate(raw,name,self.digest)
+
+    def test_extra_crossed_owners_redirection_and_mixed_filename(self):
+        raw=self.folder/'tests/choice_boundary/raw'
+        dest=extra_media(raw,'choice_boundary',self.digest)
+        report=rc.read(dest)
+        first,second=[raw/'tests'/row['manifest'] for row in report['captures'][:2]]
+        one,two=rc.read(first),rc.read(second)
+        for key in ('screens','video','port'):
+            write(first,one|{key:two[key]})
+            write(second,two|{key:one[key]})
+            with self.subTest(swapped=key),self.assertRaises(ValueError):
+                rc.validate(raw,'choice_boundary',self.digest)
+        write(first,one)
+        write(second,two)
+        report['captures'][0]['manifest']='../tests/'+first.name
+        write(dest,report)
+        with self.assertRaises(ValueError):
+            rc.validate(raw,'choice_boundary',self.digest)
+        self.child.assert_not_called()
+
+    def test_guest_media_cannot_reference_absolute_path_even_inside_archive(self):
+        raw=self.folder/'tests/guest_compare/raw'
+        extra_media(raw,'guest_compare',self.digest)
+        path=raw/'tests/anonymous-device.json'
+        data=rc.read(path)
+        screen=data['screens'][0]
+        screen['file']=(raw/screen['file']).as_posix()
+        write(path,data)
+        with self.assertRaises(ValueError):
+            rc.validate(raw,'guest_compare',self.digest)
 
     def test_only_one_command_immutable_metadata_and_relative_index(self):
         old = {p:p.read_bytes() for p in self.folder.iterdir() if p.is_file()}

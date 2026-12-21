@@ -23,12 +23,14 @@ import round_capture as rc
 # Ordering hint only. Availability and report filenames always come from the capture tool.
 PRIORITY = ('welcome','catalog','supply','media','layout','store','choice',
             'compare','receipt','late_receipt','meal_media','recall','feedback','recovery',
-            'group','change_recovery','place_reviews','offer_reviews','pilot')
+            'group','change_recovery','place_reviews','offer_reviews','pilot',
+            'choice_boundary','history_boundary','feedback_boundary','guest_compare')
 require = rc.require
 
 
 def order(names):
-    selected = list(names) or sorted(rc.REPORT,key=lambda k:PRIORITY.index(k) if k in PRIORITY else len(PRIORITY))
+    require(set(PRIORITY)==set(rc.REPORT),'queue and capture allowlists differ')
+    selected = list(names) or list(PRIORITY)
     require(__debug__ and selected and len(set(selected))==len(selected)
             and all(n in rc.REPORT for n in selected),'choose unique allowlisted journeys only')
     return selected
@@ -173,6 +175,7 @@ def interaction_failure(raw,apk):
 
 
 def inspect(folder,name,binding,allow):
+    require(name in rc.REPORT,'unrecognized prior capture')
     work = local(folder/'tests'/name)
     index = rc.read(local(work/'capture.json'))
     apk = binding['apkSha256']

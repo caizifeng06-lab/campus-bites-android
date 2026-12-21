@@ -52,6 +52,59 @@ class QueueTests(unittest.TestCase):
                 q.run(self.folder,items)
         self.child.assert_not_called()
 
+    def test_default_retains_all_nineteen_then_collects_four_explicit_probes(self):
+        original=('welcome catalog supply media layout store choice compare receipt late_receipt '
+                  'meal_media recall feedback recovery group change_recovery place_reviews offer_reviews pilot')
+        self.assertEqual(q.order([]),original.split()+list(fixtures.EXTRA))
+        for name in fixtures.EXTRA:
+            self.assertEqual(rc.REPORT[name],name.replace('_','-'))
+            for bad in (name+'.py',name+'_journey','../'+name,name+' --case TEST'):
+                with self.assertRaises(ValueError):
+                    q.run(self.folder,[bad])
+        self.child.assert_not_called()
+
+    def probe_child(self,args,**kw):
+        script=Path(args[-2])
+        name=script.stem
+        self.assertIn(name,fixtures.EXTRA)
+        self.assertEqual(script,self.root/'tools'/(name+'.py'))
+        self.assertEqual(args[-1],str(self.folder/'tests'/name/'raw'))
+        self.assertFalse(kw['shell'])
+        self.assertNotIn(name,self.steps)
+        self.steps.append(name)
+        fixtures.extra_media(Path(args[-1]),name,self.case.digest)
+        return SimpleNamespace(returncode=0)
+
+    def test_probe_resume_rechecks_all_media_and_avoids_duplicate_runs(self):
+        self.child.side_effect=self.probe_child
+        names=list(fixtures.EXTRA)
+        for name in names:
+            (self.root/'tools'/(name+'.py')).touch()
+        capture=rc.capture
+        def stop(folder,name):
+            if name==names[1]:
+                raise KeyboardInterrupt()
+            return capture(folder,name)
+        with patch.object(rc,'capture',side_effect=stop),self.assertRaises(KeyboardInterrupt):
+            q.run(self.folder,names)
+        self.assertEqual(self.reports()[-1]['pending'],names[1:])
+        state=q.run(self.folder,names,resume=True)
+        self.assertEqual(state['captured'],names[1:])
+        self.assertEqual(state['reused'],names[:1])
+        self.assertEqual(self.steps,names)
+        self.assertTrue(all(p.read_bytes()==data for p,data in self.before.items()))
+        # The original archive is still mandatory when another journey is selected.
+        (self.folder/'video/choice_boundary/same-window-001.mp4').write_bytes(b'truncated')
+        with self.assertRaises(ValueError):
+            q.run(self.folder,['pilot'],resume=True,continue_business=True)
+        self.assertEqual(self.steps,names)
+
+    def test_boundary_never_falls_back_to_legacy_suffix(self):
+        (self.root/'tools/history_boundary_journey.py').touch()
+        with self.assertRaises(ValueError):
+            q.run(self.folder,['history_boundary'])
+        self.child.assert_not_called()
+
     def test_success_archive_unchanged_checkpoint_and_revalidated_resume(self):
         first = q.run(self.folder,['pilot'])
         self.assertEqual(first['status'],'REVIEW_REQUIRED')
