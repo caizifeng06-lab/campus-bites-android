@@ -1,7 +1,8 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-echo CampusBites development server - http://127.0.0.1:8765
-echo Press Ctrl+C to stop the server.
-python server\server.py serve
-if errorlevel 1 pause
+if not defined ANDROID_HOME set "ANDROID_HOME=D:\Android\Sdk"
+if not defined JAVA_HOME set "JAVA_HOME=C:\Program Files\Android\openjdk\jdk-21.0.8"
+set "PYTHONUTF8=1"
+python tools\review.py --server
+exit /b %errorlevel%

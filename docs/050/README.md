@@ -1,35 +1,51 @@
 # 食间 0.5.0 开发与复核
 
-执行范围以 [#46](https://github.com/caizifeng06-lab/campus-bites-android/issues/46) 为准。分支 `codex/campus-050` 从 `1beef199e448b22560f57f55f451a0be9cc72ec7` 建立。0.4.0 的本机副本、手动备份和教学菜单只用于升级对照，不再是验收目标。旧版记录见[第三轮迭代](../第三轮迭代.md)。
+[项目首页](../../README.md) · [总单 #46](https://github.com/caizifeng06-lab/campus-bites-android/issues/46) · [版本交接与课程证据](handoff.md) · [独立复验](review.md) · [后端联调](../../server/README.md)
 
-## S0 复核入口
+开发分支 `codex/campus-050` 从 [0.4.0](../第三轮迭代.md) 的 `1beef199e448b22560f57f55f451a0be9cc72ec7` 建立。本轮开发范围为联网 Android 客户端、云端服务、迁移及自动验收。原有本机副本、整包备份、离线回退和教学菜单只用于旧版对照。正式部署与真人试点单列。
 
-- [追踪 79 项 Android 和 15 项后端测试](trace.csv)，[追踪独立补测 12+1 项](audit-trace.csv)。目标编号用于追踪，新版通过需要另有实际结果。
-- [交互原型](design.html) 与 [冻结的交互、权限和布局判据](design.md)。原型测试只验证页面状态变换。
-- [固定的 25 项检查](../../tools/contract.json) 与 [只读证据预检](../../tools/gate.py)。验收运行器在 [verify.py](../../tools/verify.py)，按编号调用实际脚本。未实现的测试命令退出非零。
+## 六阶段与 25 项检查
 
-### 运行环境
+下表是[冻结清单](../../tools/contract.json)的索引。每行中的大写编号对应 `build/acceptance/artifacts/<编号>/`。验收结果取同一候选提交的最终报告，阶段说明和开发复测记录不能替代该报告。
 
-Windows，JDK 21，已配置 ANDROID_HOME、JAVA_HOME，SDK 35、Build Tools 35.0.0、platform-tools、Emulator、cmdline-tools latest、android-35 default x86_64 镜像，已缓存 Gradle 离线依赖，原机调试签名，Python 3.13、Node 24、Git 与 OpenSSL 3。Android SDK 的父目录需能写临时目录。工具不使用任何线上库或外部账号。不能公开签名密钥。其他机器缺少旧调试密钥时无法复现完全相同的旧包摘要，应明确记录阻塞。
-
-```powershell
-python tools/verify.py --stage S0
-python tools/verify.py --resume
-python tools/verify.py --all
-python tools/gate.py build/acceptance (git rev-parse HEAD) S0
-```
-
-指定阶段会复查前置证据，目标阶段强制重跑。恢复会检查提交、源码、结果和附件摘要，取首个未完成的阶段，按完整依赖顺序继续。全量运行需要干净检出，旧证据移至 build/acceptance-archive，现行证据在 build/acceptance。progress.json 记录当前操作，history 保存尝试，S0.json 至 S5.json 分阶段出具。状态 RUNNING 无通过效力。失败返回非零，缺少环境时返回 75，先查对应 artifacts 下的 command.log。修复后用 --resume 继续。独立复核时再用任务包原 gate.py 核对同一提交。预检通过不能代替行为测试。
-
-### 基线如何复现
-
-每次从 Git 导出固定提交到新目录，先跑原测试、构建、lint、签名和统计，再注入原始独立测试。校内与周边 JSON 用 Git 中的 LF 字节重建，Windows 自动转为 CRLF 会令安装包摘要改变。旧版 APK 的 SHA-256 必须为 `bcb3fe6db31a4f48933d26626ed2043ddb70f95f90eb01ad22ec68c264d27489`。独立补测的六页输入来自固定旧代码的回环服务，校验版本、总量与唯一编号，不向公网提交请求。
-
-| 问题 | 操作 | 旧行为与修复判据 |
+| 阶段 | 检查编号 | 复核入口与主要证据 |
 | --- | --- | --- |
-| A1 · #6 | 12 元、清淡、避花生，只保存喜好家常 | 回到 15 元且清淡关闭。新版保留显式本餐条件 |
-| A2 · #6 | 接上一步撤销档案 | 又丢失临时花生限制。新版只撤销本次字段 |
-| A3 · #6 | 没有手调预算时将常用值设为 18 | 档案 18、首页 15。新版跟随 18，显式覆盖仍保留 |
-| B · #3 | 默认 15 元换批，03 号香菇滑鸡饭售罄 | 只剩 06 号黑椒牛柳饭。新版恢复未明确跳过的 03 号番茄滑蛋饭 |
+| S0 基线与失败用例 | BASE、DESIGN、RUNNER | [原测试映射](trace.csv)、[独立补测映射](audit-trace.csv)、[交互原型](design.html)、[冻结设计判据](design.md)、[验收器自测](../../tools/runner_checks.py) |
+| S1 云端数据 | MIG、MEDIA、BOOT、CONSIST | [公开目录](S1.md)、[字段映射](old-to-new.csv)、[迁移与回退](migration.md)、[图片授权](media.md)、[地点管理](venue.md)、[动态配置](policy.md) |
+| S2 服务端 | AUTH、PRIVATE、RACE、RANK、REVIEW | [账号与审核](S2.md)、[接口](contract-v2.md)、[旧云资料迁移](private-migration.md)、[个人账本](ledger.md)、[推荐与试算](ranking.md)、[依赖比较](components.md) |
+| S3 应用换代 | UPGRADE、ENTRY、GUEST、NODISK | [Android 升级与身份](S3.md)。查看同签名覆盖、三入口、受限深链、进程终止及私有目录检查 |
+| S4 真实交互 | PREF、SWAP、RECORD、EMPTY、UI | [四页设计与旧缺陷复测](S4.md)。查看实际应用截图、界面观测、HTTPS 请求轨迹、九组尺寸和字号 |
+| S5 候选版 | PAIR、FAULT、SUITE、HANDOFF | [双端与故障复测](S5.md)、[交接索引](handoff.md)、[复验说明](review.md)。核对双客户端、故障恢复、构建签名、包内容与完整报告 |
 
-旧版只接受这四个失败及对应断言位置、异常和实际输出，其他原测试与补测均需通过。复现原始证据位于 artifacts/BASE 下的 reproduced.json、results、screens、build.json 和 trace-check.json。新版在 PREF、SWAP 重新验证，不能复用旧测试的失败结论。
+### S0 基线如何读取
+
+每次从 Git 导出固定旧提交，先运行旧测试、构建、lint、签名和统计自测，再加入独立复核用例。校内与周边 JSON 按 Git 的 LF 字节重建，避免 Windows 行尾转换改变包内容。旧 APK 的 SHA-256 应为 `bcb3fe6db31a4f48933d26626ed2043ddb70f95f90eb01ad22ec68c264d27489`。该值仅对应旧版。
+
+[基线检查](../../tools/baseline.py)使用固定旧代码的回环服务提供六页输入，校验版本、总数和唯一编号。查看 BASE 下的 `build.json`、`results/`、`reproduced.json`、`screens/` 与 `trace-check.json`。原有 79 项 Android 和 15 项 Python 均应成功。新增 12 项补测中只接受 A1、A2、A3、B 这四个已知旧失败及其具体断言，另有 1 项小屏检查。
+
+[逐项追踪](../../tools/trace.py)共 107 条，保留 12 条、迁移 73 条、替换 22 条。这是旧断言的处理方式。新版须在相应检查中另行取得结果。原型只验证交互状态，不能证明设备表现。
+
+## 验收运行与恢复
+
+已用环境包括 Windows、JDK 21、SDK 35、Build Tools 35.0.0、platform-tools、Emulator、cmdline-tools、API 35 default x86_64 镜像、Python 3.13、Node 24、Git 和 OpenSSL 3。需设置 ANDROID_HOME 与 JAVA_HOME，准备 Gradle 离线依赖、可写的 SDK 父目录及旧版基线签名条件。缺原调试签名时无法重建相同的基线摘要，请记录阻塞。密钥不能入库或进入报告。
+
+以下命令按目的选用。完整操作见[干净检出及复验说明](review.md)。
+
+| 用途 | 在仓库根目录运行的 PowerShell 命令 |
+| --- | --- |
+| 从基线开始，仅验证至指定阶段 | `python tools/verify.py --stage S0`，可替换为 S1 至 S5 |
+| 在同一工作树继续未完成阶段 | `python tools/verify.py --resume` |
+| 从干净检出全量运行 | `python tools/verify.py --all` |
+| 仅检查本提交到 S4 为止的已有证据 | `python tools/gate.py build/acceptance (git rev-parse HEAD) S4` |
+| 核对本提交的全部清单和文件摘要 | `python tools/gate.py build/acceptance (git rev-parse HEAD)` |
+
+[运行器](../../tools/verify.py)会核对提交、源码、阶段清单及附件摘要。指定阶段强制重跑目标阶段，前置证据不完整时从首个无效阶段开始。全量执行先将旧结果移入 `build/acceptance-archive/`。状态 RUNNING、FAIL、BLOCKED 均不能标记通过。先看 `progress.json` 的失败项及对应 `command.log`。已识别的环境阻塞退出码为 75，其他失败同样停止。修复后使用恢复命令。
+
+## 交付目录
+
+清单和安装包由运行器在 `build/acceptance/` 下生成，使用与报告配套的证据目录，仓库源码不附带这些生成物。
+
+- `progress.json`、`attempts.json`、`history/` 记录进度、尝试次数与中断。只看最后一个检查的状态无法得出整轮结论。
+- `S0.json` 至 `S5.json` 记录阶段提交、命令、退出状态、预期、实际观察及附件摘要。每项另有 `artifacts/<编号>/result.json` 和 `command.log`。
+- `artifacts/HANDOFF/report.md` 和 `artifacts/HANDOFF/index.html` 为最终报告和证据导航。Android 场景的截图与 `details.json`、`http.json` 在相应检查目录。
+- `artifacts/candidate.apk` 为待核对的隔离调试候选包。使用 S5.json 中的摘要核对实际文件，再检查 SUITE 的签名和安装包扫描结果。独立审查还需用交接任务包中的原始 gate.py 复查，仓库附有[对应脚本](../../tools/gate.py)。预检只检查结构、摘要和已知资源，不能替代业务复验。

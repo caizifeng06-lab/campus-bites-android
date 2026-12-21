@@ -252,3 +252,11 @@ def dashboard(clients,db,proxy,clock):
     find(u,'审核')
     screen(u,'reviewer')
     return dict(meals=3,likes=1,feedback=1,afterCopyPaste=3)
+
+def fault(*args):
+    from fault_ui import fault
+    return fault(*args)
+
+def pair(*args):
+    from pair_ui import pair
+    return pair(*args)

@@ -88,7 +88,7 @@ def avd_name(serial):
 
 
 @contextmanager
-def device(sdk, home, port, log):
+def device(sdk, home, port, log, visible=False):
     serial = 'emulator-'+str(port)
     if serial in sp.check_output(['adb','devices']).decode():
         raise Blocked(f'{serial} is in use, refusing to touch it')
@@ -103,6 +103,8 @@ def device(sdk, home, port, log):
     args = [sdk/'emulator/emulator.exe','-avd',name,'-port',str(port),'-no-window','-no-audio',
             '-no-snapshot','-no-boot-anim','-gpu','swiftshader_indirect','-memory','1536',
             '-cores','2','-camera-front','none','-camera-back','none']
+    if visible:
+        args.remove('-no-window')
     proc = sp.Popen(args,stdout=log,stderr=log,env=env,creationflags=getattr(sp,'CREATE_NO_WINDOW',0))
     try:
         deadline = time.monotonic()+200
@@ -129,12 +131,12 @@ def device(sdk, home, port, log):
 
 
 @contextmanager
-def devices(logfile, count=2):
+def devices(logfile, count=2,visible=False):
     guard(os.environ)
     sdk = Path(os.environ['ANDROID_HOME'])
     with tempfile.TemporaryDirectory(dir=sdk.parent,prefix='cb050-avd-') as temp, \
             logfile.open('wb') as log, ExitStack() as stack:
-        ids = [stack.enter_context(device(sdk,Path(temp),port,log)) for port in (5582,5584)[:count]]
+        ids = [stack.enter_context(device(sdk,Path(temp),port,log,visible)) for port in (5582,5584)[:count]]
         if count == 2:
             pair(ids)
         yield ids

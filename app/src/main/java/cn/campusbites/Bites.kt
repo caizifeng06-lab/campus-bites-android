@@ -183,18 +183,21 @@ class Bites:ViewModel(){
         }
     }
     private fun loadError(e:CloudError){
+        CloudApi.clear()
         failed=true
         menu=emptyList();rank=J();comparison=J()
         error=e.messageForUi()
     }
     fun refresh(){
         if(busy)return
-        CloudApi.clear()
         val key=session
         val want=f
         val showMenu=tab==1 || route==Route.Marks || route==Route.History
         val dest=target
         work({loadSnapshot(key,want,showMenu,autoPeriod)},::loadError){p->
+            // Invalidate bitmaps and replace the visible snapshot in one UI turn.
+            // An earlier generation bump can refetch a just-revoked URL.
+            CloudApi.clear()
             accept(p)
             if(dest.route.needsItem || dest.route==Route.Detail || dest.route==Route.Compare){
                 stack=stack.take(1)
