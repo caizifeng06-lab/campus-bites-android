@@ -30,6 +30,37 @@ fun Moderation(b:Bites) {
     }
 }
 
+// A missing POST reply is ambiguous. Only the original request can settle it.
+internal fun resolveChange(entry:J,decision:J?,call:(String,J?)->J):J{
+    val id=entry.id()
+    if(!validId(id))throw CloudError(400,"bad_change")
+    val item=entry.o("item")
+    val path="/v1/changes/$id"
+    fun matches(reply:J):Boolean{
+        val fresh=reply.o("item")
+        if(reply.id()!=id || listOf("operation","proof","groupId").any{reply.s(it)!=entry.s(it)} ||
+            fresh.id()!=item.id() || fresh.s("campus")!=item.s("campus"))return false
+        if(!item.isNull("price") && amount(fresh)!=amount(item))return false
+        val result=reply.s("result")
+        if(decision==null)return result in setOf("待审核","已驳回","已采纳","版本冲突","已撤回")
+        if(reply.s("explanation")!=decision.s("reason"))return false
+        return if(decision.optBoolean("ok"))result=="已采纳" || result=="版本冲突" else result=="已驳回"
+    }
+    try{
+        val reply=if(decision==null)call("/v1/changes",entry) else call("$path/review",decision)
+        if(matches(reply))return reply
+    }catch(e:CloudError){
+        if(e.status in 400..499)throw e
+    }
+    try{
+        val found=call(path,null)
+        if(matches(found))return found
+    }catch(e:CloudError){
+        if(e.status==401 || e.status==403)throw e
+    }
+    throw CloudError(0,"change_unconfirmed")
+}
+
 private fun amount(item:J):String =
     item.s("price").toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString().orEmpty()
 
@@ -106,7 +137,8 @@ private fun CorrectionForm(b:Bites,x:J){
     var place by remember(op){mutableStateOf(x.s("place"))}
     var spec by remember(op){mutableStateOf("")}
     val newId=remember(op){UUID.randomUUID().toString()}
-    val requestKey=remember(x,op,proof,price,tags,free,mode,source,name,stall,place,spec,b.f.day,b.f.period){UUID.randomUUID().toString()}
+    var group by remember(b.f.campus,x){mutableStateOf<J?>(null)}
+    val requestKey=remember(x,op,group?.id(),proof,price,tags,free,mode,source,name,stall,place,spec,b.f.day,b.f.period){UUID.randomUUID().toString()}
     val needPrice=op in listOf("新增","价格变更","核实供应","重新供应","周边纠错")
     val parsed=price.takeIf{it.matches(Regex("""[0-9]{1,3}(?:\.[0-9]{1,2})?"""))}?.toBigDecimalOrNull()
     val focus=LocalFocusManager.current
@@ -166,6 +198,7 @@ private fun CorrectionForm(b:Bites,x:J){
             else -> "仅影响这道菜的当前餐次。"
         }
         Text(hint,color=Muted,style=MaterialTheme.typography.bodySmall)
+        if(b.me.s("role")=="student")GroupPicker(b,group){group=it}
         val ready=editable && proof.isNotBlank() && (!needPrice || parsed!=null) &&
             mode.ready(tags,free,source) && (op!="新增" || name.isNotBlank() && place.isNotBlank() && stall.isNotBlank())
         Primary("提交审核",Modifier.fillMaxWidth(),ready){
@@ -178,11 +211,10 @@ private fun CorrectionForm(b:Bites,x:J){
             if(op=="新增")row.put("id",newId).put("name",name.trim()).put("place",place.trim())
                 .put("spec",spec.trim()).put("stall",stall.trim()).put("revision",0)
             val body=obj("id" to requestKey,"operation" to op,"proof" to proof.trim(),"item" to row)
-            b.fetch("/v1/changes",body){reply->
-                if(reply.id()==requestKey){
-                    b.back()
-                    b.go(Route.Changes)
-                }else b.error="提交结果不明，请核对纠错进度"
+            group?.let{body.put("groupId",it.id())}
+            b.submitChange(body){
+                b.back()
+                b.go(Route.Changes)
             }
         }
         TextButton({b.go(Route.Changes)},enabled=editable){Text("查看纠错进度")}
@@ -219,7 +251,7 @@ private fun ChangeList(b:Bites,review:Boolean){
             if(changes?.isEmpty()==true)Text("暂无申请",Modifier.padding(vertical=24.dp))
         }
         items(changes.orEmpty(),key={it.id()}){entry->
-            AuditRow(b,entry,review && entry.optBoolean("canReview")){reply->
+            AuditRow(b,entry,review && entry.optBoolean("canReview"),::load){reply->
                 changes=changes.orEmpty().map{if(it.id()==reply.id())reply else it}
                 if(reply.s("result")=="已采纳")b.refresh()
             }
@@ -238,7 +270,7 @@ internal fun J.ingredientDecision():String {
 }
 
 @Composable
-private fun AuditRow(b:Bites,entry:J,canReview:Boolean,done:(J)->Unit){
+private fun AuditRow(b:Bites,entry:J,canReview:Boolean,reload:()->Unit,done:(J)->Unit){
     val food=entry.o("item")
     val old=entry.o("old")
     val operation=entry.s("operation")
@@ -246,7 +278,7 @@ private fun AuditRow(b:Bites,entry:J,canReview:Boolean,done:(J)->Unit){
     fun stamp(ms:Long)=Instant.ofEpochMilli(ms).atOffset(ZoneOffset.ofTotalSeconds(b.cfg.i("utcOffset")*60)).format(format)
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(16.dp))
         .padding(14.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
-        Text(entry.s("result"),color=Jade,style=MaterialTheme.typography.labelLarge)
+        ChangeStatus(entry)
         Text(food.s("name")+" · "+operation,style=MaterialTheme.typography.titleMedium)
         Text(food.location()+" · "+food.s("period"),color=Muted,style=MaterialTheme.typography.bodySmall)
         if(operation in listOf("新增","核实供应","价格变更","重新供应","周边纠错")){
@@ -263,6 +295,9 @@ private fun AuditRow(b:Bites,entry:J,canReview:Boolean,done:(J)->Unit){
             Text(entry.s("explanation"),color=Ink)
             Text(entry.s("reviewer")+" · "+stamp(entry.optLong("reviewed")),color=Muted,style=MaterialTheme.typography.bodySmall)
         }
+        entry.s("groupName").takeIf{it.isNotEmpty()}?.let{Text(it,color=Muted)}
+        Text("申请编号 · "+entry.id(),style=MaterialTheme.typography.bodySmall,color=Muted)
+        PersonalActions(b,entry,reload)
         if(canReview){
             var reason by remember(entry.id()){mutableStateOf("")}
             var decision by remember(entry.id()){mutableStateOf<Boolean?>(null)}
@@ -274,7 +309,7 @@ private fun AuditRow(b:Bites,entry:J,canReview:Boolean,done:(J)->Unit){
                 Secondary("驳回",enabled=reason.isNotBlank()&&!b.busy){focus.clearFocus();decision=false}
             }else{
                 Primary(if(vote)"确认采纳" else "确认驳回",Modifier.fillMaxWidth(),!b.busy){
-                    b.fetch("/v1/changes/"+entry.id()+"/review",obj("ok" to vote,"reason" to reason.trim()),done)
+                    b.submitChange(entry,obj("ok" to vote,"reason" to reason.trim()),done)
                 }
                 TextButton({decision=null},enabled=!b.busy){Text("返回修改")}
             }

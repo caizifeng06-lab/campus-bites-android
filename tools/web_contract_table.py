@@ -15,7 +15,9 @@ COLUMNS="""编号 级别 故事 Issue 任务 来源 旧约定 方法 路径 参�
 提交号 接口状态 测试命令 测试覆盖 负责端 依赖 Web接入 待接字段与操作 成功 空数据 拒绝 冲突 超时 限流 服务异常
 服务实测 Web模拟 跨端实测 实测证据""".split()
 STAGES={
-    'P0':"""HEALTH LOGIN LOGOUT BOOT CATALOG MENUS OFFER COMPARE DIRECTORY SELECT TRIAL INSPECT PREVIEW FEEDBACK MEALS HISTORY
+    'P0':"""HEALTH REGISTER LOGIN LOGOUT ME LEGACY-GET LEGACY-PUT LEGACY-DELETE
+    GROUPS GROUP-CREATE GROUP-JOIN GROUP-LEAVE GROUP-SUBMIT CHANGE-READ CHANGE-WITHDRAW
+    BOOT CATALOG MENUS OFFER COMPARE DIRECTORY SELECT TRIAL INSPECT PREVIEW FEEDBACK MEALS HISTORY
     RECEIPT CHANGES DETAIL PRICE WINDOW SOLD DECIDE MEDIA GAPS SUBMIT REPORT PHOTOS PRIVATE-PHOTO
     PHOTO-REVIEW WITHDRAW""",
     'P1':"""SESSION USERS ACCESS SUMMARY HEAT QUEUE QUEUE-ONE VENUES VENUE-PREVIEW VENUE-CHANGE
@@ -29,6 +31,22 @@ ISSUE=r'https://github\.com/caizifeng06-lab/campus-bites-android/issues/[1-9]\d*
 SCENARIOS='成功 空数据 拒绝 冲突 超时 限流 服务异常'.split()
 # Samples are excerpts showing the changed behavior, not schemas for all valid responses.
 EXCERPTS={
+    'REGISTER':('POST','/v1/register','role scopes expires revision'),
+    'LOGIN':('POST','/v1/login','role scopes expires revision'),
+    'LOGOUT':('POST','/v1/logout','ok'),
+    'ME':('GET','/v2/me','revision profile favorites blocked history meals'),
+    **{'LEGACY-'+method:(method,'/v1/data/{user}','error') for method in ('GET','PUT','DELETE')},
+    'GROUPS':('GET','/v2/groups','campus items.id items.revision changes.groupId changes.mine changes.canWithdraw changes.unread unread'),
+    'GROUP-CREATE':('POST','/v2/groups','group.id group.revision group.joined group.founder group.members replay'),
+    **{'GROUP-'+verb.upper():('POST','/v2/groups/{id}/'+verb,'group.id group.revision group.joined group.founder group.members replay')
+       for verb in ('join','leave')},
+    'GROUP-SUBMIT':('POST','/v1/changes','id requestId traceId groupId groupName result'),
+    'CHANGE-WITHDRAW':('POST','/v1/changes/{id}/withdraw','id result canWithdraw unread'),
+    'CHANGE-READ':('POST','/v1/changes/{id}/read','id result canWithdraw unread'),
+    'CHANGES':('GET','/v1/changes','items.mine items.result items.canReview items.canWithdraw items.unread'),
+    'DETAIL':('GET','/v1/changes/{id}','id traceId requestId old.price item.price result'),
+    'DECIDE':('POST','/v1/changes/{id}/review','id requestId traceId result conflictReason old.priceCents item.priceCents '
+              'current.revision current.priceCents current.status current.checked current.period current.id'),
     'PRICE':('POST','/v1/changes','item.price item.priceCents ingredients.mode'),
     'WITHDRAW':('POST','/v2/media-changes/{id}/withdraw','state withdrawal withdrawn explanation'),
     'SELECT':('POST','/v2/selection','items.shortReason items.budgetGapCents items.factors requestVersion explanationVersion '
@@ -100,6 +118,80 @@ def validate_feedback_example(key,sample):
                 'FEEDBACK 需本人单餐确认回执示例')
 
 
+RECOVERY={'REGISTER','LOGIN','LOGOUT','ME','LEGACY-GET','LEGACY-PUT','LEGACY-DELETE'}
+MAINTENANCE={'GROUPS','GROUP-CREATE','GROUP-JOIN','GROUP-LEAVE','GROUP-SUBMIT',
+             'CHANGE-WITHDRAW','CHANGE-READ','CHANGES','DETAIL','DECIDE'}
+PRIVATE=(RECOVERY|MAINTENANCE)-{'LOGIN','LOGOUT','CHANGES','DETAIL','DECIDE'}
+
+
+def identifier(value):
+    return isinstance(value,str) and re.fullmatch('[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',value)
+
+
+def validate_handoff(row,sample):
+    key=row['编号']
+    story,test,evidence=(('US09','test_account_recovery.py','account-recovery.md') if key in RECOVERY
+                         else ('US05','test_maintenance_groups.py','web-api.md'))
+    require(story in row['故事'].split() and any(url.endswith('/'+str(int(story[2:]))) for url in row['Issue'].split())
+            and test in row['测试命令'] and (row['服务实测']!='PASS' or evidence in row['实测证据']),
+            f'{key} 缺对应故事、任务、专项或证据')
+    require(key not in PRIVATE or row['Web接入']=='禁止代理',f'{key} 本人操作不可交给管理端')
+    if key in ('REGISTER','LOGIN','ME'):
+        require(version(sample['revision']),f'{key} 个人版本无效')
+    if key in ('REGISTER','LOGIN'):
+        require(version(sample['expires']) and sample['expires']>0 and
+                (sample['role'],sample['scopes'])==(('student',[]) if key=='REGISTER' else ('maintainer',['粤海'])),
+                f'{key} 会话期限或示例权限错误')
+    if key=='LOGOUT':
+        require(sample['ok'] is True,'LOGOUT 应说明单会话退出示例')
+    if key.startswith('LEGACY-'):
+        require(sample=={'error':'upgrade_required'} and '410' in row['错误码'],f'{key} 禁止恢复旧备份')
+    if key=='GROUPS' or key in ('GROUP-CREATE','GROUP-JOIN','GROUP-LEAVE'):
+        if key=='GROUPS':
+            require(all(isinstance(sample[k],list) and len(sample[k])==1 for k in ('changes','items')),
+                    'GROUPS 组卡和进度须各有一条示例')
+        card=sample['items'][0] if key=='GROUPS' else sample['group']
+        require(set(card)=={'id','campus','name','revision','members','founder','joined'} and
+                identifier(card['id']) and version(card['revision']) and card['revision']>=1 and
+                version(card['members']) and type(card['founder']) is bool and type(card['joined']) is bool,
+                f'{key} 仅可给组卡和人数，不能返回成员名单')
+        if key=='GROUPS':
+            activity=sample['changes'][0]
+            require(len(sample['changes'])==len(sample['items'])==1 and
+                    not activity.keys()-set('id campus period checked name place stall groupId groupName operation result at reviewed mine canWithdraw unread'.split())
+                    and activity['groupId']==card['id'] and sample['campus']==card['campus']
+                    and all(activity[k] is False for k in ('mine','canWithdraw','unread'))
+                    and version(sample['unread']) and sample['unread']==0,
+                    'GROUPS 组员进度不得带证据、审核意见、私有状态或身份')
+        else:
+            expected={'GROUP-CREATE':(1,1,True,True),'GROUP-JOIN':(2,2,True,False),'GROUP-LEAVE':(3,1,False,False)}
+            require(sample['replay'] is False and
+                    tuple(card[k] for k in ('revision','members','joined','founder'))==expected[key],
+                    f'{key} 示例应反映一次建组、入组或退出')
+    if key in ('DETAIL','DECIDE','GROUP-SUBMIT'):
+        require(identifier(sample['id']) and sample['id']==sample['requestId']==sample['traceId'],
+                f'{key} 应按同一申请号查证')
+    if key=='GROUP-SUBMIT':
+        require(identifier(sample['groupId']) and sample['result']=='待审核','GROUP-SUBMIT 须保留组号，提交不直接发布')
+    if key=='CHANGES':
+        require(isinstance(sample['items'],list) and len(sample['items'])==2 and
+                all(isinstance(item,dict) for item in sample['items']),'CHANGES 须分列本人和异人示例')
+        item,peer=sample['items']
+        require(item['mine'] is True and item['canReview'] is False and item['canWithdraw'] is True
+                and item['unread'] is False and item['result']=='待审核','CHANGES 本人待核不可自审')
+        require(peer.get('mine') is False and peer.get('canReview') is True and peer.get('canWithdraw') is False
+                and peer.get('unread') is False and peer.get('result')=='待审核','CHANGES 审核者不能代为撤回')
+    if key in ('CHANGE-READ','CHANGE-WITHDRAW'):
+        require(sample['unread'] is sample['canWithdraw'] is False and identifier(sample['id']) and
+                sample['result']==('已驳回' if key=='CHANGE-READ' else '已撤回'),f'{key} 终态不可再撤回')
+    if key=='DECIDE':
+        current=sample['current']
+        require(sample['result']=='版本冲突' and sample['conflictReason']=='changed' and current['status']=='供应'
+                and identifier(current['id']) and version(current['revision']) and current['revision']>0
+                and (sample['old']['priceCents'],sample['item']['priceCents'],current['priceCents'])==(1000,1100,1400),
+                'DECIDE 同餐价格竞争示例须区分原值、申请值与审核时快照')
+
+
 def validate_excerpt(row,sample):
     key=row['编号']
     method,path,fields=EXCERPTS[key]
@@ -111,6 +203,8 @@ def validate_excerpt(row,sample):
                 value=value[0]
             require(isinstance(value,dict) and part in value,f'{key} 样例缺少 {field}')
             value=value[part]
+    if key in RECOVERY|MAINTENANCE:
+        validate_handoff(row,sample)
     if key in ('SELECT','FEEDBACK','PREVIEW'):
         require('US04' in row['故事'].split() and any(url.endswith('/4') for url in row['Issue'].split()),
                 f'{key} 缺 US04 或原反馈 Issue')

@@ -120,9 +120,10 @@ fun AppRoot(b:Bites){
                 }else Text(if(b.member)"食间" else "游客",Modifier.padding(start=12.dp),
                     color=Jade,style=MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.weight(1f))
-                if(b.undoId.isNotEmpty())TextButton(b::undo,enabled=!b.busy && b.uncertain==null){Text("撤销修改")}
+                val community=b.route in listOf(Route.Groups,Route.Changes,Route.Correction,Route.Review,Route.Photo)
+                if(!community && b.undoId.isNotEmpty())TextButton(b::undo,enabled=!b.busy && b.uncertain==null){Text("撤销修改")}
                 if(!b.member)TextButton(b::logout){Text("退出")}
-                IconButton(b::refresh,enabled=!b.busy){Icon(Icons.Outlined.Refresh,"刷新",tint=Jade)}
+                if(b.route !in listOf(Route.Groups,Route.Changes,Route.Review))IconButton(b::refresh,enabled=!b.busy){Icon(Icons.Outlined.Refresh,"刷新",tint=Jade)}
             }
             if(b.error.isNotBlank() || b.message.isNotBlank() || b.uncertain!=null){
                 Column(Modifier.fillMaxWidth().background(if(b.error.isBlank())Mint else MaterialTheme.colorScheme.errorContainer)

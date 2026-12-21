@@ -59,7 +59,7 @@ enum class Route(val title:String,val link:String,val locked:Boolean=true,val ne
     Profile("口味档案","profile"), Favorite("收藏","favorite",true,true), Block("避雷","block",true,true),
     Eat("确认吃过","eat",true,true), Manual("手填记餐","manual"), Yesterday("排除昨天","yesterday"),
     History("推荐历史","history"),Feedback("反馈","feedback"),Correction("纠错","correction",true,true),
-    Changes("纠错进度","changes"),Review("审核","review"),Marks("收藏与避雷","marks"),
+    Groups("维护小组","groups"),Changes("纠错进度","changes"),Review("审核","review"),Marks("收藏与避雷","marks"),
     Photo("照片维护","photo",true,true)
 }
 

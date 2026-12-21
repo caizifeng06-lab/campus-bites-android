@@ -27,6 +27,7 @@ fun Content(b:Bites){
         Route.Discover,Route.Detail,Route.Compare->Discovery(b)
         Route.Records,Route.Report,Route.Manual,Route.Eat,Route.Feedback->Journal(b)
         Route.Correction,Route.Changes,Route.Review->Moderation(b)
+        Route.Groups->Groups(b)
         Route.Mine->Account(b)
         Route.History,Route.Marks->CollectionPage(b)
         Route.Favorite,Route.Block->ConfirmMark(b)
@@ -77,6 +78,7 @@ private fun Account(b:Bites){
         AccountLine("反馈来源",Icons.Outlined.Forum){b.go(Route.Feedback)}
         HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
         AccountLine("纠错进度",Icons.AutoMirrored.Outlined.FactCheck){b.go(Route.Changes)}
+        if(info.s("role")=="student")AccountLine("维护小组",Icons.Outlined.Groups){b.go(Route.Groups)}
         if(maintainer && b.f.campus in scope)AccountLine("审核",Icons.AutoMirrored.Outlined.Rule,b.f.campus){b.go(Route.Review)}
         Spacer(Modifier.height(18.dp))
         PhotoContribution(b)

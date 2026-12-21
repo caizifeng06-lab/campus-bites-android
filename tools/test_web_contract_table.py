@@ -107,6 +107,47 @@ class TableTests(unittest.TestCase):
             with self.subTest(status=status),self.assertRaises(ValueError):
                 table.validate(revised)
 
+    def test_recovery_and_maintenance_are_not_management_proxies(self):
+        mandatory=("REGISTER","ME","LEGACY-GET","LEGACY-PUT","LEGACY-DELETE","GROUPS",
+                   "GROUP-CREATE","GROUP-JOIN","GROUP-LEAVE","GROUP-SUBMIT","CHANGE-READ","CHANGE-WITHDRAW")
+        for key in mandatory:
+            self.assertTrue(any(row["编号"]==key for row in self.rows),key)
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                table.validate([row for row in self.rows if row["编号"]!=key])
+            for field,value in (("Web接入","lab 已放行"),("测试命令","python tools/run.py"),
+                                ("故事","US02"),("实测证据","服务实测=其他专项")):
+                rows=deepcopy(self.rows)
+                next(r for r in rows if r["编号"]==key)[field]=value
+                with self.subTest(key=key,field=field),self.assertRaises(ValueError):
+                    table.validate(rows)
+
+    def test_recovery_membership_and_conflict_examples_match_live_schema(self):
+        for key,field,value in (
+            ("LOGIN","expires",1.5),("REGISTER","role","maintainer"),("ME","revision",True),
+            ("LEGACY-PUT","error","ok"),("GROUP-CREATE","group.members",0),
+            ("GROUP-JOIN","group.joined",False),("GROUP-LEAVE","group.joined",True),
+            ("GROUPS","changes.proof","私有证据"),("GROUPS","changes.canWithdraw",True),
+            ("GROUPS","changes.unread",True),("GROUPS","changes.current",{}),
+            ("GROUPS","items.owner","身份"),("GROUP-SUBMIT","groupId","错误"),
+            ("CHANGE-WITHDRAW","result","已采纳"),("CHANGE-READ","unread",True),
+            ("DECIDE","conflictReason",""),("DECIDE","current.priceCents",1100),
+            ("DECIDE","current.revision",True),("DECIDE","current.status","待核实"),
+            ("CHANGES","items.canReview",True),("DETAIL","traceId","另一笔"),
+        ):
+            rows=deepcopy(self.rows)
+            target=next(r for r in rows if r["编号"]==key)
+            sample=json.loads(target["返回样例"])
+            node=sample
+            parts=field.split(".")
+            for part in parts[:-1]:
+                node=node[part]
+                if isinstance(node,list):
+                    node=node[0]
+            node[parts[-1]]=value
+            target["返回样例"]=json.dumps(sample,ensure_ascii=False)
+            with self.subTest(key=key,field=field),self.assertRaises(ValueError):
+                table.validate(rows)
+
     def test_us04_samples_cannot_mix_versions_or_apply_an_unconfirmed_action(self):
         for key,field,value in [
             ("FEEDBACK","result.mealId",""),("FEEDBACK","resource","meals"),

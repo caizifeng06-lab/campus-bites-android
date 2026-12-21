@@ -13,3 +13,10 @@
 - 体验结论：需改进
 - 真人试点：未验证
 - 正式上线：未验证
+
+## Android 与隔离回归
+
+- groups-red.log 的入口和受限链接失败，groups-green.log 修正。group-undo-red.log 复现小组中显示个人撤销，conflict-ui-red.log 缺冲突时的金额。group-undo-green.log 的 Android 71 项与 Lint 通过。加入小组链接后原 21 个受限链接均保留，增加到 22 个。小组与审核页只显示本页刷新。
+- group01 两台手机建立午餐核价组，成员取消后再加入。关联申请后撤回，再次提交后由第三人采纳。group-ack-unread.png 至 group-ack-read.png、group-peer-leave-left.png、group-owner-leave-retained.png 可查读回。公共价 1100 分，目录版本 9。最后在 group-prices-001.mp4 第 5 秒看到减少重复的解释，刚吃过的菜排到前三以外，测试找不到菜。复验改用第二账号验证默认推荐，原账号还要验证近期降权、本餐预算与 10 元原票，暂不签收。
+- 659042208111a3aea9a52a0846606f3be38f187aa5988d3cc40567f3af42a370 的 change01/tests/change-recovery.json 首案，两次双击各只发一个 POST，损坏回执后原号查回。版本由 8 到 9，原票 10 元，比较 11 与 12 元差 1 元。见 accepted-review-outcome.png、accepted-peer-compare.png、accepted-student-original-receipt.png。未送达后查无记录，rejected-submit-retained.png 可见原输入与重新提交提示。其余结果另记。
+- 交接表 76 项，服务专项 29 项，Web 模拟和跨端全部未测。tools/test_web_contract_table.py 13 项、tools/test_group_journey.py 3 项、tools/test_change_recovery_journey.py 7 项通过。

@@ -152,8 +152,8 @@ def check(key,out,ids,dev=False):
             if key=="UI":
                 assert len(screenshots)>=54 and result["matrix"]==9
             if key=="GUEST":
-                assert len(result["restrictedLinks"])==21 and result["staleWrites"]==0
-                assert len({row["target"] for row in result["restrictedLinks"]})==21
+                assert len(result["restrictedLinks"])==22 and result["staleWrites"]==0
+                assert len({row["target"] for row in result["restrictedLinks"]})==22
             if key=="RECORD":
                 assert len(result["cases"])==8
         except Exception:

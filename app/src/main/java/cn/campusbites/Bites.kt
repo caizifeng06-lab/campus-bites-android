@@ -9,6 +9,12 @@ import kotlinx.coroutines.*
 
 val tabs=listOf(Route.Home,Route.Discover,Route.Records,Route.Mine)
 private fun CloudError.messageForUi()=when(code){
+    "group_exists"->"本校区已有同名小组，可以直接加入"
+    "bad_group"->"名称请用 2–12 个汉字，不含联系方式"
+    "group_forbidden"->"请先核对校区和小组成员身份"
+    "duplicate_change"->"有相同申请待审核，请先查看纠错进度"
+    "already_reviewed"->"审核状态已变化，请重查进度"
+    "change_unconfirmed"->"申请结果未确认，请按原编号重试"
     "anonymous"->"公开服务异常，请稍后重试"
     "upgrade"->"需要更新应用才能继续"
     "stale_snapshot"->"云端返回了旧数据，请重试"
@@ -381,6 +387,13 @@ class Bites:ViewModel(){
     fun fetch(path:String,body:J?=null,done:(J)->Unit){
         val key=session?:return
         work({CloudApi.call(path,body,key)},done=done)
+    }
+    fun submitChange(entry:J,decision:J?=null,done:(J)->Unit){
+        val key=session?:return
+        work({resolveChange(entry,decision){path,body->CloudApi.call(path,body,key)}},{failure->
+            val summary=failure.detail.put("item",entry.o("item")).conflictSummary()
+            error=if(failure.status==409 && summary.isNotBlank())"请刷新核对 · $summary" else failure.messageForUi()
+        },done=done)
     }
     fun recordNow(item:J){
         if(busy || completed!=null || chosen?.id()!=item.id())return
