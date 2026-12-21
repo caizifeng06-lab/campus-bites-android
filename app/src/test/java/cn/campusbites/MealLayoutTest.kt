@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 @Config(sdk=[35],qualifiers="zh-rCN-w411dp-h914dp-xxhdpi")
 class MealLayoutTest {
     @get:Rule val ui=createComposeRule()
-    private fun start(){
+    private fun start(width:Int=411,scale:Float=1f){
         val b=Bites()
         b.cfg=obj("flags" to obj("showReasons" to true,"showImages" to true),
             "homeSections" to listOf("条件","首选","备选"),"day" to "2026-12-21")
@@ -24,7 +24,20 @@ class MealLayoutTest {
         fun sample(id:String)=obj("id" to id,"name" to "测试菜$id","place" to "一食堂",
             "stall" to "03 号窗口","priceCents" to if(id=="1")1200 else 1300,"category" to "饭类","reasons" to listOf("偏好清淡","预算内"))
         b.rank=obj("effective" to obj("budget" to 15),"items" to listOf(sample("1"),sample("2")))
-        ui.setContent { MealTheme { Box(Modifier.requiredSize(411.dp,772.dp)){Home(b)} } }
+        ui.setContent {
+            val density=androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density,scale)
+            ){ MealTheme { Box(Modifier.requiredSize(width.dp,772.dp)){Home(b)} } }
+        }
+    }
+    @Test fun largeTypeAvoidsSingleCharacterWrapInSmallHeader(){
+        start(320,2f)
+        ui.onNodeWithText("午餐").assertIsDisplayed()
+        ui.onNodeWithText("15 元").assertIsDisplayed()
+        ui.onNodeWithText("默认预算").assertIsDisplayed()
+        ui.onNodeWithText("调整条件").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        ui.onNodeWithText("就吃这个").performScrollTo().assertIsDisplayed()
     }
     @Test fun immediatelyChooseWithoutAPhotoOrScrolling(){
         start()

@@ -50,17 +50,19 @@ fun Home(b: Bites) {
         if (panel == HomePanel.Filters) FilterEditor(b, close) else ResetMeal(b, close)
         return
     }
-val rows = b.rank.rows()
+    val rows = b.rank.rows()
     val chosen = b.chosen
     val featured = chosen ?: rows.firstOrNull()
     val flags = b.cfg.o("flags")
     BoxWithConstraints(Modifier.fillMaxSize()){
-        val wide = maxWidth >= 560.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale<=1.35f
+        val scale=androidx.compose.ui.platform.LocalDensity.current.fontScale
+        val wide = maxWidth >= 560.dp && scale<=1.35f
+        val largeText = maxWidth.value / scale < 265f
         val height=(maxHeight*0.27f).coerceIn(135.dp,245.dp)
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 18.dp, vertical = 6.dp),
             verticalArrangement=Arrangement.spacedBy(9.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                Text(if(chosen!=null)"这餐选好了" else b.f.period+"吃什么",
+                Text(if(chosen!=null){if(largeText)"已选" else "这餐选好了"} else if(largeText)b.f.period else b.f.period+"吃什么",
                     Modifier.weight(1f).semantics{heading()},style=MaterialTheme.typography.headlineMedium)
                 if(chosen!=null)HomeLink("取消选定",b){b.clearChoice()}
                 else HomeLink(b.f.campus+"校区",b,Icons.Outlined.Place){panel=HomePanel.Filters}
@@ -68,7 +70,7 @@ val rows = b.rank.rows()
             if(BuildConfig.DEBUG)Text("隔离演示 · "+b.f.day+" "+b.f.period+" · 非实际在售",
                 color=Muted,style=MaterialTheme.typography.labelSmall)
             if(chosen==null){
-                Conditions(b){panel=HomePanel.Filters}
+                Conditions(b,largeText){panel=HomePanel.Filters}
                 if(flags.optBoolean("showNotice") && b.cfg.s("announcement").isNotBlank())
                     HomeNotice(b.cfg.s("announcement"))
             }
@@ -105,7 +107,7 @@ val rows = b.rank.rows()
 }
 
 @Composable
-private fun Conditions(b:Bites,edit:()->Unit){
+private fun Conditions(b:Bites,largeText:Boolean,edit:()->Unit){
     val f=b.f
     val effective=b.rank.o("effective")
     val origin=when(effective.s("budgetSource")){
@@ -127,7 +129,9 @@ private fun Conditions(b:Bites,edit:()->Unit){
         .padding(start=12.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
         Column(Modifier.weight(1f).padding(vertical=7.dp)){
             Text("本餐条件",style=MaterialTheme.typography.labelSmall,color=Muted)
-            Text(effective.i("budget").toString()+" 元 · "+origin,style=MaterialTheme.typography.titleSmall)
+            val budget=effective.i("budget").toString()+" 元"
+            Text(if(largeText)budget else "$budget · $origin",style=MaterialTheme.typography.titleSmall)
+            if(largeText)Text(origin,style=MaterialTheme.typography.labelSmall,color=Muted)
         }
         HomeLink("调整条件",b,Icons.Outlined.Tune,action=edit)
     }
