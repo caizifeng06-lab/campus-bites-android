@@ -9,7 +9,9 @@ set "APK=app\build\outputs\apk\debug\app-debug.apk"
 if not exist "%EMU%" goto fail
 "%EMU%" -accel-check || goto reboot
 if /i "%~1"=="--check" exit /b 0
-call gradlew.bat --offline assembleDebug || call gradlew.bat assembleDebug || goto fail
+call gradlew.bat --offline assembleDebug
+if errorlevel 1 call gradlew.bat assembleDebug
+if errorlevel 1 goto fail
 "%ADB%" start-server || goto fail
 "%ADB%" -s emulator-5580 emu avd name 2>nul | findstr /x Campus_API_35 >nul && goto install
 "%ADB%" devices | findstr /b emulator-5580 >nul && goto busy
@@ -34,4 +36,3 @@ if /i "%~1"=="--check" exit /b 1
 echo Unable to launch. See the messages above.
 pause
 exit /b 1
-
