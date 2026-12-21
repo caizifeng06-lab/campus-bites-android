@@ -40,7 +40,7 @@ private fun MealScreen() {
     var budget by rememberSaveable { mutableIntStateOf(15) }
     var light by rememberSaveable { mutableStateOf(false) }
     var avoid by rememberSaveable { mutableStateOf(false) }
-    var excluded by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var excluded by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
     val last = sample.find { it.id == excluded.lastOrNull() }
     val q = Request(budget, light, avoid, excluded.toSet(), last?.stall)
@@ -71,7 +71,7 @@ private fun MealScreen() {
         if (last != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("本餐已跳过 " + last.name, Modifier.weight(1f), fontSize = 14.sp, color = pine)
-                TextButton(onClick = { excluded = ArrayList(excluded.dropLast(1)); chosen = last.id }) { Text("撤销") }
+                TextButton(onClick = { excluded = excluded.dropLast(1); chosen = last.id }) { Text("撤销") }
             }
         }
         Column(Modifier.fillMaxWidth().background(pine, RoundedCornerShape(26.dp)).padding(20.dp),
@@ -107,7 +107,7 @@ private fun MealScreen() {
                 val tag = if (dish.light) "清淡" else "浓味"
                 val ingredient = when (dish.peanut) { true -> "含花生"; false -> "样例标注不含花生"; null -> "花生信息未知" }
                 Text("$tag   ·   $ingredient", fontSize = 13.sp, color = mint)
-                Button(onClick = { excluded = ArrayList(excluded + dish.id); chosen = null },
+                Button(onClick = { excluded = excluded + dish.id; chosen = null },
                     colors = ButtonDefaults.buttonColors(containerColor = orange, contentColor = Color(0xFF33240E)),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text("卖完了，帮我换一道", fontWeight = FontWeight.Bold)
@@ -126,7 +126,7 @@ private fun MealScreen() {
         }
         Text("虚构样例 · 仅演示选餐规则。跳过只影响本餐，不更新窗口库存。实际配料和供应请向窗口核实。",
             color = Color(0xFF57635A), fontSize = 13.sp, lineHeight = 20.sp)
-        TextButton(onClick = { excluded = arrayListOf(); chosen = null; light = false; avoid = false; budget = 15 }) {
+        TextButton(onClick = { excluded = emptyList(); chosen = null; light = false; avoid = false; budget = 15 }) {
             Text("重置本餐")
         }
     }
