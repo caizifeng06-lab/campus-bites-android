@@ -199,14 +199,23 @@ private fun DirectoryPanel(b:Bites,filter:DirectoryFilter,compact:Boolean,load:s
     val title=if(inside)result?.store?.s("place")?:"店内菜单" else "发现"
     var longTitle by remember(title){mutableStateOf(false)}
     Column(Modifier.fillMaxSize().padding(horizontal=16.dp)){
-        Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
-            if(inside)IconButton({d.leave()},Modifier.size(48.dp)){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回发现")}
-            Text(title,Modifier.weight(1f).semantics{heading()},
-                maxLines=2,overflow=TextOverflow.Ellipsis,onTextLayout={longTitle=it.hasVisualOverflow},
-                style=if(compact)MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium)
-            if(!inside)TextButton({expand("校区")},Modifier.heightIn(min=48.dp),enabled=!b.busy){
-                Text(scope.campus+"校区",color=Muted)
-                Icon(Icons.Outlined.ExpandMore,null,Modifier.size(18.dp))
+        val headingStyle=if(compact)MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium
+        val header=Modifier.fillMaxWidth().heightIn(min=48.dp)
+        if(inside){
+            Row(header,verticalAlignment=Alignment.CenterVertically){
+                IconButton({d.leave()},Modifier.size(48.dp)){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回发现")}
+                Text(title,Modifier.weight(1f).semantics{heading()},style=headingStyle,
+                    maxLines=2,overflow=TextOverflow.Ellipsis,onTextLayout={longTitle=it.hasVisualOverflow})
+            }
+        }else{
+            // Measure both at their natural width. Wrap the campus picker, never the two-character heading.
+            FlowRow(header,horizontalArrangement=Arrangement.SpaceBetween,verticalArrangement=Arrangement.Center){
+                Text(title,Modifier.align(Alignment.CenterVertically).padding(end=8.dp)
+                    .width(IntrinsicSize.Max).semantics{heading()},style=headingStyle)
+                TextButton({expand("校区")},Modifier.align(Alignment.CenterVertically).heightIn(min=48.dp),enabled=!b.busy){
+                    Text(scope.campus+"校区",Modifier.weight(1f,fill=false),color=Muted)
+                    Icon(Icons.Outlined.ExpandMore,null,Modifier.size(18.dp))
+                }
             }
         }
         val holder=if(inside)"搜这家店的菜或窗口" else "搜食堂、窗口、商家或菜名"

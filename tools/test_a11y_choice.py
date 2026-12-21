@@ -83,6 +83,37 @@ class ChoiceAccessibilityTest(unittest.TestCase):
         with patch.object(choice,'requests',[post()]):
             return choice.check(page.ui,page.rec,screen,mode)
 
+    def same_stall(self,*,marker=True,extra_in_hero=False):
+        page=Page('demo')
+        original=page.nodes
+        def nodes():
+            rows=original()
+            if page.selected:return rows
+            target=next(n for n in rows if n['text']==page.expected[2])
+            if extra_in_hero:
+                rows.append(dict(target,index=len(rows)))
+            if marker:
+                rows.append(dict(target,text='其他选择',index=len(rows),bounds='[63,2160][650,2250]'))
+            rows.append(dict(target,text='清汤抄手',index=len(rows),bounds='[63,2290][650,2360]'))
+            rows.append(dict(target,index=len(rows),bounds='[63,2390][650,2460]'))
+            return rows
+        page.nodes=nodes
+        return page
+
+    def test_same_stall_must_focus_the_first_meal_not_the_alternative(self):
+        page=self.same_stall()
+        report=self.execute(page)
+        self.assertEqual(report['focus'][2]['bounds'],[63,1000,650,1175])
+        self.assertEqual(page.calls.count('readClick'),2)
+
+    def test_duplicate_or_misfocused_stall_cannot_pass(self):
+        wrong=self.same_stall()
+        wrong.bad[wrong.expected[2]]=dict(bounds='[63,2390][650,2460]')
+        for page in (wrong,self.same_stall(marker=False),self.same_stall(extra_in_hero=True)):
+            with self.assertRaises(AssertionError):
+                self.execute(page)
+            self.assertNotIn('readClick',page.calls)
+
     def test_confirm_cancel_and_restore_both_catalogs(self):
         for mode in ('fixed','demo'):
             with self.subTest(mode=mode):

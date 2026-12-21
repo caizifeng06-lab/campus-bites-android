@@ -21,6 +21,21 @@ BADGE = '隔离演示 · 2026-12-21 午餐 · 非实际在售'
 SELECT = '/v2/selection'
 
 
+def primary_location(nodes,labels):
+    # A different meal can come from the same stall. Only accept that duplicate
+    # after the alternatives heading and verify which exact node gets focus.
+    matches=[n for n in nodes if labels[2] in (n['text'],n['content-desc'])]
+    if len(matches)>1:
+        headings=[n for n in nodes if n['text']=='其他选择']
+        choices=[n for n in nodes if CHOOSE in (n['text'],n['content-desc'])]
+        assert len(headings)==len(choices)==1 and choices[0]['index']<headings[0]['index']
+        boundary=headings[0]['index']
+        assert all(bounds(n)[1]>=bounds(headings[0])[3] for n in matches if n['index']>boundary)
+        matches=[n for n in matches if n['index']<boundary]
+    assert len(matches)==1, 'ambiguous or missing primary location'
+    return matches[0]
+
+
 def home(nodes,labels):
     visible = {n['text'] for n in nodes}
     assert {BADGE,'本餐条件','15 元 · 默认预算'} <= visible, 'not the isolated default lunch'
@@ -29,6 +44,8 @@ def home(nodes,labels):
     order = []
     for label in labels:
         rows = [n for n in nodes if label in (n['text'],n['content-desc'])]
+        if label==labels[2]:
+            rows=[primary_location(nodes,labels)]
         assert len(rows)==1 and rows[0]['enabled']=='true', 'ambiguous or missing meal information'
         order.append(rows[0]['index'])
     assert order==sorted(set(order)), 'meal information out of accessibility tree order'
@@ -63,6 +80,9 @@ def check(ui,rec,screen,mode):
         assert state['source'] in ('text','content-desc') and state['owner'] in ('self','parent')
         x,y,r,b = bounds(state)
         assert left<=x<r<=right and top<=y<b<=bottom, 'offscreen accessibility focus at '+stage
+        if stage=='location':
+            actual=primary_location(ui.nodes(),labels)
+            assert actual['index']==first[2] and bounds(actual)==(x,y,r,b), 'wrong meal location focused'
         if button:
             assert state['clickable'] is True and state['action'] is True, 'no ACTION_CLICK at '+stage
             assert min(r-x,b-y)>=48*screen.dpi/160-1, 'clipped action at '+stage

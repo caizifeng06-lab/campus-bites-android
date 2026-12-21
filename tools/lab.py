@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import hashlib
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 from socketserver import ThreadingMixIn
@@ -103,7 +104,24 @@ def https(app, cert, port=0):
 def adb(serial,*args,timeout=45,check=True,raw=False):
     if serial not in ['emulator-5582','emulator-5584']:
         raise Blocked('unmanaged device')
-    result = sp.run(['adb','-s',serial,*args],timeout=timeout,stdout=sp.PIPE,stderr=sp.PIPE,check=check)
+    # A fresh Android 15 radio service can exit 20 after boot_completed.
+    # Never retry gestures, app operations or writes to the sandbox.
+    radio_off = args==('shell','svc','data','disable')
+    owner = avd_name(serial) if radio_off else None
+    if radio_off and not re.fullmatch(r'CB050_'+serial[9:]+'_[a-f0-9]{8}',owner):
+        raise Blocked('radio command requires the temporary device owner')
+    for attempt in range(3):
+        if attempt:
+            time.sleep(attempt)
+            if avd_name(serial)!=owner:
+                raise Blocked('device changed during radio shutdown')
+        try:
+            result = sp.run(['adb','-s',serial,*args],timeout=timeout,stdout=sp.PIPE,stderr=sp.PIPE,
+                            check=check or radio_off)
+            break
+        except sp.CalledProcessError as failure:
+            if not radio_off or failure.returncode!=20 or attempt==2:
+                raise
     return result.stdout if raw else result.stdout.decode('utf-8',errors='replace').strip()
 
 
