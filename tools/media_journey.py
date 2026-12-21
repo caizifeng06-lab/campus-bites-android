@@ -392,7 +392,7 @@ def guest_return(ui,rec,uploads):
     rec.shot('return')
 
 
-def journey(a,b,api,clock,out,uploads,finished):
+def journey(a,b,api,clock,out,uploads,finished,proxy):
     def record(ui,name):
         print('US30',name,flush=True)
         return Recording(ui.serial,out,name,ui=ui)
@@ -454,6 +454,7 @@ def journey(a,b,api,clock,out,uploads,finished):
                 refresh_detail(a,rec,'removed',False)
             finished.append('report_upheld')
         if scenario=='expiry':
+            from idle_expiry import idle_expiry
             with record(a,'availability') as rec:
                 api.show(False)
                 api.gone(photo,version,irreversible=False)
@@ -462,9 +463,12 @@ def journey(a,b,api,clock,out,uploads,finished):
                 assert api.approved()['url']==photo['url']
                 refresh_detail(a,rec,'policy-on',True)
                 version=api.page()
+                idle_expiry(a,b,api,clock,proxy,photo,out,rec,record,login_as)
                 clock.return_value=photo['validUntil']
                 api.gone(photo,version)
+                idx=len(requests)  # Intentional API 404 probes are complete.
                 refresh_detail(a,rec,'expired',False)
+                assert not any(e['path'].startswith('/v2/media/'+api.uid+'/') for e in requests[idx:])
             finished.extend(['policy_off_on','expired'])
 
 
@@ -497,7 +501,7 @@ def run(out):
             install_card(ids[0])
             with UI(ids[0],out/'screens') as a,UI(ids[1],out/'screens') as b:
                 report['installedSha256']=installed_hashes(digest,a,b)
-                journey(a,b,api,clock,out,uploads,finished)
+                journey(a,b,api,clock,out,uploads,finished,proxy)
                 installed_hashes(digest,a,b)
             report['complete']=True
         finally:

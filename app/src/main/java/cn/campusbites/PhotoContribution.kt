@@ -85,7 +85,15 @@ internal fun photoRequest(
         reason.trim().length !in 1..160)return null
     val body=obj("id" to id,"offer" to item.id(),"base" to version,"revision" to item.i("revision"),
         "operation" to if(report)"report" else "submit","reason" to reason.trim())
-    if(report)return body.takeIf{item.o("media").s("url").startsWith("/v2/media/"+item.id()+"/")}
+    if(report){
+        val media=item.o("media")
+        if(media.has("status") && media.s("status")!="approved")return null
+        if(!media.isNull("validUntil")){
+            val end=media.opt("validUntil")
+            if((end !is Int && end !is Long) || now<=0 || media.optLong("validUntil")<=now)return null
+        }
+        return body.takeIf{media.s("url").startsWith("/v2/media/"+item.id()+"/")}
+    }
     if(!consent || author.trim().length !in 1..32 || author.any{it=='<' || it=='>'} || image==null || image.jpeg.isEmpty() ||
         image.jpeg.size+(image.thumb?.size?:0)>MAX_BYTES)return null
     val captured=runCatching{LocalDate.parse(date.trim()).atStartOfDay().toEpochSecond(localZone)}.getOrNull()
@@ -136,7 +144,8 @@ fun PhotoContribution(b:Bites,offer:J?=null){
             offer==null -> if(b.member) PhotoQueue(b) else Unit
             b.route==Route.Photo && b.member -> PhotoForm(b,offer)
             else -> TextButton({b.go(Route.Photo,offer)},enabled=!b.busy){
-                Text(if(offer.isNull("media"))"补充实拍" else "补充实拍或举报错图")
+                val photo=offer.authorizedPhoto(photoTime(offer.optJSONObject("media")))
+                Text(if(photo==null)"补充实拍" else "补充实拍或举报错图")
             }
         }
     }
@@ -175,7 +184,16 @@ private fun PhotoForm(b:Bites,item:J){
     }
     val busy=b.busy || preparing
     val version=b.cfg.optLong("media_version",-1)
-    val now=b.cfg.optLong("server_time")
+    val grantTime=photoTime(item.optJSONObject("media"))
+    val reportable=item.authorizedPhoto(grantTime)!=null
+    val now=if(report)grantTime else b.cfg.optLong("server_time")
+    if(report && !reportable){
+        // Never convert a report into an upload or carry its text over to a different photo.
+        LaunchedEffect(Unit){confirm=false}
+        Text("当前图片已失效，无法继续举报。",style=MaterialTheme.typography.bodyMedium)
+        Secondary("返回菜品",enabled=!busy){b.back()}
+        return
+    }
     val request=remember(report,image,reason,author,date,version,now,item){UUID.randomUUID().toString()}
     val body=remember(request,consent){
         photoRequest(request,item,version,now,reason,report,image,author,date,consent)
@@ -183,7 +201,7 @@ private fun PhotoForm(b:Bites,item:J){
     PhotoEditor(if(report)"核对举报" else "核对投稿",!busy && body!=null,!b.busy,{confirm=true},b::back){
         Text(if(report)"举报错图" else "补充实拍",style=MaterialTheme.typography.headlineMedium)
         Text(item.photoTarget(),style=MaterialTheme.typography.titleMedium)
-        if(!item.isNull("media")){
+        if(reportable){
             TextButton({report=!report;image=null;notice=""},enabled=!busy){
                 Text(if(report)"改为补充实拍" else "举报当前照片")
             }

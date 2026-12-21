@@ -319,7 +319,8 @@ private fun Estimate(trial:J) {
         val result = trial.o(key)
         return result.rows().firstOrNull()?.s("name") ?: result.s("message").ifBlank { "暂无符合条件的菜" }
     }
-    Column(Modifier.fillMaxWidth().background(Mint,corners).padding(14.dp), verticalArrangement = gap) {
+    Column(Modifier.fillMaxWidth().background(Mint,corners).padding(horizontal=14.dp,vertical=10.dp),
+        verticalArrangement=Arrangement.spacedBy(6.dp)) {
         Text("云端试算 · 尚未保存",color = Jade,style = MaterialTheme.typography.titleMedium)
         Text("当前首选 · "+first("before"))
         trial.o("before").rows().firstOrNull()?.strings("reasons")?.firstOrNull()?.let{Caption(it)}
@@ -407,7 +408,7 @@ private fun Editor(b:Bites, offer:J?, previous:J?, scroll:ScrollState) {
 
     val estimate = trial
     LaunchedEffect(estimate!=null){ scroll.scrollTo(0) }
-    if(estimate==null) {
+    if(estimate==null) return JournalPage(scroll) {
         Heading(when { editing -> "编辑记录";manual -> "手填记餐";else -> "确认吃过" })
         if(manual) {
             JournalInput("菜名",name,enabled) { name=it;if(it.isEmpty())pasted=false }
@@ -454,25 +455,44 @@ private fun Editor(b:Bites, offer:J?, previous:J?, scroll:ScrollState) {
         if(manual) Primary("预览就餐记录",Modifier.fillMaxWidth(),enabled) { preview(keep) }
         else TextButton({preview(keep)},enabled=enabled){Text("预览就餐记录")}
         if (editing) Caption("保存后将重新计算报表与推荐。")
-        return
     }
     BackHandler(enabled=enabled){trial=null}
-    Heading("核对这餐")
     val receipt=J((offer ?: old).toString())
     if (offer!=null) receipt.put("day",day).put("period",period).put("source","推荐")
     data.keys().forEach { key -> if (key!="context") receipt.put(key,data.get(key)) }
-    Receipt(receipt,true)
-    if (fresh && b.f.exclude.isNotEmpty()) {
-        Text("临时避开 · "+b.f.exclude.joinToString("、"),style=MaterialTheme.typography.titleMedium)
-        Options(listOf("继续避开","仅本餐避开"),if(keep) "继续避开" else "仅本餐避开",enabled){
-            preview(it=="继续避开",estimate.has("before"))
+    Column(Modifier.fillMaxSize().imePadding()){
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)
+            .padding(horizontal=18.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Heading("核对这餐")
+            Receipt(receipt,true)
+            if (fresh && b.f.exclude.isNotEmpty()) {
+                Text("临时避开 · "+b.f.exclude.joinToString("、"),style=MaterialTheme.typography.titleMedium)
+                Options(listOf("继续避开","仅本餐避开"),if(keep) "继续避开" else "仅本餐避开",enabled){
+                    preview(it=="继续避开",estimate.has("before"))
+                }
+                Caption("只调整本次使用的临时条件，不改变长期忌口。")
+            }
+            if (estimate.has("before")) Estimate(estimate)
+            else Caption(if(manual)"尚未写入。手填记录不会清空选定的菜和本餐条件。" else "尚未保存，反馈仅自己可见。")
         }
-        Caption("只调整本次使用的临时条件，不改变长期忌口。")
+        HorizontalDivider()
+        // Allow independent scrolling if a keyboard or accessibility setting constrains the action bar.
+        Row(Modifier.fillMaxWidth().heightIn(max=96.dp).verticalScroll(rememberScrollState())
+            .padding(horizontal=18.dp,vertical=8.dp),
+            horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
+            MealAction("继续修改",Modifier.weight(1f),enabled,primary=false,enlarged=true){ trial=null }
+            MealAction("确认保存",Modifier.weight(1f),enabled,primary=true,enlarged=true){commit()}
+        }
     }
-    if (estimate.has("before")) Estimate(estimate)
-    else Caption(if(manual)"尚未写入。手填记录不会清空选定的菜和本餐条件。" else "尚未保存，反馈仅自己可见。")
-    Primary("确认保存",Modifier.fillMaxWidth(),enabled){commit()}
-    Secondary("继续修改",Modifier.fillMaxWidth(),enabled){ trial=null }
+}
+
+@Composable
+private fun JournalPage(scroll:ScrollState,content:@Composable ColumnScope.()->Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal=18.dp,vertical=14.dp),
+        verticalArrangement=gap){
+        content()
+        Spacer(Modifier.height(16.dp))
+    }
 }
 
 @Composable
@@ -491,18 +511,18 @@ fun Journal(b:Bites) {
     key(b.route,selected,editing,b.target.id,b.me.i("revision")){
         val scroll=remember{ScrollState(0)}
         val open:(String)->Unit={selected=it}
-        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal=18.dp,vertical=14.dp),
-            verticalArrangement=gap) {
-            when {
-                b.route==Route.Manual -> Editor(b,null,null,scroll)
-                b.route==Route.Eat -> b.target.item?.let { Editor(b,it,null,scroll) }
-                row!=null && editing -> Editor(b,null,row,scroll)
-                row!=null -> ReviewRow(b,row,{editing=true},::close)
-                b.route==Route.Report -> Report(b,filter,open)
-                b.route==Route.Feedback -> FeedbackLog(b,open)
-                else -> Timeline(b,date,{date=it},open)
+        when {
+            b.route==Route.Manual -> Editor(b,null,null,scroll)
+            b.route==Route.Eat -> b.target.item?.let { Editor(b,it,null,scroll) }
+            row!=null && editing -> Editor(b,null,row,scroll)
+            else -> JournalPage(scroll){
+                when {
+                    row!=null -> ReviewRow(b,row,{editing=true},::close)
+                    b.route==Route.Report -> Report(b,filter,open)
+                    b.route==Route.Feedback -> FeedbackLog(b,open)
+                    else -> Timeline(b,date,{date=it},open)
+                }
             }
-            Spacer(Modifier.height(16.dp))
         }
     }
 }

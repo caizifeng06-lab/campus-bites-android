@@ -131,3 +131,16 @@ Python 端维护共享会话、目录、媒体、权限、审核、迁移、审�
 运行 `python tools/web_contract_table.py` 核对全部映射，`python tools/web_contract_table.py --id PRICE` 查看单行，`python tools/test_web_contract_table.py -v` 验证漏项与误报拦截。以上只检查表格，不执行 HTTP。CSV 的测试命令区分现有邻近回归与提案核对。未实现路由的服务契约用例仍需由对应级别补齐。
 
 每轮保留上一版记录和失败证据，按实际受测提交更新对应行，逐项记录成功、空数据、拒绝、冲突、超时、限流和服务异常。三个实测栏分别使用 NOT_RUN、FAIL、BLOCKED 或 PASS。已执行时在实测证据栏分开写“服务实测=相对证据路径”“Web模拟=相对证据路径”“跨端实测=相对证据路径”。模拟、单端测试与真实联合操作不得互相顶替。证据只留脱敏索引，禁止提交令牌、认证材料、个人记录、原始数据库和设备隐私截图。
+
+## P0 R02
+
+冻结服务 `ee82524`。本轮改动和验收记录见[分级复测](../reviews/P0-R02.md)。Web 端以 `ae2d083` 为对照，页面开发由协作者负责。本轮只做 P0 共享接口和 Android，网页模拟、浏览器同库联测均未执行。下列命令在仓库根目录运行，仅使用临时数据库或本机回环。
+
+| 影响范围 | 本轮变化 | 证据与使用条件 |
+| --- | --- | --- |
+| OFFER、SELECT、COMPARE、DIRECTORY、MEALS | 同一秒内核价与配置回退曾把 60 秒有效期延长至 10800 秒。修复 `c14c09a` 后，原报价到期后不可选、不可比较差额、不可记餐。重新核价不续期旧配料 | [#1](https://github.com/caizifeng06-lab/campus-bites-android/issues/1#issuecomment-7926686006)。`python -m unittest discover -s server -p test_supply_boundaries.py -v` 修前 7 项中 5 项失败，修后全过。报价过期且目录版本已经重读时，记餐返回 409 和 no_longer_eligible，旧请求版本返回 409 和 changed，不写账本或成功回执 |
+| PRICE、DECIDE、SOLD | 申请时不新增参数。采纳时服务记录核实所在版本，配料独立，售罄仍按餐次。旧记录只读兼容 | `tests/offer-boundaries-green.log`、`tests/ttl-scan-green.log`、`tests/server-deadline.log`。同秒重新核实有效，已取消的未来预约不生效。审核端无须推算剩余时长，直接按详情时间戳和状态显示 |
+| MEDIA、REPORT | 路由和字段不变。Android 必须检查整数版本和图像尺寸，授权有效期为整数秒。到期自动刷新受阻期间停止展示和举报，不能将原举报转换为上传 | [#45](https://github.com/caizifeng06-lab/campus-bites-android/issues/45#issuecomment-7926895156)。`gradlew.bat --offline testDebugUnitTest --tests "*PhotoExpiryTest" --tests "*PhotoContributionTest"`。错误类型与静置过期均有离线复现，实装延迟响应待验 |
+| PLACE-RATE、OFFER-RATE 及各自撤回 | [#60](https://github.com/caizifeng06-lab/campus-bites-android/issues/60#issuecomment-7926810805)。Android `784ad7b` 收到 409 changed 后锁住旧稿。必须成功重读有效首页，翻页结果或读取失败都不能放行 | `gradlew.bat --offline testDebugUnitTest --tests "*OfferReviewTest"`。冲突与未知结果分开，网络中断可保留原请求重试。复测记录 `tests/android-joined.log`。Web 不可代理个人评价 |
+
+`python tools/test_handoff_tls.py -v` 和 `python tools/web_contract_table.py` 分别验证 HTTPS 调用与文档映射。冻结版服务 265 项通过，边界修复后 272 项通过。交接表中的服务 PASS 仅限逐行所列专项，未覆盖的故障类型和同库联测仍按原列追踪。

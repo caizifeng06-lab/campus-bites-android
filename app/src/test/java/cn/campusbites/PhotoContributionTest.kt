@@ -58,6 +58,19 @@ class PhotoContributionTest {
         assertEquals(now+365L*86400,photo.getLong("validUntil"))
     }
 
+    @Test fun reportRejectedAtExpiryBeforeAnyWrite() {
+        val media=obj("url" to "/v2/media/"+item.id()+"/1/test","validUntil" to now)
+        item.put("media",media)
+        fun submit()=photoRequest(request,item,7,now,"照片不符",true,null,"","",false)
+        assertNull(submit())
+        media.put("validUntil",now+1L)
+        assertNotNull(submit())
+        media.put("validUntil",(now+1L).toString())
+        assertNull(submit())
+        media.put("validUntil",now+1L).put("status","withdrawn")
+        assertNull(submit())
+    }
+
     @Test fun reportNeverSendsEarlierDraftOrUnboundTarget(){
         fun report()=photoRequest(request,item,7,now,"照片不符",true,pic,"作者",day,true)
         assertNull(report())

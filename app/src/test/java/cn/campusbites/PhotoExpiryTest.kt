@@ -18,6 +18,24 @@ class PhotoExpiryTest {
     @get:Rule val ui = createComposeRule()
     @After fun cleanup() = CloudApi.clear()
 
+    @Test fun expiredReferenceCannotOfferAReportWhileRefreshIsDelayed() {
+        val hash="b".repeat(64)
+        val grant=obj("url" to "/v2/media/test/1/$hash", "offerId" to "test",
+            "sha256" to hash, "revision" to 1, "width" to 40, "height" to 30,
+            "status" to "approved", "author" to "演练", "kind" to "同款参考",
+            "source" to "https://example.org/test", "terms" to "https://example.org/terms",
+            "license" to "CC0", "validUntil" to 1003)
+        val offer = obj("id" to "test","media" to grant)
+        val vm=Bites()
+        ui.setContent {
+            CompositionLocalProvider(LocalServerTime provides 1000L) { MealTheme { PhotoContribution(vm,offer) } }
+        }
+        ui.onNodeWithText("补充实拍或举报错图").assertIsDisplayed()
+        ui.mainClock.advanceTimeBy(3500)
+        ui.onNodeWithText("补充实拍或举报错图").assertDoesNotExist()
+        ui.onNodeWithText("补充实拍").assertIsDisplayed()
+    }
+
     @Test fun visiblePhotoExpiresWithoutRefreshOrAnotherRequest() {
         val hash = "a".repeat(64)
         val grant = obj("url" to "/v2/media/test/1/$hash", "offerId" to "test",
