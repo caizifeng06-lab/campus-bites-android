@@ -22,6 +22,39 @@ import server
 
 
 class DemoTests(unittest.TestCase):
+    def test_wrong_name_or_changed_file_cannot_supply_an_hd_photo(self):
+        with self.assertRaises(ValueError):
+            demo.wide_photo('ref_wontons','牛肉炒河粉')
+        with patch.object(Path,'read_bytes',return_value=b'broken'),self.assertRaises(ValueError):
+            demo.wide_photo('ref_wontons','清汤抄手')
+
+    def test_hero_resolution_thumb_fallback_and_revoke(self):
+        with demo.database('demo') as (db,clock), closing(server.connect(db)) as conn:
+            rows=ranking.select(conn,None,demo.NOON_SCOPE)['items']
+            self.assertEqual([r['name'] for r in rows],['牛肉炒河粉','清汤抄手','西红柿炒蛋'])
+            for row in rows:
+                photo=row['media']
+                self.assertEqual(photo['width'],1920)
+                self.assertEqual(len(photo['variants']),2)
+                thumb=photo['variants'][1]
+                self.assertIn(thumb['width'],(450,500))
+                with patch.object(review,'requests',[dict(method='GET',path=thumb['url'],status=200)]):
+                    self.assertEqual(review.media_requests([row]),[200])
+                    self.assertEqual(review.media_widths([row]),[[thumb['width']]])
+                with patch.object(review,'requests',[dict(method='GET',path=thumb['url'],status=200),
+                                                    dict(method='GET',path=photo['url'],status=404)]):
+                    self.assertEqual(review.media_requests([row]),[404])
+                for item in photo['variants']:
+                    mime,data=media.fetch(conn,item['url'],public=True)
+                    self.assertEqual(mime,'image/jpeg')
+                    self.assertEqual(hashlib.sha256(data).hexdigest(),item['sha256'])
+                with conn:
+                    conn.execute('BEGIN IMMEDIATE')
+                    media.change(conn,'demoaudit',row['id'],None,media.version(conn),'隔离撤图')
+                for item in photo['variants']:
+                    with self.assertRaises(store.Problem):
+                        media.fetch(conn,item['url'],public=True)
+
     def test_https_guest_media_and_permissions(self):
         with TemporaryDirectory() as temp:
             cert = create_tls(Path(temp))

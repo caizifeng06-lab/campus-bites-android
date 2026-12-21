@@ -43,8 +43,22 @@ python tools/demo_catalog.py --catalog history
 
 每次 --smoke 可用 --evidence 指定工作树外未创建的目录，默认新建临时目录并打印位置。检查 tests/launch.json 中 APK 摘要、数据范围与按名次排列的媒体 HTTP 状态，再对照 tests/launch-device.json、screens/ 原始 PNG 与 video/ 分段录像。主屏为 1440×3200、560 dpi、字号 1.0，录像为 720×1600。检查首图及首个备选的请求、署名和原始画面是否相符。首屏截图与滚动后的截图分开统计，手工记录可见数、实际显示数、错配数及失败数。入口冒烟不覆盖正式验收轮次。
 
+## US10 选餐、回看与试点
+
+在仓库外指定新的私有证据目录。先检查硬件加速，再逐条串行操作，等待前一组设备关闭后再开下一组。下面的启动检查会在缺少合格候选时构建调试包。旅程与启动检查必须使用同一开发证书和调试包。
+
+~~~powershell
+python tools/review.py --check
+python tools/review.py --smoke --catalog demo --evidence "$rounds/launch"
+python tools/pilot_journey.py "$rounds/pilot"
+python tools/test_pilot_journey.py -v
+python tools/test_demo_catalog.py -v
+~~~
+
+打开 tests/pilot.json。先看 status 和 stage，再查实测请求宽度、首屏几何、选定与记餐点击、游客写入数、恢复后的原餐及下一道菜。对照 screens 和 video。记录截图里的文字与实际图片，HTTP 请求成功不代表图片已渲染。见[现场演练与空表](field.md)及[开发复测](../reviews/development-pilot.md)。
+
 ## 接入真实 APK 旅程
 
 [client_lab.sandbox](../../tools/client_lab.py) 默认仍使用 fixed。调用前按验收构建脚本生成同一张开发证书并构建本次 APK。在新建的隔离设备中安装，调用 sandbox(ids, catalog="demo") 后才启动应用。上下文返回临时数据库路径、回环地址、故障注入代理和时钟。多账号联调时让两台临时设备共享同一个上下文。不要在同一进程并发修改测试时钟。
 
-[演示种子](../../tools/demo_catalog.py)仅在工具端创建。沿用[旧图迁移规则](../050/media.md)，先把固定历史快照迁入单独的参考库，再只读校验原供给的校区、店、窗口、名称、规格与指定的素材编号。历史未写规格的单品仅按单份处理。每个演示条目单独指定参考图，演示窗口不代表真实档口。源证据不唯一、缺少署名或素材不符会中止导入。不从关键词猜图，同名、大份、换窗均不会自动复用图片。原图摘要、作者、来源和许可保留，演示库的每次图片绑定可查历史供给编号。参考图来自旧缩略图，原生宽度 450 或 500 像素，不宣称高清。餐厅验证与真实图片补拍需另行留证。
+[演示种子](../../tools/demo_catalog.py)仅在工具端创建。沿用[旧图迁移规则](../050/media.md)，先把固定历史快照迁入单独的参考库，再只读校验原供给的校区、店、窗口、名称、规格与指定的素材编号。历史未写规格的单品仅按单份处理。每个演示条目单独指定参考图，演示窗口不代表真实档口。源证据不唯一、缺少署名或素材不符会中止导入。不从关键词猜图，同名、大份、换窗均不会自动复用图片。原图摘要、作者、来源和许可保留，演示库的每次图片绑定可查历史供给编号。牛肉炒河粉、清汤抄手、西红柿炒蛋的首图已补入[同一作品的高清尺寸及署名](../../tools/demo-media/README.md)，保留原缩略尺寸，其他旧图原生宽度 450 或 500 像素。用 launch.json 中 servedWidthsByRank 区分终端实际请求和服务器可用尺寸。餐厅验证与真实图片补拍需另行留证。

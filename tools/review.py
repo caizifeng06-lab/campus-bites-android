@@ -45,8 +45,19 @@ def current_candidate(folder):
 
 def media_requests(rows):
     """Status only. Never serialize the request list or authentication data."""
-    status={r['path']:r['status'] for r in requests if r['method']=='GET'}
-    return [status.get(r['media']['url']) if r.get('media') else None for r in rows]
+    def outcome(photo):
+        if not photo:
+            return None
+        paths={photo['url']} | {v['url'] for v in photo.get('variants',[])}
+        codes=[r['status'] for r in requests if r['method']=='GET' and r['path'] in paths]
+        return next((code for code in codes if code!=200),200 if codes else None)
+    return [outcome(r.get('media')) for r in rows]
+
+
+def media_widths(rows):
+    served={r['path'] for r in requests if r['method']=='GET' and r['status']==200}
+    return [sorted({v['width'] for v in row['media']['variants'] if v['url'] in served})
+            if row.get('media') else [] for row in rows]
 
 
 def require_demo_media(rows,status):
@@ -94,6 +105,8 @@ def smoke(serial,db,catalog,out,candidate):
                     ui.wait(rows[1]['name'],15)
                     ui.wait(rows[1]['media']['author'],15)
                     require_demo_media(rows,media_requests(rows))
+                    if media_widths(rows)[0]!=[1920] or max(media_widths(rows)[1])>500:
+                        raise RuntimeError('unexpected hero or thumbnail width on primary display')
                 rec.shot('guest')
                 report['entry']='SMOKE_ONLY'
             except Exception:
@@ -101,6 +114,7 @@ def smoke(serial,db,catalog,out,candidate):
                 raise
     finally:
         report['mediaHttpStatusByRank']=media_requests(rows)
+        report['servedWidthsByRank']=media_widths(rows)
         save(out/'tests/launch.json',report)
     print('Entry smoke complete. Inspect the original PNGs and video before judging the UI.')
 

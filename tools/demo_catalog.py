@@ -5,6 +5,7 @@ Run with --catalog demo|fixed|history. No path, remote URL or credential inputs.
 import argparse
 from contextlib import contextmanager, closing
 from dataclasses import dataclass
+import hashlib
 import json
 from pathlib import Path
 import secrets
@@ -12,6 +13,7 @@ import tempfile
 from unittest.mock import patch
 from uuid import uuid4
 
+from import_media import dimensions
 import migrate
 import catalog_store as store
 import media
@@ -113,6 +115,26 @@ def reference(source,campus,place,name,spec,asset):
     return matches[0]
 
 
+# Exact Commons renditions of the same three approved images. These are
+# transport sizes of existing assets, not new bindings or first-party photos.
+WIDE = {
+    'ref_2_9': ('牛肉炒河粉','c9b5e4321d737708dae1dd1aa61271d8c994f660ba20d3c2264083ed3ae25b02'),
+    'ref_wontons': ('清汤抄手','7d884f04fee4d3cf35d83d6b74544cbeec2a6cd3add68ff37c18be4298f9b6a1'),
+    'ref_9_0': ('西红柿炒蛋','46602b174e2db67fb7fc06cd03d40e83d1046653b60df55391afb0345f214e32'),
+}
+
+
+def wide_photo(asset,name):
+    expected,digest=WIDE[asset]
+    data=(Path(__file__).with_name("demo-media")/(asset+"-1920.jpg")).read_bytes()
+    if name!=expected or hashlib.sha256(data).hexdigest()!=digest:
+        raise ValueError("wrong reference photo")
+    mime,w,h=dimensions(data)
+    if mime!="image/jpeg" or w!=1920 or h not in (1439,1440):
+        raise ValueError("wrong reference size")
+    return digest,mime,w,h,data
+
+
 def _photo(conn,source,dish):
     row = reference(source,dish.campus,dish.place,dish.name,dish.spec,dish.asset)
     photo = row['media']
@@ -120,7 +142,14 @@ def _photo(conn,source,dish):
     conn.execute('INSERT INTO media_blobs VALUES (?,?,?,?,?)',
                  (photo['sha256'],mime,photo['width'],photo['height'],data))
     asset = source.execute('SELECT * FROM media_assets WHERE asset=?',(dish.asset,)).fetchone()
-    conn.execute('INSERT INTO media_assets VALUES (?,?,?,?,?,?,?,?,?,?)',tuple(asset))
+    record=tuple(asset)
+    if dish.asset in WIDE:
+        large=wide_photo(dish.asset,dish.name)
+        conn.execute('INSERT INTO media_blobs VALUES (?,?,?,?,?)',large)
+        record=(dish.asset,large[0],*record[2:])
+    conn.execute('INSERT INTO media_assets VALUES (?,?,?,?,?,?,?,?,?,?)',record)
+    if dish.asset in WIDE:
+        conn.execute('INSERT INTO media_variants VALUES (?,?)',(dish.asset,photo['sha256']))
     media.change(conn,'demoaudit',dish.uid,dish.asset,media.version(conn),
                  '合成演示 · 同款参考 · 旧供给 '+row['id'])
 
