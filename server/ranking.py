@@ -126,6 +126,8 @@ def _yesterday(row, signals):
 def _unavailable(row, meta):
     if row["kind"] != "校内":
         return "仅供参考"
+    if row.get("supplyIssue") == "missing_price":
+        return "缺价"
     if row["status"] != "供应":
         return row["status"]
     if (row["period"] != meta["period"] or row["checked"] != meta["day"] or

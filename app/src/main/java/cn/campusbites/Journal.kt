@@ -89,9 +89,15 @@ private fun Receipts(rows: List<J>, open: (String) -> Unit) {
         Text("还没有符合条件的就餐记录。",Modifier.fillMaxWidth().background(Mint, corners).padding(16.dp))
     }
     for (row in rows) {
-        Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(corners)
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(corners)
             .clickable(role = Role.Button, onClickLabel = "查看记录") { open(row.id()) }
-            .padding(horizontal = 4.dp, vertical = 8.dp)) {
+            .padding(horizontal = 4.dp, vertical = 8.dp),verticalAlignment=Alignment.CenterVertically) {
+            val picture=row.optJSONObject("media")
+            if(row.s("offer").isNotBlank() && picture?.s("offerId")==row.s("offer") &&
+                CloudApi.photoRef(picture,now=LocalServerTime.current)!=null){
+                CloudPhoto(picture,Modifier.size(76.dp))
+                Spacer(Modifier.width(12.dp))
+            }
             Receipt(row)
         }
         HorizontalDivider()

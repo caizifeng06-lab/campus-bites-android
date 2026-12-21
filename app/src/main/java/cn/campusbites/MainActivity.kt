@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity(){
                                 Gate.Welcome->Welcome({state.auth()},{state.auth(true)},state::guest,state.signout)
                                 Gate.Login,Gate.Register->AuthPage(state.gate==Gate.Register,state.pending?.route?.title.orEmpty(),
                                     state.busy,state.error,state::cancel,{state.auth(state.gate!=Gate.Register)},state::submit)
-                                Gate.App->AppRoot(state)
+                                Gate.App->CompositionLocalProvider(LocalServerTime provides state.cfg.optLong("server_time")){AppRoot(state)}
                             }
                         }
                     }
@@ -106,7 +106,7 @@ fun AppRoot(b:Bites){
     }
     LaunchedEffect(b.cfg,b.menu){
         val snapshot=b.cfg
-        val delay=refreshAfter(snapshot,b.rank.rows()+b.menu)
+        val delay=refreshAfter(snapshot,b.rank.rows()+b.menu+b.me.rows("meals")+listOfNotNull(b.target.item,b.chosen))
         kotlinx.coroutines.delay(delay*1000L)
         while(b.busy)kotlinx.coroutines.delay(250)
         if(snapshot===b.cfg && b.gate==Gate.App) b.refresh()

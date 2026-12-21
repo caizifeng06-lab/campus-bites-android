@@ -38,7 +38,7 @@ fun checkOffer(x:J,f:MealScope,active:Boolean){
         x.s("campus")!=f.campus || x.s("source").isBlank() || x.s("kind").isBlank() ||
         x.s("status").isBlank() || x.opt("revision") !is Number || x.i("revision")<0 ||
         !x.has("priceCents") || (!x.isNull("priceCents") && (x.opt("priceCents") !is Int || x.i("priceCents")<0)) ||
-        (active && (x.s("checked")!=f.day || x.s("period")!=f.period ||
+        (active && (x.optString("supplyState","verified")!="verified" || x.s("checked")!=f.day || x.s("period")!=f.period ||
             x.isNull("priceCents") || x.optLong("verifiedAt")<=0 || x.optLong("expiresAt")<=x.optLong("verifiedAt"))))
         throw CloudError(0,"invalid_response")
 }
@@ -49,7 +49,8 @@ enum class Route(val title:String,val link:String,val locked:Boolean=true,val ne
     Profile("口味档案","profile"), Favorite("收藏","favorite",true,true), Block("避雷","block",true,true),
     Eat("确认吃过","eat",true,true), Manual("手填记餐","manual"), Yesterday("排除昨天","yesterday"),
     History("推荐历史","history"),Feedback("反馈","feedback"),Correction("纠错","correction",true,true),
-    Changes("纠错进度","changes"),Review("审核","review"),Marks("收藏与避雷","marks")
+    Changes("纠错进度","changes"),Review("审核","review"),Marks("收藏与避雷","marks"),
+    Photo("照片维护","photo",true,true)
 }
 
 fun routeOf(link:String)=Route.entries.firstOrNull{it.link==link}
@@ -94,6 +95,8 @@ fun refreshAfter(config:J,offers:List<J>):Long{
         }
     }
     for(row in offers){
+        val permission=row.o("media").optLong("validUntil")
+        if(permission>now)earliest=minOf(earliest,permission-now)
         val end=row.optLong("expiresAt")
         if(end>0)earliest=minOf(earliest,end-now)
     }

@@ -23,6 +23,7 @@ fun Content(b:Bites){
     when(b.route){
         Route.Home,Route.Yesterday->Home(b)
         Route.Profile->Profile(b)
+        Route.Photo->PhotoContribution(b,b.target.item)
         Route.Discover,Route.Detail,Route.Compare->Discovery(b)
         Route.Records,Route.Report,Route.Manual,Route.Eat,Route.Feedback->Journal(b)
         Route.Correction,Route.Changes,Route.Review->Moderation(b)
@@ -77,6 +78,7 @@ private fun Account(b:Bites){
         AccountLine("纠错进度",Icons.AutoMirrored.Outlined.FactCheck){b.go(Route.Changes)}
         if(maintainer && b.f.campus in scope)AccountLine("审核",Icons.AutoMirrored.Outlined.Rule,b.f.campus){b.go(Route.Review)}
         Spacer(Modifier.height(18.dp))
+        PhotoContribution(b)
         Secondary("退出登录",Modifier.fillMaxWidth()){b.logout()}
         Spacer(Modifier.height(24.dp))
     }

@@ -20,8 +20,10 @@ from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 if __package__:
     from . import catalog_store, import_schema, media, policy, public_api, venue, ledger, legacy, ranking
+    from . import media_changes
 else:
     import catalog_store, import_schema, media, policy, public_api, venue, ledger, legacy, ranking
+    import media_changes
 
 Problem = catalog_store.Problem
 
@@ -181,6 +183,8 @@ def route(conn, method, path, auth, body, query=""):
             raise Problem(403,"forbidden")
         raise Problem(410,"upgrade_required")
     ready(conn,user)
+    if path in ("/v2/media-missing","/v2/media-changes") or path.startswith("/v2/media-changes/"):
+        return media_changes.handle(conn,user,method,path,body,query)
     if path == "/v1/changes" or path.startswith("/v1/changes/"):
         return catalog_store.changes(conn, method, path, user, body)
     if path == "/v2/me" or path.startswith("/v2/me/"):
@@ -192,6 +196,8 @@ def route(conn, method, path, auth, body, query=""):
         # Subresources and receipts do not carry a profile, and a replay
         # may predate a campus switch. Read the current owner in this transaction.
         _,meta=public_api.context(conn,ledger.profile_campus(conn,user["uid"]))
+        if method == "GET" and path in ("/v2/me", "/v2/me/meals"):
+            media.project_meals(conn, data["meals"], meta["media_version"])
         return {**meta,**data}
     if path in ("/v2/selection","/v2/preview") and method=="POST":
         if body.keys() & {"uid","user","owner"}:
@@ -242,7 +248,7 @@ def application(db):
                 if method == "GET" and path == "/health":
                     result = {"status": "ok", "initialized": bool(catalog_store.current(conn))}
                 elif method == "GET" and path.startswith("/v2/media/"):
-                    mime, data = media.fetch(conn,path)
+                    mime, data = media.fetch(conn,path,public=True)
                     start_response("200 OK", [("Content-Type",mime), ("Content-Length",str(len(data))),
                                              ("Cache-Control","no-store"),("X-Content-Type-Options","nosniff")])
                     return [data]

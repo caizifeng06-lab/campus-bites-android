@@ -65,8 +65,19 @@ private fun J.authorizedPhoto()=optJSONObject("media")?.takeIf {
     it.s("url").startsWith("/v2/media/"+id()+"/") && CloudApi.photoRef(it)!=null
 }
 
-private fun J.active(b:Bites)=s("status")=="供应" && s("period")==b.f.period &&
+internal fun J.active(b:Bites)=optString("supplyState","verified")=="verified" && s("status")=="供应" && s("period")==b.f.period &&
     s("checked")==b.f.day && optLong("expiresAt")>b.cfg.optLong("server_time") && !isNull("priceCents")
+
+internal fun J.supplyNote()=when(s("supplyState")){
+    "conflict"->"核实信息冲突 · 待核实"
+    "expired"->"已过期 · 待核实"
+    "closed","unavailable"->s("status")
+    else->"本餐待核实"
+}
+
+internal fun stampTime(seconds:Long,cfg:J,days:Boolean=false):String =
+    Instant.ofEpochSecond(seconds).atOffset(ZoneOffset.ofTotalSeconds(cfg.i("utcOffset")*60))
+        .format(DateTimeFormatter.ofPattern(if(days)"MM-dd HH:mm" else "HH:mm"))
 
 private fun J.sourceStamp(b:Bites):String {
     val verified=if(active(b)) {
@@ -74,7 +85,7 @@ private fun J.sourceStamp(b:Bites):String {
             .atOffset(ZoneOffset.ofTotalSeconds(b.cfg.i("utcOffset")*60))
             .format(DateTimeFormatter.ofPattern("HH:mm"))
         s("period")+" "+stamp+" 核实"
-    } else s("status")+" · 参考资料"
+    } else supplyNote()+" · 参考资料"
     return listOf(verified,s("date")).filter(String::isNotBlank).joinToString(" · ")
 }
 
@@ -262,10 +273,19 @@ private fun OfferFacts(b:Bites,x:J,compact:Boolean){
     val ctx=LocalContext.current
     if(picture!=null) CloudPhoto(picture,Modifier.fillMaxWidth().aspectRatio(if(compact)1.3f else 2.15f))
     Text(x.s("name"),style=if(compact)MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
-    Text(x.money()+" · "+x.s("spec").ifEmpty{"规格不详"},color=Color(0xff9c4018),fontWeight=FontWeight.SemiBold)
+    Text((if(!x.active(b) && !x.isNull("priceCents"))"参考价 " else "")+x.money()+" · "+x.s("spec").ifEmpty{"规格不详"},color=Color(0xff9c4018),fontWeight=FontWeight.SemiBold)
     Text(x.location(),style=MaterialTheme.typography.bodyMedium)
     Text(x.sourceStamp(b),color=if(x.active(b))Jade else Muted,style=MaterialTheme.typography.bodySmall)
     if(!x.active(b))Text("尚未核实为本餐供应",color=Muted,style=MaterialTheme.typography.bodySmall)
+    if(!compact){
+        val until=x.optLong(if(x.active(b))"expiresAt" else "lastExpiresAt")
+        if(until>0)Text((if(x.active(b))"价格与供应有效至 " else "上次有效期至 ")+stampTime(until,b.cfg,true),
+            color=Muted,style=MaterialTheme.typography.bodySmall)
+        if(x.s("supplySource").isNotEmpty())
+            Text("供应依据 · "+x.s("supplySource"),color=Muted,style=MaterialTheme.typography.bodySmall)
+        if(!x.isNull("referencePriceCents") && x.active(b) && x.i("referencePriceCents")!=x.i("priceCents"))
+            Text("资料参考价 "+obj("priceCents" to x.i("referencePriceCents")).money(),color=Muted,style=MaterialTheme.typography.bodySmall)
+    }
     val tags=x.strings("tags")
     val reasons=b.rank.rows().firstOrNull{it.id()==x.id()}?.strings("reasons").orEmpty()
     Text(if(tags.isEmpty())"口味待核实" else tags.joinToString(" · "),color=Muted,style=MaterialTheme.typography.bodySmall)
@@ -310,11 +330,19 @@ private fun Details(b:Bites,x:J){
                 else -> b.compare(obj("id" to d.left),x)
             }
         }
+        PhotoContribution(b,x)
         val picture=x.authorizedPhoto()
         if(picture!=null || x.s("url").startsWith("https://")){
             var expanded by remember { mutableStateOf(false) }
             TextButton({expanded=!expanded}){Text(if(expanded)"收起出处" else "查看出处与授权")}
             if(expanded) {
+                if(picture!=null) {
+                    val until=picture.optLong("validUntil")
+                    Text("关联此窗口与规格 · 图片版本 "+picture.i("revision")+" · "+
+                        if(until>0)"授权至 "+stampTime(until,b.cfg,true) else "许可未约定到期时间",
+                        style=MaterialTheme.typography.bodySmall,color=Muted)
+                    if(picture.s("kind")=="本店实拍")Text("用户自摄 · 仅授权食间展示",style=MaterialTheme.typography.bodySmall,color=Muted)
+                }
                 listOf(x.s("url"),picture?.s("source"),picture?.s("terms")).filterNotNull()
                     .filter{it.startsWith("https://")}.distinct().forEach{
                         Text(it,style=MaterialTheme.typography.bodySmall,color=Muted)

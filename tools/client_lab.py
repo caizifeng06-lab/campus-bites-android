@@ -1,13 +1,11 @@
 """A fresh HTTPS database per UI journey. Never store credentials or response bodies in evidence."""
 from contextlib import closing,contextmanager
-from pathlib import Path
-import secrets, sys, time, tempfile
-from unittest.mock import patch
+import secrets, sys, time
 from urllib.parse import urlsplit
 from verify import ROOT
 sys.path.insert(0,str(ROOT/'server'))
-import server,policy,migrate
-from test_ranking import seed
+import server,policy
+from demo_catalog import database
 from test_support import NOON
 from lab import adb,https
 from device_ui import bounds
@@ -86,13 +84,10 @@ class Proxy:
         return self.app(env,respond)
 
 @contextmanager
-def sandbox(ids):
+def sandbox(ids, *, catalog='fixed'):
     requests.clear()
-    with tempfile.TemporaryDirectory() as temp,patch.object(policy,'now',return_value=NOON) as clock:
-        db=Path(temp)/'isolated.sqlite'
-        migrate.run(db)
+    with database(catalog) as (db,clock):
         with closing(server.connect(db)) as conn,conn:
-            seed(conn)
             for u in ['studenta','studentb']:
                 server.create_user(conn,u,PASSWORD)
             server.create_user(conn,'reviewer',PASSWORD,'maintainer','粤海')

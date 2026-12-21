@@ -153,13 +153,50 @@ def import_seeds(conn, rows):
     return current(conn)
 
 
+def _supply(conn, row, item, day, period):
+    """Expose only a verified meal-specific quote or the distinct historical reference."""
+    reference = None if item["price"] is None else round(item["price"] * 100)
+    item.update(referencePriceCents=reference, priceCents=reference, supplySource="",
+                supplyState="closed" if row["state"] else "pending", supplyIssue="",
+                lastVerifiedAt=0, lastExpiresAt=0, verifiedAt=0, expiresAt=0,
+                status=row["state"] or "待核实", tags=[], knownFree=[], checked="", period="")
+    if row["state"] or not row["status"]:
+        return
+    verified = row["verified_at"]
+    if type(verified) is not int or not 0 < verified <= policy.now():
+        item.update(supplyState="conflict", supplyIssue="invalid_time")
+        return
+    end = policy.expires(conn, row["campus"], verified)
+    item.update(lastVerifiedAt=verified, lastExpiresAt=end)
+    if not row["proof_matches"] or item["kind"] != "校内":
+        item.update(supplyState="conflict", supplyIssue="invalid_evidence")
+        return
+    item["supplySource"] = "维护者复核"
+    if not policy.active(conn, row["campus"], day, period, verified):
+        item["supplyState"] = "expired"
+        return
+    price = row["cents"]
+    if row["status"] == "供应" and (type(price) is not int or price < 0):
+        item.update(supplyState="conflict", supplyIssue="missing_price")
+        return
+    item.update(status=row["status"], period=period, checked=day, verifiedAt=verified,
+                expiresAt=end, tags=json.loads(row["tags"]), knownFree=json.loads(row["known_free"]),
+                supplyState="verified" if row["status"] == "供应" else "unavailable",
+                priceCents=price, price=price/100 if price is not None else None)
+
+
 def select_items(conn, campus, day, period, uid=None, include_nearby=False):
     """Single authoritative offer projection shared by every read and write."""
     query = """SELECT o.id,o.seed,o.revision,o.spec,w.state,w.epoch,w.id AS wid,w.stall,
-        p.name AS place,p.campus,d.name,d.category,c.status,c.cents,c.tags,c.known_free,c.verified_at
+        p.id AS pid,p.name AS place,p.campus,d.name,d.category,c.status,c.cents,c.tags,c.known_free,c.verified_at,
+        CASE WHEN json_valid(a.request) THEN
+             a.campus=p.campus AND a.epoch=w.epoch AND a.reviewer<>a.owner AND a.version IS NOT NULL
+             AND json_extract(a.request,'$[2].id')=o.id AND json_extract(a.request,'$[2].checked')=c.day
+             AND json_extract(a.request,'$[2].period')=c.period END AS proof_matches
         FROM menu_offers o JOIN menu_windows w ON o.window_id=w.id
         JOIN menu_places p ON w.place_id=p.id JOIN menu_dishes d ON o.dish_id=d.id
         LEFT JOIN menu_checks c ON c.offer_id=o.id AND c.epoch=w.epoch AND c.day=? AND c.period=?
+        LEFT JOIN menu_changes a ON a.id=c.evidence_id
         LEFT JOIN menu_retired r ON r.offer_id=o.id
         WHERE r.offer_id IS NULL"""
     params = [day, period]
@@ -181,21 +218,11 @@ def select_items(conn, campus, day, period, uid=None, include_nearby=False):
         if row["campus"] not in scopes:
             scopes[row["campus"]] = policy.get(conn,row["campus"])
         cfg = scopes[row["campus"]]
-        photo = media.lookup(conn,row["id"]) if cfg["flags"]["showImages"] and cfg["imageMode"]!="none" else None
-        if photo and cfg["imageMode"]=="photo" and photo["kind"]!="本店实拍":
-            photo = None
+        photo = media.display(conn,row["id"],cfg)
         venue.decorate(conn,item)
-        item.update(revision=row["revision"],status=row["state"] or "待核实",windowId=window,
-                    epoch=row["epoch"],tags=[],knownFree=[],verifiedAt=0,checked="",period="",
-                    expiresAt=0,media=photo)
-        if (not row["state"] and row["status"]
-                and policy.active(conn,row["campus"],day,period,row["verified_at"])):
-            config = policy.get(conn,row["campus"])
-            item.update(status=row["status"],period=period,checked=day,verifiedAt=row["verified_at"],
-                        tags=json.loads(row["tags"]),knownFree=json.loads(row["known_free"]))
-            item["price"] = row["cents"]/100 if row["cents"] is not None else None
-            item["expiresAt"] = policy.expires(conn,row["campus"],row["verified_at"])
-        item["priceCents"] = None if item["price"] is None else round(item["price"]*100)
+        item.update(revision=row["revision"], placeId=row["pid"], windowId=window,
+                    epoch=row["epoch"], media=photo)
+        _supply(conn, row, item, day, period)
         yield item
 
 
@@ -369,6 +396,8 @@ def review(conn, user, key, body):
         else:
             version = publish(conn, key, op, item, epoch)
             result = "已采纳"
+            # The readback below must see the same approval as other readers.
+            conn.execute("UPDATE menu_changes SET reviewer=?,version=? WHERE id=?", (user["name"],version,key))
             record["old"] = previous
             record["item"] = next(select_items(conn, item["campus"], item["checked"], item["period"], item["id"],include_nearby=op==REFERENCE))
     record.update(result=result, reviewed=time.time_ns()//1_000_000, reviewer="维护者", explanation=reason)

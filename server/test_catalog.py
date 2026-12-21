@@ -207,6 +207,41 @@ class CatalogTest(unittest.TestCase):
             self.assertEqual(c.execute("SELECT COUNT(*) FROM menu_checks WHERE offer_id=?",
                                        (second["id"],)).fetchone()[0],2)
 
+    def test_supply_proof_and_expiry_do_not_replace_reference(self):
+        original = next(i for i in self.page()["items"] if i["price"] is not None)
+        lunch = self.accept("核实供应", original, price=11)
+        self.assertEqual(lunch.get("supplyState"), "verified")
+        self.assertEqual(lunch["referencePriceCents"], original["priceCents"])
+        self.assertEqual(lunch["supplySource"], "维护者复核")
+        self.assertNotIn("价目牌", lunch["supplySource"])
+        self.assertEqual((lunch["lastVerifiedAt"], lunch["lastExpiresAt"]),
+                         (lunch["verifiedAt"], lunch["expiresAt"]))
+        self.time.return_value = lunch["expiresAt"]
+        expired = self.item(original)
+        self.assertEqual((expired["supplyState"], expired["status"]), ("expired", "待核实"))
+        self.assertEqual((expired["lastVerifiedAt"], expired["lastExpiresAt"]),
+                         (lunch["verifiedAt"], lunch["expiresAt"]))
+        self.assertEqual((expired["priceCents"], expired["verifiedAt"]), (original["priceCents"], 0))
+        self.assertEqual(self.item(original, period="晚餐")["supplyState"], "pending")
+
+    def test_different_windows_and_crossed_evidence_fail_closed(self):
+        one, two = self.accept(), self.accept(stall="02号")
+        other = self.accept(place="另一食堂")
+        self.assertEqual(one["placeId"], two["placeId"])
+        self.assertNotEqual(one["placeId"], other["placeId"])
+        self.assertNotEqual(one["windowId"], two["windowId"])
+        self.assertNotEqual(one["windowId"], other["windowId"])
+        with closing(server.connect(self.db)) as c, c:
+            c.execute("""UPDATE menu_checks SET evidence_id=(
+                SELECT evidence_id FROM menu_checks WHERE offer_id=?) WHERE offer_id=?""", (other["id"], one["id"]))
+            c.execute("UPDATE menu_checks SET cents=NULL WHERE offer_id=?", (two["id"],))
+        for row in (one, two):
+            projected = self.item(row)
+            self.assertEqual(projected["status"], "待核实")
+            self.assertEqual(projected["supplyState"], "conflict")
+            self.assertIsNone(projected["priceCents"])
+        self.assertEqual(self.item(other)["supplyState"], "verified")
+
     def test_concurrent_reviews_commit_only_once(self):
         offer = self.accept()
         pending = [self.submit(self.proposal("价格变更", offer, price=p)) for p in (10, 15)]

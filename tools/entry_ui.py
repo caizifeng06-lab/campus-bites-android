@@ -20,9 +20,9 @@ PRIVATE = {
     "records": "记录", "me": "我的", "report": "报表", "profile": "口味档案",
     "favorite": "收藏", "block": "避雷", "eat": "确认吃过", "manual": "手填记餐",
     "yesterday": "排除昨天", "history": "推荐历史", "feedback": "反馈",
-    "correction": "纠错", "changes": "纠错进度", "review": "审核", "marks": "收藏与避雷",
+    "photo": "照片维护", "correction": "纠错", "changes": "纠错进度", "review": "审核", "marks": "收藏与避雷",
 }
-ITEM_LINKS = {"favorite", "block", "eat", "correction"}
+ITEM_LINKS = {"favorite", "block", "eat", "correction", "photo"}
 OFFER_IDS = {dish[0]: uid(index) for index, dish in enumerate(FIXTURE, 1)}
 
 

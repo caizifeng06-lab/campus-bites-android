@@ -7,7 +7,7 @@ import android.util.JsonToken
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -217,20 +217,41 @@ object CloudApi {
         }
     }
 
-    internal fun photoRef(media: JSONObject?): MediaRef? {
+    internal fun photoRef(media: JSONObject?, pixels:Int=0, now:Long=0): MediaRef? {
         if (media == null) return null
         val path = media.optString("url")
         val match = imagePath.matchEntire(path) ?: return null
-        if (media.optLong("revision",-1).toString()!=match.groupValues[1] ||
+        val offer=path.split('/')[3]
+        val expires=media.optLong("validUntil")
+        if (media.has("offerId") && media.s("offerId")!=offer) return null
+        if (!media.isNull("validUntil") && expires<=now) return null
+        val permitted=when(media.s("kind")){
+            "本店实拍"->media.s("status")=="approved" && media.s("offerId")==offer &&
+                media.s("source")=="用户自摄" && media.s("terms")=="仅授权食间展示" &&
+                media.s("license")=="作者授权" && media.optLong("capturedAt") in 1 until expires &&
+                (now==0L || media.optLong("capturedAt")<=now)
+            "同款参考"->listOf("source","terms").all{media.s(it).startsWith("https://")}
+            else->false
+        }
+        if (!permitted || media.optLong("revision",-1).toString()!=match.groupValues[1] ||
             media.optString("sha256")!=match.groupValues[2] ||
             media.optString("status","approved")!="approved" ||
-            listOf("author","kind","license").any { media.isNull(it) || media.optString(it).isBlank() } ||
-            listOf("source","terms").any { !media.optString(it).startsWith("https://") }) return null
+            listOf("author","kind","license").any { media.isNull(it) || media.optString(it).isBlank() }) return null
         val w = media.optInt("width")
         val h = media.optInt("height")
         if (w !in 1..4096 || h !in 1..4096 || w.toLong()*h > 4_194_304L) return null
-        return MediaRef(path,match.groupValues[2],w,h,media.optString("kind"),
+        val original=MediaRef(path,match.groupValues[2],w,h,media.optString("kind"),
             media.optString("author"),media.optString("license"))
+        if(pixels<=0 || pixels>=w)return original
+        val options=media.optJSONArray("variants")?:return original
+        return (0 until options.length()).mapNotNull { index->
+            val row=options.optJSONObject(index)?:return@mapNotNull null
+            val sha=row.s("sha256")
+            val url=row.s("url")
+            if(row.i("width") !in pixels until w || row.i("height") !in 1..h ||
+                url!=path.substringBeforeLast('/')+"/"+sha || !imagePath.matches(url)) null
+            else original.copy(url=url,hash=sha,width=row.i("width"),height=row.i("height"))
+        }.minByOrNull{it.width}?:original
     }
 
     internal fun checkedImage(ref: MediaRef, bytes: ByteArray): Bitmap? {
@@ -261,9 +282,14 @@ object CloudApi {
     }
 }
 
+internal val LocalServerTime=staticCompositionLocalOf { 0L }
+
 @Composable
 fun CloudPhoto(media: JSONObject?, modifier: Modifier = Modifier) {
-    val ref = CloudApi.photoRef(media)
+    BoxWithConstraints(modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment=Alignment.Center) {
+    val now=LocalServerTime.current
+    val ref = CloudApi.photoRef(media,constraints.maxWidth,now)
     val epoch = CloudApi.generation
     var photo by remember(ref,epoch) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(ref,epoch) {
@@ -274,8 +300,6 @@ fun CloudPhoto(media: JSONObject?, modifier: Modifier = Modifier) {
             if (epoch==CloudApi.generation) photo = result
         }
     }
-    Box(modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
-        contentAlignment=Alignment.Center) {
         val bitmap = photo
         if (bitmap!=null && ref!=null) {
             Image(bitmap.asImageBitmap(),ref.kind+" · "+ref.author+" · "+ref.license,
