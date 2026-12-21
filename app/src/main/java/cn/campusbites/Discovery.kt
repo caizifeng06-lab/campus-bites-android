@@ -65,6 +65,11 @@ private fun OfferFacts(b:Bites,x:J,compact:Boolean){
     val picture=x.authorizedPhoto(b.cfg.optLong("server_time"))
     val ctx=LocalContext.current
     if(picture!=null) CloudPhoto(picture,Modifier.fillMaxWidth().aspectRatio(if(compact)1.3f else 2.15f))
+    else Box(Modifier.fillMaxWidth().height(if(compact)46.dp else 72.dp)
+        .background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(12.dp)),
+        contentAlignment=androidx.compose.ui.Alignment.Center){
+        Text(x.s("category").ifBlank{"菜品"}+" · 暂无可用图片",style=MaterialTheme.typography.bodySmall,color=Muted)
+    }
     Text(x.s("name"),style=if(compact)MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
     Text((if(!x.active(b) && !x.isNull("priceCents"))"参考价 " else "")+x.money()+" · "+x.s("spec").ifEmpty{"规格不详"},color=Color(0xff9c4018),fontWeight=FontWeight.SemiBold)
     Text(x.location(),style=MaterialTheme.typography.bodyMedium)
@@ -94,16 +99,27 @@ private fun OfferFacts(b:Bites,x:J,compact:Boolean){
     val tags=x.strings("tags")
     val reasons=b.rank.rows().firstOrNull{it.id()==x.id()}?.strings("reasons").orEmpty()
     Text(if(tags.isEmpty())"口味待核实" else tags.joinToString(" · "),color=Muted,style=MaterialTheme.typography.bodySmall)
-    if(reasons.isNotEmpty())Text(reasons.joinToString(" · "),color=Jade,style=MaterialTheme.typography.bodySmall)
+    if(x.active(b) && x.has("matches")){
+        val prefix=if(x.optBoolean("matches"))"符合条件 · " else "不符合本餐 · "
+        Text(prefix+x.s("matchReason"),color=Jade,style=MaterialTheme.typography.bodySmall)
+    }else if(reasons.isNotEmpty())Text(reasons.joinToString(" · "),color=Jade,style=MaterialTheme.typography.bodySmall)
     if(x.s("audience").isNotBlank())Text(x.s("audience"),color=Muted,style=MaterialTheme.typography.bodySmall)
     if(x.s("delivery").isNotBlank())Text(x.s("delivery"),color=Muted,style=MaterialTheme.typography.bodySmall)
     Text("来源 · "+x.s("source"),color=Muted,style=MaterialTheme.typography.bodySmall)
     if(picture!=null)Text(picture.s("kind")+" · "+picture.s("author")+" · "+picture.s("license"),
         color=Muted,style=MaterialTheme.typography.bodySmall)
     TextButton({
-        ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("菜名",x.s("name")))
-        b.message="已复制菜名"
+        b.message=try{
+            val clipboard=ctx.getSystemService(ClipboardManager::class.java)
+            if(clipboard==null)"无法访问剪贴板，请稍后重试"
+            else{
+                clipboard.setPrimaryClip(ClipData.newPlainText("菜名",x.s("name")))
+                "已复制菜名"
+            }
+        }catch(_:SecurityException){"系统未允许复制"}
     }){Text("复制菜名")}
+    if(!compact)Text("仅供自行搜索，不保证有同款，不会下单、支付或记餐。",
+        style=MaterialTheme.typography.bodySmall,color=Muted)
 }
 
 @Composable
@@ -119,7 +135,7 @@ private fun Details(b:Bites,x:J){
             Secondary("纠错",enabled=!b.busy){b.go(Route.Correction,x)}
         }
         if(x.active(b)){
-            Primary("就吃这个",Modifier.fillMaxWidth(),!b.busy){b.choose(x)}
+            Primary("就吃这个",Modifier.fillMaxWidth(),!b.busy && x.optBoolean("matches",true)){b.choose(x)}
             Text("已核实不含 · "+x.strings("knownFree").joinToString("、").ifBlank{"暂无证据"},
                 style=MaterialTheme.typography.bodySmall,color=Muted)
             Text(b.cfg.s("ingredientHint"),style=MaterialTheme.typography.bodySmall,color=Muted)
@@ -174,6 +190,12 @@ private fun ComparePage(b:Bites){
         verticalArrangement=Arrangement.spacedBy(12.dp)){
         Text("菜品对比",Modifier.semantics{heading()},style=MaterialTheme.typography.headlineMedium)
         Text(explanation,Modifier.fillMaxWidth().background(Mint,RoundedCornerShape(12.dp)).padding(12.dp),color=Jade)
+        if(!b.comparison.isNull("differenceCents")){
+            val location=if(pair[0].s("windowId").isNotBlank() && pair[0].s("windowId")==pair[1].s("windowId"))
+                "同一窗口" else if(pair.any{it.s("windowId").isBlank()})"窗口待核实" else "不同窗口"
+            val price=if(cents==0L)"价格相同" else pair[if(cents<0)0 else 1].s("name")+" 更便宜"
+            Text("$location · $price",style=MaterialTheme.typography.bodyMedium)
+        }
         BoxWithConstraints(Modifier.fillMaxWidth()){
             val sideBySide=maxWidth>=340.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale<=1.35f
             val width=if(sideBySide)(maxWidth-12.dp)/2 else maxWidth
@@ -182,7 +204,7 @@ private fun ComparePage(b:Bites){
                     Column(Modifier.width(width).background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(16.dp))
                         .padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                         OfferFacts(b,x,true)
-                        if(x.active(b))Secondary("选这道",enabled=!b.busy){ b.choose(x) }
+                        if(x.active(b))Secondary("选这道",enabled=!b.busy && x.optBoolean("matches",true)){ b.choose(x) }
                     }
                 }
             }

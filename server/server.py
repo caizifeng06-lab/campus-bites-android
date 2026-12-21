@@ -167,6 +167,8 @@ def route(conn, method, path, auth, body, query=""):
 
     if not auth and method=="POST" and path=="/v2/selection":
         return ranking.select(conn,None,body)
+    if not auth and method=="POST" and path=="/v2/selection/inspect":
+        return ranking.inspect_offers(conn,None,body)
     if not auth and method=="POST" and path=="/v2/directory":
         return directory.read(conn,None,body,query)
     if not auth.startswith("Bearer "):
@@ -203,6 +205,8 @@ def route(conn, method, path, auth, body, query=""):
         if method == "GET" and path in ("/v2/me", "/v2/me/meals"):
             media.project_meals(conn, data["meals"], meta["media_version"])
         return {**meta,**data}
+    if path=="/v2/selection/inspect" and method=="POST":
+        return ranking.inspect_offers(conn,ledger.state(conn,user["uid"]),body)
     if path in ("/v2/selection","/v2/preview") and method=="POST":
         if body.keys() & {"uid","user","owner"}:
             raise Problem(403,"forbidden")
@@ -251,7 +255,7 @@ def application(db):
                 address=env.get("REMOTE_ADDR","")
                 limits.check(address,body["user"])
             with closing(connect(db)) as conn, conn:
-                conn.execute("BEGIN" if method=="GET" or path in ("/v2/selection","/v2/preview","/v2/directory") else "BEGIN IMMEDIATE")
+                conn.execute("BEGIN" if method=="GET" or path in ("/v2/selection","/v2/preview","/v2/directory","/v2/selection/inspect") else "BEGIN IMMEDIATE")
                 if method == "GET" and path == "/health":
                     result = {"status": "ok", "initialized": bool(catalog_store.current(conn))}
                 elif method == "GET" and path.startswith("/v2/media/"):

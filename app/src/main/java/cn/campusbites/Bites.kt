@@ -65,6 +65,8 @@ class Bites:ViewModel(){
     var uncertain by mutableStateOf<Write?>(null)
     var discovery by mutableStateOf(DiscoveryState())
     var chosen by mutableStateOf<J?>(null)
+    var priorTrial by mutableStateOf<MealScope?>(null)
+        private set
     val places get()=cfg.strings("places")
     fun placesFor(campus:String)=cfg.o("placesByCampus").strings(campus)
     fun clearChoice(){chosen=null}
@@ -136,6 +138,7 @@ class Bites:ViewModel(){
     }
     private fun reset(){
         sequence++
+        priorTrial=null
         busy=false
         session=null
         configRevisions.clear()
@@ -183,6 +186,7 @@ class Bites:ViewModel(){
         if (cfg.optLong("media_version") != p.cfg.optLong("media_version")) CloudApi.clear()
         if(p.scope.campus!=f.campus || p.scope.day!=f.day || p.scope.period!=f.period){
             positions.clear()
+            priorTrial=null
             clearChoice()
             discovery=DiscoveryState()
             comparison=J()
@@ -278,7 +282,8 @@ class Bites:ViewModel(){
             }
         }
     }
-    fun change(want:MealScope){
+    fun change(want:MealScope,trial:Boolean=false){
+        val prior=if(trial)f else null
         val key=session
         val showMenu=tab==1
         val manual=want.period!=f.period && want.period.isNotEmpty()
@@ -286,6 +291,7 @@ class Bites:ViewModel(){
             if(manual)autoPeriod=false
             clearChoice()
             accept(p)
+            priorTrial=prior?.takeIf{it.campus==f.campus && it.period==f.period && it.day==f.day}
             stack=stack.take(1)
         }
     }
@@ -314,7 +320,10 @@ class Bites:ViewModel(){
             }
         }
     }
-    fun batch()=change(f.copy(action="batch",previous="",seen=f.seen+rank.rows().map{it.id()}))
+    fun batch(onlyFirst:Boolean=false){
+        val hide=rank.rows().let{if(onlyFirst)it.take(1) else it}
+        if(hide.isNotEmpty())change(f.copy(action="batch",previous="",seen=f.seen+hide.map{it.id()}))
+    }
     fun skip(item:J)=change(f.copy(action="replace",previous=item.id(),skipped=(f.skipped+item.id()).distinct()))
     fun back(){
         if(busy && gate==Gate.App)return
@@ -367,6 +376,7 @@ class Bites:ViewModel(){
                 if(dest.item!=null && r!=Route.Detail && listOf("revision","priceCents","status","checked","period","name","spec","place","stall").any{item.opt(it)!=dest.item.opt(it)})
                     throw CloudError(409,"changed")
                 if(r==Route.Eat)readRank(c,want,key,item)
+                if(r==Route.Detail)matchOffers(c,want,key,listOf(item))
                 item
             },{e->
                 if(e.status==404 || e.status==409){
@@ -386,8 +396,8 @@ class Bites:ViewModel(){
         }else show(dest)
     }
     fun compare(left:J,right:J){
-        val c=cfg;val scope=f
-        work({readCompare(c,scope,left.id(),right.id())}){
+        val c=cfg;val scope=f;val key=session
+        work({readCompare(c,scope,left.id(),right.id()).also{matchOffers(c,scope,key,it.rows())}}){
             comparison=it
             show(Target(Route.Compare))
         }

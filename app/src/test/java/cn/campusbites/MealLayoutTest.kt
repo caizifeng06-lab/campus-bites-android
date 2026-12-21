@@ -16,14 +16,15 @@ import org.robolectric.annotation.Config
 @Config(sdk=[35],qualifiers="zh-rCN-w411dp-h914dp-xxhdpi")
 class MealLayoutTest {
     @get:Rule val ui=createComposeRule()
-    private fun start(width:Int=411,scale:Float=1f){
+    private fun start(width:Int=411,scale:Float=1f,chosen:Boolean=false){
         val b=Bites()
-        b.cfg=obj("flags" to obj("showReasons" to true,"showImages" to true),
+        b.cfg=obj("budgets" to listOf(12,15,20),"campuses" to listOf("甲"),"periods" to listOf("午餐","晚餐"),"flags" to obj("showReasons" to true,"showImages" to true),
             "homeSections" to listOf("条件","首选","备选"),"day" to "2026-12-21")
         b.f=MealScope("甲","2026-12-21","午餐")
         fun sample(id:String)=obj("id" to id,"name" to "测试菜$id","place" to "一食堂",
             "stall" to "03 号窗口","priceCents" to if(id=="1")1200 else 1300,"category" to "饭类","rank" to id.toInt(), "factors" to listOf(obj("source" to "favorites", "key" to "favorite", "points" to 2, "promoted" to true, "withoutRank" to 3, "label" to "已收藏")),"reasons" to listOf("偏好清淡","预算内"))
         b.rank=obj("total" to 5,"explanationVersion" to "explain-1","effective" to obj("budget" to 15),"items" to listOf(sample("1"),sample("2")))
+        if(chosen)b.chosen=sample("1")
         ui.setContent {
             val density=androidx.compose.ui.platform.LocalDensity.current
             androidx.compose.runtime.CompositionLocalProvider(
@@ -38,6 +39,12 @@ class MealLayoutTest {
         ui.onNodeWithText("默认预算").assertIsDisplayed()
         ui.onNodeWithText("调整条件").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         ui.onNodeWithText("就吃这个").performScrollTo().assertIsDisplayed()
+    }
+    @Test fun changeMealWithoutCancellingFirst(){
+        start(chosen=true)
+        ui.onNodeWithText("调整条件").performScrollTo().performClick()
+        ui.onNodeWithText("取消").performClick()
+        ui.onNodeWithText("本餐已选").assertIsDisplayed()
     }
     @Test fun reasonExpandsAndClosesWithoutChangingSelection(){
         start()

@@ -52,11 +52,37 @@ fun readItem(cfg:J,f:MealScope,id:String):J {
     page(cfg,f,p)
     return p.o("item").also{ checkOffer(it,f,false);require(it.id()==id) }
 }
+internal fun validDifference(rows:List<J>,amount:Any?,now:Long):Boolean {
+    if(rows.size!=2 || rows[0].id()==rows[1].id())return false
+    val same=rows.first().s("spec").isNotBlank() && rows.first().s("spec")==rows.last().s("spec")
+    if(!same || rows.any{ it.s("status")!="供应" || it.s("supplyState")!="verified" ||
+            it.optLong("expiresAt")<=now || it.isNull("priceCents") })return amount===J.NULL
+    return amount is Int && amount==rows.first().i("priceCents")-rows.last().i("priceCents")
+}
+
+internal fun J.acceptMatch(fact:J){
+    if(fact.id()!=id() || fact.opt("revision")!=opt("revision") ||
+        fact.opt("matches") !is Boolean || fact.s("matchReason").isBlank())throw CloudError(409,"changed")
+    put("matches",fact.getBoolean("matches"))
+    put("matchReason",fact.s("matchReason"))
+}
+
+internal fun matchOffers(cfg:J,f:MealScope,session:String?,rows:List<J>){
+    val context=f.request().apply {pins.forEach{put(it,cfg.get(it))}}
+    val refs=rows.map{obj("id" to it.id(),"revision" to it.i("revision"))}
+    val response=CloudApi.call("/v2/selection/inspect",obj("context" to context,"offers" to refs),session)
+    page(cfg,f,response)
+    val matches=response.rows()
+    if(rows.size!=matches.size)throw CloudError(0,"invalid_response")
+    rows.zip(matches).forEach{(item,fact)->item.acceptMatch(fact)}
+}
+
 fun readCompare(cfg:J,f:MealScope,left:String,right:String):J{
     val p=publicRead("/v2/compare?"+f.params()+"&"+query("left" to left,"right" to right))
     page(cfg,f,p)
     require(p.rows().map{it.id()}==listOf(left,right) && p.has("differenceCents"))
     p.rows().forEach{checkOffer(it,f,false)}
+    require(validDifference(p.rows(),p.opt("differenceCents"),p.optLong("server_time")))
     return p
 }
 fun readRank(cfg:J,f:MealScope,session:String?,choice:J?=null):J{

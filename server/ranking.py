@@ -187,7 +187,7 @@ def _ranked(row, cfg, f, signals, previous, omit=None):
         (signals["less_oil"] and "少油" in tags, "lessOil", "按反馈优先少油"),
         (row["id"] in signals["recent"], "recent", "近期吃过"),
         (_yesterday(row, signals), "yesterday", "昨天吃过"),
-        (profile.get("spice")=="不辣" and "香辣" in tags, "noSpice", "含辣，已按偏好降低排序"),
+        (profile.get("spice")=="不辣" and "香辣" in tags, "noSpice", "含辣，按偏好扣分"),
         (profile.get("spice")=="爱辣" and "香辣" in tags and "香辣" not in matches, "spicy", "偏好辣味"),
         (row["id"] in signals["pins"], "pinned", "校区推荐"),
     ):
@@ -244,8 +244,26 @@ def _explain(choices, cfg, f, signals, action):
         elif action == "confirm":
             fact = "已核对本餐条件"
         elif promoted:
-            decisive = max(promoted, key=lambda x: (x["withoutRank"], x["points"]))
+            # Prefer a signal that actually breaks the tie against the closest rival.
+            def priority(x):
+                positions = alternate[x["key"]]
+                reversed_pair = rank < len(choices) and positions[choices[rank]["id"]] < x["withoutRank"]
+                return reversed_pair, x["withoutRank"], x["points"]
+            decisive = max(promoted, key=priority)
             fact = decisive["label"]+"，因此排到前面"
+        elif rank == 1 and signals["recent"] and row["id"] not in signals["recent"] and any(
+                r["id"] in signals["recent"] for r in choices):
+            restored = sorted((_ranked(other,cfg,f,signals,None,"recent") for other in choices),key=_order)
+            position = next(i for i,other in enumerate(restored,1) if other["id"] == row["id"])
+            if position > 1:
+                row["comparison"] = dict(key="recent",label="近期吃过",source="meals",withoutRank=position)
+                fact = "避开近期吃过的菜，减少重复"
+            elif positive:
+                fact = positive[0]["label"]
+            elif row["priceCents"] == minimum:
+                fact = f"{len(choices)} 道中价格最低"
+            else:
+                fact = f"符合条件的 {len(choices)} 道之一"
         elif positive:
             fact = positive[0]["label"]
         elif f["light"]:
@@ -302,6 +320,16 @@ def _suggestion(state, cfg):
     return None
 
 
+def _trial(rows, meta, f, signals, batch, key, value):
+    """Only relax one expressly editable condition, never allergens, skips or verification."""
+    trial = dict(f, **{key:value})
+    added = sorted((r for r in rows if not _unavailable(r,meta)
+                    and not _exclude(r,trial,signals,batch)), key=lambda r:(r["priceCents"],r["id"]))
+    return dict(key=key, value=value, addedCount=len(added),
+                added=[{k:r[k] for k in ("id","name","priceCents","place","stall","spec","revision")}
+                       for r in added[:3]])
+
+
 def select(conn, state, body):
     confirming = type(body) is dict and body.get("action") == "confirm"
     cfg, meta, f = _request(conn, state, body, require_version=confirming)
@@ -351,6 +379,19 @@ def select(conn, state, body):
             status = "filtered"
         if status != "filtered":
             suggestion = None
+    trials = []
+    if status == "filtered":
+        if suggestion:
+            budget = suggestion["budget"]
+            trial = _trial(rows,meta,f,signals,batch,"budget",budget)
+            trial["deltaCents"] = (budget-f["budget"])*100
+            suggestion.update(trial, priceOverCents=suggestion["priceCents"]-f["budget"]*100)
+            trials.append(trial)
+        for key, value in (("place",""),("light",False)):
+            if f[key]:
+                trial = _trial(rows,meta,f,signals,batch,key,value)
+                if trial["addedCount"]:
+                    trials.append(trial)
     items = _explain(choices, cfg, f, signals, body.get("action","rank"))
     revision = (state or {}).get("revision")
     yesterday = (date.fromisoformat(meta["day"])-timedelta(days=1)).isoformat()
@@ -360,8 +401,45 @@ def select(conn, state, body):
                 yesterdayRecords=sum(m["day"] == yesterday for m in (state or {}).get("meals",[])),
                 feedbackSuggestion=_suggestion(state, cfg),
                 failures=dict(failures), reasons=items[0]["reasons"] if items else list(failures),
-                suggestion=suggestion, message=cfg["empty"].get(status, ""),
+                suggestion=suggestion, trials=trials, message=cfg["empty"].get(status, ""),
                 ingredientHint=cfg["ingredientHint"] if f["avoids"] else "")
+
+
+def inspect_offers(conn,state,body):
+    """Explain a detail or comparison without amending the current choice/history."""
+    _check(type(body) is dict and set(body)=={"context","offers"})
+    context, refs = body["context"], body["offers"]
+    _check(type(context) is dict and all(k in context for k in api.PINS))
+    cfg,meta,f = _request(conn,state,context)
+    _check(type(refs) is list and 1<=len(refs)<=2)
+    seen = set()
+    rows = []
+    for ref in refs:
+        _check(type(ref) is dict and set(ref)=={"id","revision"} and type(ref["revision"]) is int
+               and ref["revision"]>=0)
+        key = _id(ref["id"])
+        _check(key not in seen)
+        seen.add(key)
+        item = api.detail(conn,meta["campus"],meta["day"],meta["period"],key)
+        if item["revision"] != ref["revision"]:
+            raise Problem(409,"changed")
+        rows.append(item)
+    signals = _signals(cfg,meta,state,rows)
+    result = []
+    for row in rows:
+        unavailable = _unavailable(row,meta)
+        reason = unavailable or _exclude(row,f,signals,False)
+        gap = None if unavailable else f["budget"]*100-row["priceCents"]
+        if reason is None:
+            ranked = _ranked(row,cfg,f,signals,None)
+            facts = [s for s in ranked["reasons"] if s!="预算内"]
+            reason = " · ".join([*facts,_gap(gap)])
+            allowed = True
+        else:
+            allowed = False
+        result.append(dict(id=row["id"],revision=row["revision"],matches=allowed,
+                           matchReason=reason,budgetGapCents=gap))
+    return dict(meta,items=result)
 
 
 def preview(conn, state, body):

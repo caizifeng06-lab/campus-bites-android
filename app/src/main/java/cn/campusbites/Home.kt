@@ -71,6 +71,9 @@ fun Home(b: Bites) {
                 color=Muted,style=MaterialTheme.typography.labelSmall)
             if(chosen==null){
                 Conditions(b,largeText){panel=HomePanel.Filters}
+                b.priorTrial?.let{before->
+                    HomeLink("撤销本次调整",b,Icons.AutoMirrored.Outlined.Undo){b.change(before)}
+                }
                 if(flags.optBoolean("showNotice") && b.cfg.s("announcement").isNotBlank())
                     HomeNotice(b.cfg.s("announcement"))
             }
@@ -196,15 +199,16 @@ private fun Featured(b:Bites,item:J,chosen:Boolean,height:androidx.compose.ui.un
         if(chosen){
             Text("本餐已选",style=MaterialTheme.typography.titleMedium)
             Text("尚未记餐，吃过后再确认。",color=Muted,style=MaterialTheme.typography.bodySmall)
+            HomeLink("调整条件",b,Icons.Outlined.Tune,action=adjust)
             Secondary("卖完了，换一道",Modifier.fillMaxWidth(),!b.busy){b.skip(item)}
             Primary("确认吃过",Modifier.fillMaxWidth(),!b.busy){b.go(Route.Eat,item)}
         }else{
-            if(replacement!=null && !item.s("shortReason").contains(replacement))
+            if(replacement!=null)
                 Text(replacement,color=Jade,style=MaterialTheme.typography.titleSmall)
             if(flags.optBoolean("showReasons"))ReasonLink(b,item,adjust)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 Primary("就吃这个",Modifier.weight(1.6f),!b.busy){b.choose(item)}
-                Secondary("换一道",Modifier.weight(1f),!b.busy){b.batch()}
+                Secondary("换一道",Modifier.weight(1f),!b.busy){b.batch(onlyFirst=true)}
             }
         }
         val favorite=item.id() in b.me.strings("favorites")
@@ -227,7 +231,9 @@ private fun ReasonLink(b:Bites,item:J,adjust:()->Unit){
         .clickable(enabled=!b.busy){visible=true}.semantics{
             contentDescription="为什么推荐"+item.s("name")
         }.padding(horizontal=12.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
-        Text(brief(b,item),Modifier.weight(1f),color=Ink,style=MaterialTheme.typography.bodyMedium)
+        val reason=brief(b,item)
+        val display=if(b.f.action=="replace")reason.substringAfter(" · ") else reason
+        Text(display,Modifier.weight(1f),color=Ink,style=MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.width(6.dp))
         Text("为什么",color=Jade,style=MaterialTheme.typography.labelLarge)
     }
@@ -259,6 +265,10 @@ private fun ReasonDialog(b:Bites,item:J,close:()->Unit,adjust:()->Unit){
                 if(b.f.action=="replace")Text("卖完换菜先找同窗口，再按价格和编号排序。")
                 else{
                     Text("共 "+b.rank.i("total")+" 道符合条件 · 当前第 "+item.i("rank"))
+                    val comparison=item.o("comparison")
+                    if(comparison.s("key")=="recent")Text(
+                        "近期吃过的菜会少推荐。不考虑近期记录，这道会排第 "+comparison.i("withoutRank"),
+                        style=MaterialTheme.typography.bodySmall,color=Muted)
                     factors.forEach{factor->
                         val origin=when(factor.s("source")){
                             "profile"->"口味档案"
@@ -335,17 +345,43 @@ private fun EmptySelection(b: Bites) {
                     style = MaterialTheme.typography.bodySmall)
             val budget = raised.i("budget")
             if (budget > b.rank.o("effective").i("budget")) {
-                Text("提高预算可选 " + raised.s("name") + "（" + raised.money() + "），其他限制保持不变。",
-                    style = MaterialTheme.typography.bodyMedium)
+                val delta=budget-b.rank.o("effective").i("budget")
+                val added=raised.rows("added").ifEmpty{listOf(raised)}
+                Text("预算加 $delta 元 · 新增 "+raised.optInt("addedCount",1)+" 道",style=MaterialTheme.typography.titleMedium)
+                TrialRows(added)
                 Primary("调到 $budget 元", Modifier.fillMaxWidth(), !b.busy) {
-                    b.change(b.f.copy(budget = budget, seen = emptySet(), action = "rank", previous = ""))
+                    b.change(b.f.copy(budget=budget),trial=true)
                 }
             }
+            b.rank.rows("trials").forEach{trial->
+                val option=when(trial.s("key")){
+                    "place"->"不限食堂" to b.f.copy(place="")
+                    "light"->"取消清淡筛选" to b.f.copy(light=false)
+                    else->null
+                }
+                if(option!=null){
+                    Text(option.first+" · 新增 "+trial.i("addedCount")+" 道",style=MaterialTheme.typography.titleMedium)
+                    TrialRows(trial.rows("added"))
+                    Secondary(option.first,Modifier.fillMaxWidth(),!b.busy){b.change(option.second,trial=true)}
+                }
+            }
+            if(b.rank.rows("trials").isNotEmpty())
+                Text("试算不会修改本餐，调整后仍会避开忌口。",style=MaterialTheme.typography.bodySmall,color=Muted)
         }
         if (state == "exhausted") Primary("重新开始", Modifier.fillMaxWidth(), !b.busy) {
             b.change(b.f.copy(seen = emptySet(), action = "rank", previous = ""))
         }
         Secondary("查看参考菜单", Modifier.fillMaxWidth(), !b.busy) { b.go(Route.Discover) }
+    }
+}
+
+@Composable
+private fun TrialRows(items:List<J>){
+    items.forEach{row->
+        Column {
+            Text(row.s("name")+" · "+row.money(),style=MaterialTheme.typography.bodyMedium)
+            if(row.location().isNotBlank())Text(row.location(),color=Muted,style=MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
