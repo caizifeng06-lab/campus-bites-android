@@ -207,6 +207,9 @@ def route(conn, method, path, auth, body, query=""):
         if body.keys() & {"uid","user","owner"}:
             raise Problem(403,"forbidden")
         state=ledger.state(conn,user["uid"])
+        state["profileRevision"]=conn.execute(
+            "SELECT coalesce(max(revision),0) FROM ledger_changes WHERE uid=? AND area='profile'",
+            (user["uid"],)).fetchone()[0]
         fn=ranking.select if path=="/v2/selection" else ranking.preview
         return fn(conn,state,body)
     raise Problem(404, "unknown_endpoint")

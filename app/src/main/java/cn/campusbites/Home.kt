@@ -77,11 +77,11 @@ fun Home(b: Bites) {
             if(featured==null)EmptySelection(b)
             else if(wide && chosen==null){
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(20.dp)){
-                    Column(Modifier.weight(1.1f)){Featured(b,featured,false,height)}
+                    Column(Modifier.weight(1.1f)){Featured(b,featured,false,height){panel=HomePanel.Filters}}
                     Column(Modifier.weight(1f)){Alternatives(b,rows,featured)}
                 }
             }else{
-                Featured(b,featured,chosen!=null,height)
+                Featured(b,featured,chosen!=null,height){panel=HomePanel.Filters}
                 if(chosen==null) Alternatives(b,rows,featured)
             }
             if(b.rank.s("ingredientHint").isNotEmpty())Text(b.rank.s("ingredientHint"),
@@ -177,7 +177,7 @@ private fun DishImage(item:J,modifier:Modifier,enabled:Boolean=true){
 }
 
 @Composable
-private fun Featured(b:Bites,item:J,chosen:Boolean,height:androidx.compose.ui.unit.Dp){
+private fun Featured(b:Bites,item:J,chosen:Boolean,height:androidx.compose.ui.unit.Dp,adjust:()->Unit){
     val flags=b.cfg.o("flags")
     val photo=flags.optBoolean("showImages") && b.cfg.s("imageMode")!="none" &&
         CloudApi.photoRef(item.optJSONObject("media"),now=LocalServerTime.current)!=null
@@ -199,10 +199,9 @@ private fun Featured(b:Bites,item:J,chosen:Boolean,height:androidx.compose.ui.un
             Secondary("卖完了，换一道",Modifier.fillMaxWidth(),!b.busy){b.skip(item)}
             Primary("确认吃过",Modifier.fillMaxWidth(),!b.busy){b.go(Route.Eat,item)}
         }else{
-            if(replacement!=null)Text(replacement,color=Jade,style=MaterialTheme.typography.titleSmall)
-            if(flags.optBoolean("showReasons"))Text(brief(b,item),
-                Modifier.fillMaxWidth().background(Mint,RoundedCornerShape(11.dp)).padding(horizontal=13.dp,vertical=11.dp),
-                color=Ink,style=MaterialTheme.typography.bodyMedium)
+            if(replacement!=null && !item.s("shortReason").contains(replacement))
+                Text(replacement,color=Jade,style=MaterialTheme.typography.titleSmall)
+            if(flags.optBoolean("showReasons"))ReasonLink(b,item,adjust)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 Primary("就吃这个",Modifier.weight(1.6f),!b.busy){b.choose(item)}
                 Secondary("换一道",Modifier.weight(1f),!b.busy){b.batch()}
@@ -219,6 +218,75 @@ private fun Featured(b:Bites,item:J,chosen:Boolean,height:androidx.compose.ui.un
             if(!chosen)HomeLink("卖完了，换一道",b){b.skip(item)}
         }
     }
+}
+
+@Composable
+private fun ReasonLink(b:Bites,item:J,adjust:()->Unit){
+    var visible by remember(item){mutableStateOf(false)}
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).background(Mint,RoundedCornerShape(11.dp))
+        .clickable(enabled=!b.busy){visible=true}.semantics{
+            contentDescription="为什么推荐"+item.s("name")
+        }.padding(horizontal=12.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
+        Text(brief(b,item),Modifier.weight(1f),color=Ink,style=MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.width(6.dp))
+        Text("为什么",color=Jade,style=MaterialTheme.typography.labelLarge)
+    }
+    if(visible) ReasonDialog(b,item,{visible=false},adjust)
+}
+
+@Composable
+private fun ReasonDialog(b:Bites,item:J,close:()->Unit,adjust:()->Unit){
+    val effective=b.rank.o("effective")
+    val source=when(effective.s("budgetSource")){
+        "meal"->"本餐上限"
+        "profile"->"档案预算"
+        else->"默认预算"
+    }
+    val factors=item.rows("factors")
+    AlertDialog(onDismissRequest=close,title={Text("为什么选这道",style=MaterialTheme.typography.titleLarge)},
+        text={
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement=Arrangement.spacedBy(10.dp)){
+                Text(item.s("name")+" · "+item.money(),style=MaterialTheme.typography.titleMedium)
+                Text(source+" "+effective.i("budget")+" 元 · "+b.f.period)
+                val avoids=effective.strings("avoids")
+                if(avoids.isNotEmpty())Text("已排除含有 "+avoids.joinToString("、")+" 或配料不明的菜")
+                if(effective.optBoolean("strict"))Text("只看已核实不辣的菜")
+                if(effective.optBoolean("light"))Text("只看清淡的菜")
+                if(effective.optBoolean("yesterday"))
+                    Text("已按昨天的 "+b.rank.i("yesterdayRecords")+" 条就餐记录排除重复")
+                HorizontalDivider()
+                if(b.f.action=="replace")Text("卖完换菜先找同窗口，再按价格和编号排序。")
+                else{
+                    Text("共 "+b.rank.i("total")+" 道符合条件 · 当前第 "+item.i("rank"))
+                    factors.forEach{factor->
+                        val origin=when(factor.s("source")){
+                            "profile"->"口味档案"
+                            "favorites"->"收藏"
+                            "feedback"->"已确认的反馈"
+                            "meals"->"近期记录"
+                            "campus"->"校区运营"
+                            else->"其他依据"
+                        }
+                        val points=factor.i("points")
+                        Text(origin+" · "+factor.s("label")+" "+(if(points>0)"+" else "")+points+" 分")
+                        if(factor.optBoolean("promoted"))Text("去掉这项会排第 "+factor.i("withoutRank"),
+                            color=Jade,style=MaterialTheme.typography.bodySmall)
+                    }
+                    Text(if(factors.isEmpty())"这道菜没有额外加减分。同分时先选低价，再按供给编号排序。"
+                        else "同分先选低价，再按供给编号排序。",style=MaterialTheme.typography.bodySmall,color=Muted)
+                }
+                ChoiceGroup{
+                    HomeLink("调整本餐",b){close();adjust()}
+                    if(b.member){
+                        HomeLink("口味档案",b){close();b.go(Route.Profile)}
+                        if(factors.any{it.s("source")=="feedback"})HomeLink("查看反馈来源",b){close();b.go(Route.Feedback)}
+                        if(factors.any{it.s("source")=="favorites"})HomeLink("管理收藏",b){close();b.go(Route.Marks)}
+                        if(b.undoId.isNotEmpty())HomeLink("撤销上次修改",b){close();b.undo()}
+                    }
+                }
+            }
+        },confirmButton={TextButton(close){Text("收起依据")}})
 }
 
 @Composable

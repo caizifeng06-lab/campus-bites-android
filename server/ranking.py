@@ -1,4 +1,6 @@
 """Read-only server ranking and previews. The caller holds one SQLite snapshot."""
+import hashlib
+import json
 from collections import Counter
 from datetime import date, timedelta
 
@@ -160,7 +162,7 @@ def _exclude(row, f, signals, batch):
     return None
 
 
-def _ranked(row, cfg, f, signals, previous):
+def _ranked(row, cfg, f, signals, previous, omit=None):
     reasons = []
     if previous is not None:
         if not previous["windowId"] or not row["windowId"]:
@@ -172,8 +174,12 @@ def _ranked(row, cfg, f, signals, previous):
     weights = cfg["weights"]
     tags = set(row["tags"]) & set(cfg["tags"])
     profile = signals["profile"]
-    matches = sorted(tags.intersection(profile.get("likes", [])))
-    score = len(matches)*weights["like"]
+    matches = [tag for tag in sorted(tags.intersection(profile.get("likes", [])))
+               if omit != "like:"+tag][:2]
+    factors = [dict(key="like:"+tag,label="偏好"+tag,source="profile",points=weights["like"])
+               for tag in matches]
+    sources = dict(favorite="favorites", lessOil="feedback", recent="meals", yesterday="meals",
+                   noSpice="profile", spicy="profile", pinned="campus")
     if matches:
         reasons.append("偏好" + "、".join(matches))
     for applies, key, reason in (
@@ -182,11 +188,13 @@ def _ranked(row, cfg, f, signals, previous):
         (row["id"] in signals["recent"], "recent", "近期吃过"),
         (_yesterday(row, signals), "yesterday", "昨天吃过"),
         (profile.get("spice")=="不辣" and "香辣" in tags, "noSpice", "含辣，已按偏好降低排序"),
-        (profile.get("spice")=="爱辣" and "香辣" in tags, "spicy", "偏好辣味"),
+        (profile.get("spice")=="爱辣" and "香辣" in tags and "香辣" not in matches, "spicy", "偏好辣味"),
         (row["id"] in signals["pins"], "pinned", "校区推荐"),
     ):
-        if applies:
-            score += weights[key]
+        if applies and key != omit:
+            points = min(weights[key], 1) if key == "pinned" else weights[key]
+            if points:
+                factors.append(dict(key=key, label=reason, source=sources[key], points=points))
             reasons.append(reason)
     if f["avoids"]:
         reasons.append("已筛除忌口和配料未知项")
@@ -197,7 +205,69 @@ def _ranked(row, cfg, f, signals, previous):
     if f["yesterday"]:
         reasons.append("昨天未记录")
     reasons.append("预算内")
-    return dict(row, score=score, reasons=reasons)
+    return dict(row, score=sum(x["points"] for x in factors), reasons=reasons, factors=factors)
+
+
+def _order(row):
+    return -row["score"], row["priceCents"], row["id"]
+
+
+def _gap(cents):
+    if not cents:
+        return "刚好到预算上限"
+    amount = f"{cents//100}.{cents%100:02}".rstrip("0").rstrip(".")
+    return "比预算少 "+amount+" 元"
+
+
+def _explain(choices, cfg, f, signals, action):
+    """Recompute across the same eligible population, including unseen rows."""
+    visible = choices[:min(cfg["topN"], 3)]
+    normal = action in ("rank", "batch")
+    alternate = {}
+    minimum = min((row["priceCents"] for row in choices), default=None)
+    for rank, row in enumerate(visible, 1):
+        gap = f["budget"]*100-row["priceCents"]
+        row.update(rank=rank, budgetGapCents=gap)
+        for factor in row["factors"]:
+            key = factor["key"]
+            if normal and key not in alternate:
+                # Removing a taste may admit a third tag into the two counted preferences.
+                rescored = (_ranked(other, cfg, f, signals, None, key) for other in choices)
+                alternate[key] = {other["id"]: pos for pos, other in
+                                  enumerate(sorted(rescored, key=_order), 1)}
+            without = alternate[key][row["id"]] if normal else rank
+            factor.update(withoutRank=without, promoted=normal and without > rank and factor["points"] > 0)
+        promoted = [x for x in row["factors"] if x["promoted"]]
+        positive = [x for x in row["factors"] if x["points"] > 0]
+        if action == "replace":
+            fact = row["reasons"][0]
+        elif action == "confirm":
+            fact = "已核对本餐条件"
+        elif promoted:
+            decisive = max(promoted, key=lambda x: (x["withoutRank"], x["points"]))
+            fact = decisive["label"]+"，因此排到前面"
+        elif positive:
+            fact = positive[0]["label"]
+        elif f["light"]:
+            fact = "符合清淡要求"
+        elif f["strict"]:
+            fact = "已核实不辣"
+        elif len(choices) == 1:
+            fact = "仅这道符合条件"
+        elif row["priceCents"] == minimum:
+            fact = f"{len(choices)} 道中价格最低"
+        else:
+            fact = f"符合条件的 {len(choices)} 道之一"
+        row["shortReason"] = fact+" · "+_gap(gap)
+    return visible
+
+
+def _fingerprint(meta, revision, body, choices, failures):
+    # A reproducibility key, never a credential. No input content goes to logs.
+    snapshot = ["explain-1", [meta[k] for k in api.PINS], revision, body, dict(failures),
+                [[row["id"], row["revision"], row["priceCents"], row["expiresAt"],
+                  [[x["key"], x["points"]] for x in row["factors"]]] for row in choices]]
+    return hashlib.sha256(json.dumps(snapshot,sort_keys=True,separators=(",",":")).encode()).hexdigest()
 
 
 def _eligible(conn, offer_id, cfg, meta, state, f, body, purpose):
@@ -219,7 +289,7 @@ def validate(conn, state, offer_id, context, purpose):
     _check(purpose in ("marks", "meals"))
     cfg, meta, f = _request(conn, state, context, require_version=True)
     row = _eligible(conn, offer_id, cfg, meta, state, f, context, purpose)
-    return {k: v for k, v in row.items() if k not in ("score", "reasons")}
+    return {k: v for k, v in row.items() if k not in ("score", "reasons", "factors")}
 
 
 def _suggestion(state, cfg):
@@ -239,6 +309,7 @@ def select(conn, state, body):
     failures = Counter()
     suggestion = None
     if confirming:
+        signals = None
         choices = [_eligible(conn, body.get("offer", body.get("previous")), cfg, meta, state, f, body, "meals")]
         status = "ok"
     else:
@@ -269,7 +340,7 @@ def select(conn, state, body):
             window = previous["windowId"]
             choices.sort(key=lambda r: (not (window and window == r["windowId"]), r["priceCents"], r["id"]))
         else:
-            choices.sort(key=lambda r: (-r["score"], r["priceCents"], r["id"]))
+            choices.sort(key=_order)
         if choices:
             status = "ok"
         elif not available:
@@ -280,8 +351,13 @@ def select(conn, state, body):
             status = "filtered"
         if status != "filtered":
             suggestion = None
-    items = choices[:cfg["topN"]]
+    items = _explain(choices, cfg, f, signals, body.get("action","rank"))
+    revision = (state or {}).get("revision")
+    yesterday = (date.fromisoformat(meta["day"])-timedelta(days=1)).isoformat()
     return dict(meta, effective=f, state=status, items=items, total=len(choices),
+                profileRevision=(state or {}).get("profileRevision",revision),
+                requestVersion=_fingerprint(meta,revision,body,choices,failures), explanationVersion="explain-1",
+                yesterdayRecords=sum(m["day"] == yesterday for m in (state or {}).get("meals",[])),
                 feedbackSuggestion=_suggestion(state, cfg),
                 failures=dict(failures), reasons=items[0]["reasons"] if items else list(failures),
                 suggestion=suggestion, message=cfg["empty"].get(status, ""),

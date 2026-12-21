@@ -22,8 +22,8 @@ class MealLayoutTest {
             "homeSections" to listOf("条件","首选","备选"),"day" to "2026-12-21")
         b.f=MealScope("甲","2026-12-21","午餐")
         fun sample(id:String)=obj("id" to id,"name" to "测试菜$id","place" to "一食堂",
-            "stall" to "03 号窗口","priceCents" to if(id=="1")1200 else 1300,"category" to "饭类","reasons" to listOf("偏好清淡","预算内"))
-        b.rank=obj("effective" to obj("budget" to 15),"items" to listOf(sample("1"),sample("2")))
+            "stall" to "03 号窗口","priceCents" to if(id=="1")1200 else 1300,"category" to "饭类","rank" to id.toInt(), "factors" to listOf(obj("source" to "favorites", "key" to "favorite", "points" to 2, "promoted" to true, "withoutRank" to 3, "label" to "已收藏")),"reasons" to listOf("偏好清淡","预算内"))
+        b.rank=obj("total" to 5,"explanationVersion" to "explain-1","effective" to obj("budget" to 15),"items" to listOf(sample("1"),sample("2")))
         ui.setContent {
             val density=androidx.compose.ui.platform.LocalDensity.current
             androidx.compose.runtime.CompositionLocalProvider(
@@ -38,6 +38,15 @@ class MealLayoutTest {
         ui.onNodeWithText("默认预算").assertIsDisplayed()
         ui.onNodeWithText("调整条件").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         ui.onNodeWithText("就吃这个").performScrollTo().assertIsDisplayed()
+    }
+    @Test fun reasonExpandsAndClosesWithoutChangingSelection(){
+        start()
+        ui.onNodeWithContentDescription("为什么推荐测试菜1").assertHasClickAction().performClick()
+        ui.onNodeWithText("去掉这项会排第 3",substring=true).assertIsDisplayed()
+        ui.onNodeWithText("调整本餐").assertHasClickAction()
+        ui.onNodeWithText("收起依据").performClick()
+        ui.onNodeWithText("去掉这项会排第 3",substring=true).assertDoesNotExist()
+        ui.onNodeWithText("就吃这个").assertIsDisplayed()
     }
     @Test fun immediatelyChooseWithoutAPhotoOrScrolling(){
         start()
