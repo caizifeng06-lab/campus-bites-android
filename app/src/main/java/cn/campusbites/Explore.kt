@@ -1,0 +1,300 @@
+package cn.campusbites
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
+import java.time.*
+import java.time.format.DateTimeFormatter
+import java.util.UUID
+
+@Composable fun Explore(s:AppState) {
+    var campus by remember { mutableStateOf(s.filters.campus) }
+    var kind by remember {mutableStateOf("校内")}
+    var query by remember {mutableStateOf("")}
+    var place by remember {mutableStateOf("全部地点")}
+    var category by remember {mutableStateOf("全部分类")}
+    var sort by remember {mutableStateOf("综合")}
+    var price by remember {mutableStateOf("价格")}
+    var chooser by remember {mutableStateOf("")}
+    val main = remember(s.menu,campus,kind) {s.menu.filter {it.kind==kind && (it.campus==campus || campus=="全部")}}
+    val data=remember(main,query,place,category,sort,price) {
+        val rows=main.filter {
+            (place=="全部地点"||place==it.place) && (category=="全部分类"||category==it.category) &&
+            (price=="价格" || (it.price?:Double.MAX_VALUE)<=price.substringBefore("元").toDouble()) &&
+            (it.name+it.place+it.stall+it.category+it.tags.joinToString()).contains(query.trim(),true) &&
+            (sort!="外卖线索" || it.delivery!="")
+        }
+        when(sort) {
+            "价格升序"->rows.sortedBy {it.price?:Double.MAX_VALUE}
+            "资料日期"->rows.sortedByDescending {it.date}
+            else-> {
+                val highlights=listOf("牛肉炒河粉","咖喱鸡盖浇饭","烧鸭套餐","葡挞","麻婆豆腐","白切鸡套餐","宫保鸡丁",
+                    "芒果豆花奶冻芋圆","棒棒鸡","香料辣鸡咖喱饭","煎饺","钵钵鸡","杂粮煎饼","杨枝甘露","胡椒猪肚鸡")
+                rows.groupBy{it.place}.values.flatMap { it.withIndex() }.sortedWith(
+                    compareBy<IndexedValue<Offer>> { if(it.value.stall.contains("教师"))2 else if(it.value.name in highlights)0 else 1 }
+                        .thenBy{highlights.indexOf(it.value.name)}.thenBy{it.index}).map{it.value}
+            }
+        }
+    }
+    val scroll=rememberLazyGridState()
+    LaunchedEffect(data){scroll.scrollToItem(0)}
+    Column(Modifier.fillMaxSize().padding(horizontal=17.dp)) {
+        Row(Modifier.fillMaxWidth().height(54.dp),verticalAlignment=Alignment.CenterVertically) {
+            Label("发现",18,strong=true,modifier=Modifier.weight(1f))
+            Chip(if(campus=="全部")"全部校区" else campus+"校区",arrow=true){chooser="校区"}
+            Glyph(Icons.Outlined.Info,"资料说明"){s.modal="资料说明"}
+        }
+        SmallField(query,"搜索菜品、食堂、窗口或商家"){query=it}
+        Row(horizontalArrangement=Arrangement.spacedBy(22.dp)) {
+            for((code,text) in listOf("校内" to "校内食堂","周边" to "周边商家")){
+                val sel=kind==code
+                Column(Modifier.clickable {kind=code;place="全部地点";sort="综合";query="";category="全部分类";price="价格"}) {
+                    Label(text,14,if(sel)Ink else Grey,sel,Modifier.padding(vertical=12.dp,horizontal=5.dp))
+                    Box(Modifier.width(68.dp).height(2.dp).background(if(sel) Jade else White))
+                }
+            }
+        }
+        HorizontalDivider(color=Line)
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(7.dp)){
+            Chip(if(place=="全部地点")if(kind=="校内")"全部食堂" else "全部商户" else place.take(9),chosen=place!="全部地点",arrow=true){chooser="地点"}
+            Chip(category,chosen=category!="全部分类",arrow=true){chooser="分类"}
+            Chip(price,chosen=price!="价格",arrow=true){chooser="价格"}
+            Chip(sort,chosen=sort!="综合",arrow=true){chooser="排序"}
+        }
+        Label(if(s.loading)"读取本机目录…" else "${data.size} 条 · ${data.distinctBy{it.place}.size} 处 · 价格与供应待核实 · AI 配图",11,Grey,max=1)
+        s.menu.firstOrNull{it.id==s.comparison}?.let { pinned ->
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Label("对比中 · "+pinned.name+"　再选一道查看",12,Jade,modifier=Modifier.weight(1f),max=1)
+                Label("取消",12,Grey,modifier=Modifier.clickable{s.comparison=""}.padding(8.dp))
+            }
+        }
+        Space(8)
+        if(data.isEmpty()&&!s.loading){
+            Space(30);Label("没有匹配项，请尝试切换校区或清空条件。",13,Grey)
+            Space(10);Chip("清空条件"){query="";place="全部地点";sort="综合";price="价格";category="全部分类";campus="全部"}
+        }
+        LazyVerticalGrid(GridCells.Fixed(2),Modifier.weight(1f),state=scroll,
+            horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(17.dp),
+            contentPadding=PaddingValues(bottom=24.dp)){
+            items(data,key={it.id}){ o->
+                Column(Modifier.clickable{s.detail(o)}) {
+                    Box {
+                        FoodImage(o,Modifier.fillMaxWidth().aspectRatio(1.52f))
+                        Box(Modifier.align(Alignment.TopEnd).padding(5.dp).clip(R8).background(Ink.copy(alpha=.33f))
+                            .clickable{s.star(o)}.padding(7.dp)){
+                            Icon(if(o.id in s.me.favorites) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
+                                "收藏"+o.name,Modifier.size(17.dp),tint=White)
+                        }
+                    }
+                    Space(6)
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Label(o.name,13,strong=true,modifier=Modifier.weight(1f),max=1)
+                        Space(3);Label(money(o.price)+(if(o.spec in listOf("串","份","煲","个","只"))"/"+o.spec else ""),12,if(o.price==null)Grey else Orange,true)
+                    }
+                    Label(o.location,11,Grey,max=1)
+                    if(o.revision>0) Label(if(o.valid(s.day.toString(),s.filters.period)) "本餐已核实" else "本餐待核实",11,Jade)
+                }
+            }
+        }
+    }
+    if(chooser!="") {
+        val choices=when(chooser){
+            "校区" ->listOf("全部","粤海","丽湖")
+            "地点" ->listOf("全部地点")+main.map{it.place}.distinct()
+            "分类" ->listOf("全部分类")+main.map{it.category}.distinct()
+            "价格" ->listOf("价格","10元内","15元内","20元内","30元内","50元内")
+            else ->listOfNotNull("综合","价格升序","资料日期",if(kind=="周边") "外卖线索" else null)
+        }
+        AlertDialog(onDismissRequest={chooser=""},title={Label(chooser,16,strong=true)},containerColor=White,
+            text={Column(Modifier.verticalScroll(rememberScrollState())){
+                choices.forEach {item-> Label(item,13,if(item in listOf(campus,place,price,category,sort))Jade else Ink,
+                    modifier=Modifier.fillMaxWidth().clickable {
+                        when(chooser){
+                            "校区"->{campus=item;place="全部地点";category="全部分类"}
+                            "地点"->place=item
+                            "分类"->category=item
+                            "价格"->price=item
+                            else->sort=item
+                        };chooser=""
+                    }.padding(vertical=11.dp)) }
+            }},confirmButton={TextButton(onClick={chooser=""}){Text("取消")}})
+    }
+}
+
+@Composable fun DirectoryPanel(s:AppState) {
+    val o=s.menu.find {it.id==s.active?.id}
+    val pinned=s.menu.find {it.id==s.comparison}
+    when(s.modal) {
+        "菜品对比" -> if(o!=null && pinned!=null) {
+            Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                for(row in listOf(pinned,o)) Column(Modifier.weight(1f)){
+                    FoodImage(row,Modifier.fillMaxWidth().aspectRatio(1.48f))
+                    Space(8);Label(row.name,14,strong=true)
+                    Label(money(row.price),14,Orange,true)
+                    Label(row.spec.ifBlank{"规格未知"},12,Grey)
+                    Space(8);Label(row.campus+" · "+row.location,12)
+                    Label(if(row.valid(s.day.toString(),s.filters.period)) "本餐已核实" else "本餐待核实",12,Jade)
+                    Label("资料日期 "+row.date.ifBlank{"未知"},11,Grey)
+                    if(row.checked!="") Label("核对于 "+row.checked+" "+row.period,11,Grey)
+                    Space();Action("查看详情",Modifier.fillMaxWidth(),false){s.detail(row)}
+                }
+            }
+            Space()
+            Label("仅供参考。请核对规格、核实日期和实际售价，周边餐品未计配送费。",12,Grey)
+            Space();Action("结束对比",Modifier.fillMaxWidth()){s.comparison="";s.modal=""}
+        }
+        "资料说明" -> {
+            val uri=LocalUriHandler.current
+            Label("离线资料包　2026-12-21",14,strong=true)
+            Space()
+            Label("校内和周边信息来自公开资料。发布日期与现场核实时间分别记录。历史价格仅供参考，供应、营业及是否可送达以当日核实为准。示例菜单用于体验流程。图片为 AI 品类示意，非门店实拍。")
+            Space()
+            Label("南区二楼部分数据由 ljunnan24-hash 整理，按 CC BY 4.0 许可改编，已调整分类并精简字段。",12,Grey)
+            Space()
+            Action("查看数据许可",primary=false){runCatching{uri.openUri("https://creativecommons.org/licenses/by/4.0/")}}
+        }
+        "详情" -> if(o!=null) {
+            val uri=LocalUriHandler.current
+            val context=LocalContext.current
+            fun copy(text:String) {
+                val clip=context.getSystemService(android.content.ClipboardManager::class.java)
+                clip?.setPrimaryClip(android.content.ClipData.newPlainText("食间",text))
+            }
+            FoodImage(o,Modifier.fillMaxWidth().aspectRatio(2.25f));Space()
+            Row { Label(o.name,16,strong=true,modifier=Modifier.weight(1f));Label(money(o.price),15,Orange,true) }
+            Space(5);Label(o.campus+" · "+o.location,13)
+            Label(o.category+" · "+o.spec.ifBlank{"规格未注明"}+" · AI 示意图",12,Grey)
+            Space()
+            Label(if(o.demo)"教学样例，非真实在售菜单" else if(o.valid(s.day.toString(),s.filters.period))"本餐已核实" else "本餐待核实 · 不作为当前在售推荐",13,Jade,true)
+            Label("资料来源　"+o.source+"　"+o.date.ifBlank{"日期不详"},12,Grey)
+            if(!o.demo) {
+                Label("核实记录　"+if(o.checked.isBlank())"未现场核实，历史价格仅供参考" else "${o.checked} ${o.period} · ${o.status} · 仅当餐有效",12,Grey)
+                if(o.kind=="周边")Label("外卖线索　"+o.delivery.ifBlank{"暂无可核实信息"}+"。当前配送请自行确认。",12,Grey)
+                if(o.stall.contains("教师"))Label("教师窗口，学生购买资格待核实。",12,Orange)
+                if(o.source.contains("ljunnan24-hash"))Label("CC BY 4.0 · 已整理字段和分类",11,Grey)
+                if(o.url.startsWith("https://") || o.url.startsWith("http://")) Label("查看公开来源 ↗",13,Jade,true,Modifier.clickable {
+                    runCatching{uri.openUri(o.url)}.onFailure {copy(o.url);s.modal="";s.banner="来源地址已复制"}
+                }.padding(vertical=9.dp))
+            }
+            Label("配料与过敏风险请向窗口核实。",12,Grey)
+            Space()
+            Row(horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+                Action(if(o.id in s.me.favorites)"取消收藏" else "收藏",Modifier.weight(1f),false){s.star(o)}
+                Action(if(o.id in s.me.blocked)"取消避雷" else "避雷",Modifier.weight(1f),false){
+                    s.update(s.me.copy(blocked=o.id.toggledIn(s.me.blocked)),"已更新避雷")
+                }
+                Action("记一餐",Modifier.weight(1f)){s.record(o)}
+            }
+            Space()
+            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                if(!o.demo)Chip(when(pinned?.id){null->"加入对比";o.id->"取消对比";else->"查看对比"},chosen=pinned!=null){
+                    when(pinned?.id) {
+                        null->{s.comparison=o.id;s.modal="";s.tab=1}
+                        o.id->s.comparison=""
+                        else->s.modal="菜品对比"
+                    }
+                }
+                Chip("复制菜名"){copy(o.name);s.modal="";s.banner="已复制菜名，可自行搜索"}
+                if(!o.demo)Chip("提交纠错"){s.modal="提交纠错"}
+                if(s.ranking.results.any{it.item.id==o.id}) Chip("选这道"){
+                    s.feature(o.id,true);s.tab=0;s.modal=""
+                }
+            }
+        }
+        "提交纠错","新增菜品" -> Propose(s,if(s.modal=="新增菜品")null else o)
+        "维护小组" -> Review(s)
+    }
+}
+
+@Composable private fun Propose(s:AppState,old:Offer?) {
+    var name by remember{mutableStateOf(old?.name.orEmpty())}
+    var place by remember{mutableStateOf(old?.place.orEmpty())}
+    var stall by remember{mutableStateOf(old?.stall.orEmpty())}
+    var price by remember{mutableStateOf(old?.price?.toString().orEmpty())}
+    var proof by remember{mutableStateOf("")}
+    var tags by remember{mutableStateOf(old?.tags.orEmpty())}
+    var knownFree by remember{mutableStateOf(emptySet<String>())}
+    var op by remember{mutableStateOf(if(old==null)"新增" else "核实供应")}
+    var period by remember{mutableStateOf(s.filters.period)}
+    var campus by remember{mutableStateOf(old?.campus?:s.filters.campus)}
+    Label("提交到本机维护组。审核后才会改动目录，不要填写个人信息。",12,Grey)
+    Space()
+    if(old==null){
+        Options(listOf("粤海","丽湖"),setOf(campus)){campus=it}
+        Space();SmallField(place,"食堂或餐厅名称"){place=it.take(50)}
+        Space();SmallField(stall,"窗口"){stall=it.take(50)}
+        Space();SmallField(name,"菜品名称"){name=it.take(60)}
+    }else {
+        Label(old.location+" · "+old.name,14,strong=true)
+        val actions=if(old.status in listOf("窗口关闭","窗口暂停")) windowActions
+            else listOf("核实供应","价格变更","暂停供应","重新供应")+windowActions
+        Space();Options(actions,setOf(op)){op=it}
+        if(op in windowActions) Label(if(!old.specificWindow)"窗口未知或不唯一，只影响此条目。" else "本次更新影响同一窗口的所有菜。复业后需逐道确认供应。",12,Orange)
+    }
+    Section("核实餐次 · ${s.day}");Options(periods,setOf(period)){period=it}
+    val active=op!="暂停供应" && op !in windowActions
+    Space();if(active)SmallField(price,"现场核实的价格（元）"){price=it.take(7)}
+    if(active) {
+        Section("口味标签")
+        Options(flavors,tags){tags=it.toggledIn(tags)}
+        Section("窗口明确确认不含的食材")
+        Label("未确认请留空，默认配料未知。不得凭菜名推断。",12,Grey)
+        Space(8);Options(allergens,knownFree){knownFree=it.toggledIn(knownFree)}
+    }
+    Space();SmallField(proof,"填写证据来源，如现场价牌、窗口及时间"){proof=it.take(120)}
+    Space()
+    val value=price.toDoubleOrNull()
+    Action("提交审核",Modifier.fillMaxWidth(),enabled=name.isNotBlank()&&place.isNotBlank()&&proof.isNotBlank()&&
+        (old?.status !in setOf("窗口暂停","窗口关闭") || op in windowActions)&&
+        (!active || (value!=null && value in 0.0..999.99 && Regex("[0-9]+(\\.[0-9]{1,2})?").matches(price)))) {
+        val item=(old?:Offer(name.trim(),place.trim(),stall.trim(),campus=campus,id=UUID.randomUUID().toString(),
+            source="本机维护组",date=s.day.toString())).copy(price=if(active)value else old?.price,
+            period=period,checked=s.day.toString(),status=if(active)"供应" else op, tags=tags, knownFree=knownFree)
+        val c=Change(item,op,proof,s.currentUser?:"游客")
+        s.publish(s.directory.copy(changes=listOf(c)+s.directory.changes))
+        s.modal="";s.banner="已提交，等待维护组审核"
+    }
+}
+@Composable private fun Review(s:AppState) {
+    val d=s.directory
+    val user=s.currentUser
+    val allowed=s.isMaintainer && user!=null && user in d.members
+    Label("本机共用目录 · ${d.members.size} 位维护者\n可在开发服务创建维护账号。普通学生可报错，审核权仅向维护者开放。",12,Grey)
+    Space()
+    if(s.isMaintainer && user!=null && !allowed) {
+        Action("加入本机维护组") {s.publish(d.copy(members=d.members+user))}
+        Space()
+    }
+    Action("新增食堂或菜品",Modifier.fillMaxWidth(),false){s.modal="新增菜品"}
+    if(d.changes.isEmpty()){Space();Label("暂无变更申请",13,Grey)}
+    for(c in d.changes)key(c.id) {
+        Space();HorizontalDivider(color=Line);Space()
+        Label(c.item.name+" · "+c.operation+" · "+c.result,14,strong=true)
+        Label(c.item.location+" · "+c.item.checked+c.item.period,12,Grey)
+        Label("原价格 "+money((c.old?:s.menu.find{it.id==c.item.id})?.price)+" → "+money(c.item.price),12,Grey)
+        Label("来源　"+c.proof+" · "+c.author,12)
+        Label("确认不含　"+c.item.knownFree.joinToString("、").ifBlank{"未知"}+"　口味 "+c.item.tags.joinToString("、").ifBlank{"未知"},12,Grey)
+        if(c.result!="待审核") {
+            val time=Instant.ofEpochMilli(c.reviewed).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
+            Label("${c.reviewer}　$time　${c.explanation}",12,Jade)
+            if(c.result=="版本冲突")Label("目录已有新版本，请从详情页重新核对后提交。",12,Orange)
+        } else if(allowed) {
+            var why by remember{mutableStateOf("")};Space()
+            SmallField(why,"审核依据与理由"){why=it.take(100)};Space()
+            Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                for(ok in listOf(false,true)) Action(if(ok)"采纳" else "驳回",Modifier.weight(1f),ok,why.isNotBlank()){
+                    s.publish(d.review(c.id,ok,user!!,why,s.base))
+                }
+            }
+        }
+    }
+}
