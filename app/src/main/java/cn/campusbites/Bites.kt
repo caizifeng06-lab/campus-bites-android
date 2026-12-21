@@ -17,6 +17,8 @@ private fun CloudError.messageForUi()=when(code){
     "username_taken"->"账号已被使用"
     "login_failed"->"账号或密码错误"
     "invalid_response"->"服务返回的数据有误，请重试"
+    "ledger_inconsistent"->"云端记录暂时无法核对，已暂停读写，请稍后重试"
+    "suggestion_changed"->"反馈建议有变化，请重新查看"
     "undo_conflict"->"相关内容已修改，无法撤销"
     "reconfirm_restriction"->"规则已更新，请核对忌口条件"
     "no_longer_eligible"->"当前条件不符 · "+detail.s("reason")
@@ -78,11 +80,19 @@ class Bites:ViewModel(){
     var onboarding by mutableStateOf(false)
         private set
     // Never use a suspended scope until the service has identified the same account.
-    private data class Resume(val owner:String,val scope:MealScope,val target:Target,val choice:J?,val receipt:Write?)
+    private var draft:MealDraft?=null
+    internal fun discardDraft(){draft=null}
+    internal fun editor(item:J?,row:J?):MealDraft{
+        val saved=draft
+        if(saved!=null && saved.belongs(me,f,item,row))return saved
+        return MealDraft(me.s("uid"),me.i("revision"),f,item,row).also{if(member)draft=it}
+    }
+    private data class Resume(val owner:String,val scope:MealScope,val target:Target,val choice:J?,
+        val receipt:Write?,val draft:MealDraft?)
     private var interrupted:Resume?=null
     private var autoPeriod=true
 
-    private fun <T> work(run:()->T,fail:(CloudError)->Unit={error=it.messageForUi()},done:(T)->Unit){
+    private fun <T> work(run:()->T,fail:(CloudError)->Unit={error=it.messageForUi()},submitted:Write?=null,done:(T)->Unit){
         if(busy)return
         busy=true
         message=""
@@ -97,13 +107,16 @@ class Bites:ViewModel(){
                 if(ticket!=sequence)return@launch
                 busy=false
                 val e=ex as? CloudError?:CloudError(0,"invalid_response")
-                if(e.status==401 && session!=null) expireSession() else fail(e)
+                if(e.status==401 && session!=null){
+                    if(e.code=="verify_after_login")uncertain=submitted
+                    expireSession()
+                }else fail(e)
             }
         }
     }
 
     private fun expireSession(){
-        val resume=if(member) Resume(me.s("uid"),f,target,chosen,uncertain) else null
+        val resume=if(member) Resume(me.s("uid"),f,target,chosen,uncertain,draft) else null
         reset()
         interrupted=resume
         gate=Gate.Login
@@ -144,6 +157,7 @@ class Bites:ViewModel(){
         completed=null
         busy=false
         session=null
+        discardDraft()
         configRevisions.clear()
         interrupted=null
         entering=false
@@ -190,6 +204,7 @@ class Bites:ViewModel(){
         val key=session
         val want=f
         stack=stack.take(1)
+        discardDraft()
         if(old?.id()==chosen?.id())clearChoice()
         work({loadSnapshot(key,want,true)},::loadError){p->
             accept(p)
@@ -267,16 +282,35 @@ class Bites:ViewModel(){
             val identity=key?.let(::readMe)
             val same=resume?.owner!=null && resume.owner==identity?.s("uid")
             val desired=if(same)resume!!.scope else want
-            loadSnapshot(key,desired,showMenu,autoPeriod && !same,identity)
+            val verify=if(same)resume!!.target.item?.takeIf{resume.target.route==Route.Eat} ?: resume.choice else null
+            loadSnapshot(key,desired,showMenu,autoPeriod && !same,identity,selected=verify)
         },::loadError){data->
             accept(data)
             entering=false
             interrupted=null
             if(resume!=null && resume.owner==me.s("uid")){
-                if(f.day==resume.scope.day && f.period==resume.scope.period)
-                    chosen=rank.rows().firstOrNull{it.id()==resume.choice?.id() && it.opt("revision")==resume.choice?.opt("revision")}
+                if(f==resume.scope && resume.choice!=null)
+                    chosen=(rank.rows()+listOfNotNull(data.checkedChoice)).firstOrNull{
+                        it.id()==resume.choice.id() && it.opt("revision")==resume.choice.opt("revision") &&
+                            it.money()==resume.choice.money()
+                    }
                 uncertain=resume.receipt
-                pending=resume.target
+                when{
+                    uncertain!=null -> error="未确认保存结果，请核对后再操作"
+                    resume.draft!=null -> {
+                        val destination=resume.draft.restore(data)
+                        pending=null
+                        if(destination==null){
+                            clearChoice()
+                            error="原草稿已失效，请重新核对"
+                        }else{
+                            show(destination)
+                            draft=resume.draft
+                            message="已恢复未保存的草稿，请核对后再提交"
+                        }
+                    }
+                    else->pending=resume.target
+                }
             }
             onboarding=registered && member && me.o("profile").s("onboardingState").isEmpty()
             registered=false
@@ -305,13 +339,21 @@ class Bites:ViewModel(){
         val want=f
         val showMenu=tab==1 || route==Route.Marks || route==Route.History
         val dest=target
-        val selected=chosen
+        val selected=if(dest.route==Route.Eat)dest.item else chosen
         work({loadSnapshot(key,want,showMenu,autoPeriod,selected=selected)},::loadError){p->
             // Invalidate bitmaps and replace the visible snapshot in one UI turn.
             // An earlier generation bump can refetch a just-revoked URL.
             CloudApi.clear()
             accept(p)
-            if(dest.route.needsItem || dest.route==Route.Detail || dest.route==Route.Compare){
+            val active=draft
+            if(active!=null){
+                val restored=active.restore(p)
+                if(restored==null){
+                    discardDraft()
+                    stack=stack.take(1)
+                    if(error.isBlank())error="原草稿已失效，请重新核对"
+                }else if(dest.route==Route.Eat)stack=stack.dropLast(1)+restored
+            }else if(dest.route.needsItem || dest.route==Route.Detail || dest.route==Route.Compare){
                 stack=stack.take(1)
                 if(dest.route!=Route.Compare && error.isBlank())open(dest)
             }
@@ -383,6 +425,7 @@ class Bites:ViewModel(){
             else error="请先核对上次提交"
         }else if(gate!=Gate.App)cancel()
         else if(stack.size>1){
+            discardDraft()
             positions.remove(route)
             stack=stack.dropLast(1)
             error="";message=""
@@ -390,6 +433,7 @@ class Bites:ViewModel(){
     }
     fun go(r:Route,item:J?=null)=open(Target(r,item))
     private fun show(dest:Target){
+        if(dest!=target)discardDraft()
         if(dest.route in tabs)stack=listOf(dest)
         else{
             positions.remove(dest.route)
@@ -480,14 +524,16 @@ class Bites:ViewModel(){
                 }else CloudApi.call("/v2/me/"+task.resource,task.payload,key)
             }catch(e:CloudError){
                 if(e.status!=0)throw e
-                try{receipt()}catch(v:CloudError){if(v.status==401)throw v else throw e}
+                try{receipt()}catch(v:CloudError){
+                    if(v.status==401)throw CloudError(401,"verify_after_login") else throw e
+                }
             }
             require(result.s("requestId")==id && result.s("resource")==task.resource &&
                 result.opt("revision") is Int && result.i("revision")>task.payload.i("base"))
             if(!finishing && result.has("currentRevision") && result.i("currentRevision")!=result.i("revision"))
                 throw CloudError(409,"changed")
             val p=try{loadSnapshot(key,want,catalog,deferRank=finishing,selected=selected)}catch(e:CloudError){
-                if(e.status==401)throw e else throw CloudError(0,"uncertain")
+                if(e.status==401)throw CloudError(401,"verify_after_login") else throw CloudError(0,"uncertain")
             }
             require(p.me.s("uid")==prior.s("uid") && receiptIsCurrent(result,p.me))
             p to result
@@ -509,6 +555,7 @@ class Bites:ViewModel(){
                     work({loadSnapshot(key,before,catalog || old!=null,selected=selected)},::loadError){p->
                         accept(p)
                         stack=stack.take(1)
+                        discardDraft()
                         if(error.isNotBlank())return@work
                         val changed=listOf("profile" to "口味档案","favorites" to "收藏","blocked" to "避雷",
                             "meals" to "记录","history" to "历史").filter{prior.opt(it.first)?.toString()!=me.opt(it.first)?.toString()}
@@ -516,8 +563,9 @@ class Bites:ViewModel(){
                     }
                 }else error=e.messageForUi()
             }
-        }){(p,result)->
+        },submitted=task){(p,result)->
             if(finishing)clearChoice()
+            discardDraft()
             accept(p)
             uncertain=null
             if(onboarding && task.resource=="profile"){

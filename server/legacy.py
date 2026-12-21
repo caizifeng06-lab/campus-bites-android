@@ -31,7 +31,9 @@ class Reject(Exception):
 def migrated(conn, uid):
     # A restored marker by itself is not proof that the imported ledger survived.
     return conn.execute("""SELECT 1 FROM legacy_imports i JOIN ledger_heads h ON h.uid=i.uid
-        WHERE i.uid=? AND h.revision>0 AND (i.status='protected' OR
+        WHERE i.uid=? AND typeof(h.revision)='integer' AND typeof(i.source_revision)='integer'
+        AND i.source_revision BETWEEN 0 AND 9223372036854775806
+        AND h.revision>0 AND (i.status='protected' OR
         (i.status IN ('imported','deleted') AND h.revision>=i.source_revision))""",
         (uid,)).fetchone() is not None
 

@@ -226,7 +226,7 @@ private fun FeedbackLog(b: Bites, open: (String) -> Unit) {
         suggestion.opt("config_version")==b.cfg.opt("config_version") &&
         threshold>0 && sources.size>=threshold && sources.distinct().size==sources.size &&
         sources.all{id->meals.any{it.id()==id && it.s("note")=="太油"}}
-    if(valid && source!=null){
+    if(valid){
         var confirm by remember(b.me,b.rank){mutableStateOf(false)}
         val ready=!b.busy && b.uncertain==null
         Column(Modifier.fillMaxWidth().background(Mint,corners).padding(14.dp),verticalArrangement=gap){
@@ -338,20 +338,21 @@ private fun Editor(b:Bites, offer:J?, previous:J?, scroll:ScrollState) {
     val device = LocalContext.current
     val focus = LocalFocusManager.current
     val old = previous ?: J()
-    var name by remember { mutableStateOf(old.s("name")) }
-    var pasted by remember { mutableStateOf(false) }
-    var price by remember { mutableStateOf(if(old.isNull("priceCents")) "" else old.money().removePrefix("¥")) }
-    var day by remember { mutableStateOf(previous?.s("day") ?: b.f.day) }
-    var period by remember { mutableStateOf(previous?.s("period") ?: b.f.period) }
-    var location by remember { mutableStateOf(old.s("location")) }
-    var spec by remember { mutableStateOf(old.s("spec")) }
-    var category by remember { mutableStateOf(old.s("category")) }
-    var rating by remember { mutableStateOf(old.s("rating")) }
-    var note by remember { mutableStateOf(old.s("note")) }
-    var action by remember { mutableStateOf(old.s("action")) }
-    var comment by remember { mutableStateOf(old.s("comment")) }
-    var keep by remember { mutableStateOf(true) }
-    var trial by remember { mutableStateOf<J?>(null) }
+    val draft=remember(b.epoch,b.f,b.me.i("revision"),offer?.id(),previous?.id()){b.editor(offer,previous)}
+    var name by draft.name
+    var pasted by draft.pasted
+    var price by draft.price
+    var day by draft.day
+    var period by draft.period
+    var location by draft.location
+    var spec by draft.spec
+    var category by draft.category
+    var rating by draft.rating
+    var note by draft.note
+    var action by draft.action
+    var comment by draft.comment
+    var keep by draft.keep
+    var trial by remember(draft,b.cfg) { mutableStateOf<J?>(null) }
     val fresh = offer!=null
     val context = if(offer==null)b.f.request().apply{pins.forEach{put(it,b.cfg.get(it))}}
         else b.f.context(b.cfg,offer)
@@ -481,7 +482,7 @@ fun Journal(b:Bites) {
         mutableStateOf(selected.isNotEmpty() && selected==initial && b.me.i("revision")==initialRevision)
     }
     val row=b.me.rows("meals").firstOrNull{it.id()==selected}
-    fun close(){ if(editing) editing=false else selected="" }
+    fun close(){ b.discardDraft();if(editing) editing=false else selected="" }
     BackHandler(enabled=row!=null && !b.busy){close()}
     key(b.route,selected,editing,b.target.id,b.me.i("revision")){
         val scroll=remember{ScrollState(0)}

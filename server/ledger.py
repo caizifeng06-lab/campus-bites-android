@@ -58,6 +58,7 @@ PROFILE_DEFAULTS = dict(onboardingState="", strictNoSpice=False)
 FEEDBACK = ("rating","note","action","comment")
 RESOURCES = ("profile","marks","meals","feedback","history")
 REQUEST = re.compile(r"[A-Za-z0-9_-]{16,64}")
+MAX_REVISION = 2**63 - 1
 
 
 def need(ok, code="bad_fields"):
@@ -70,15 +71,109 @@ def revision(conn, uid):
     return row[0] if row else 0
 
 
+def check_profile_shape(profile):
+    # A snapshot can predate today's catalog. Check the stored types without
+    # invalidating older campus names or tags due to a later policy update.
+    budget = profile.get("budget")
+    if (not set(PROFILE) <= profile.keys() or profile.keys()-set(PROFILE)-PROFILE_DEFAULTS.keys()
+            or any(type(profile[k]) is not str for k in ("campus","place","spice"))
+            or (budget is not None and (type(budget) is not int or not 1 <= budget <= 500))
+            or type(profile.get("strictNoSpice",False)) is not bool
+            or profile.get("onboardingState","") not in ("","skipped","completed")):
+        raise Problem(503,"ledger_inconsistent")
+    for key in ("likes","avoids"):
+        labels = profile[key]
+        if (type(labels) is not list or any(type(x) is not str for x in labels)
+                or len(labels) != len(set(labels))):
+            raise Problem(503,"ledger_inconsistent")
+
+
+def profile_snapshot(conn, uid):
+    profile = dict(campus="", place="", budget=None, likes=[], avoids=[], spice="")
+    try:
+        for key,val in conn.execute("SELECT field,value FROM profiles WHERE uid=?", (uid,)):
+            profile[key] = json.loads(val)
+    except (TypeError,ValueError,RecursionError):
+        raise Problem(503,"ledger_inconsistent") from None
+    check_profile_shape(profile)
+    return profile
+
+
+def request_digest(area, base, data):
+    return hashlib.sha256(dump([area,base,data]).encode()).digest()
+
+
+def check_deleted_rows(conn, uid):
+    # Each accepted mutation has base = revision - 1. Later writes clear the
+    # receipt body, but the digest still identifies an explicit delete. The
+    # previous value is nulled on undo or replacement, so those are excluded.
+    rows = conn.execute("""SELECT c.area,c.field,c.revision,r.digest FROM ledger_changes c
+            JOIN ledger_requests r USING(uid,revision)
+            WHERE c.uid=? AND c.area=r.resource AND c.previous IS NOT NULL AND c.previous<>'null'
+            AND ((c.area='meals' AND EXISTS(
+                SELECT 1 FROM meals WHERE uid=c.uid AND id=c.field))
+              OR (c.area='feedback' AND EXISTS(
+                SELECT 1 FROM feedback WHERE uid=c.uid AND meal_id=c.field))
+              OR (c.area='history' AND EXISTS(
+                SELECT 1 FROM selection_history WHERE uid=c.uid AND id=c.field)))""", (uid,))
+    for area,field,rev,digest in rows:
+        delete = {"delete":True}
+        if area == "meals":
+            delete["id"] = field
+        elif area == "feedback":
+            delete["mealId"] = field
+        if type(rev) is not int or rev <= 0 or digest == request_digest(area,rev-1,delete):
+            raise Problem(503,"ledger_inconsistent")
+
+
+def check_snapshot(conn, uid):
+    """Reject a torn private restore before login or any authenticated read/write."""
+    head = revision(conn, uid)
+    if type(head) is not int or not 0 <= head <= MAX_REVISION:
+        raise Problem(503,"ledger_inconsistent")
+    profile = profile_snapshot(conn, uid)
+    last = conn.execute("""SELECT revision,resource,result FROM ledger_requests
+                           WHERE uid=? ORDER BY revision DESC LIMIT 1""", (uid,)).fetchone()
+    if not last:
+        # A migrated v1 ledger can have a nonzero head without any v2 receipts.
+        if head == 0 and conn.execute("""SELECT 1 FROM profiles WHERE uid=?1
+                UNION ALL SELECT 1 FROM marks WHERE uid=?1
+                UNION ALL SELECT 1 FROM meals WHERE uid=?1
+                UNION ALL SELECT 1 FROM feedback WHERE uid=?1
+                UNION ALL SELECT 1 FROM selection_history WHERE uid=?1
+                UNION ALL SELECT 1 FROM ledger_changes WHERE uid=?1 LIMIT 1""", (uid,)).fetchone():
+            raise Problem(503,"ledger_inconsistent")
+        return
+    if type(last["revision"]) is not int or not head or last["revision"] != head:
+        raise Problem(503,"ledger_inconsistent")
+    try:
+        result = json.loads(last["result"])
+    except (TypeError,ValueError,RecursionError):
+        raise Problem(503,"ledger_inconsistent") from None
+    if not isinstance(result,dict) or not result:
+        raise Problem(503,"ledger_inconsistent")
+    if last["resource"] == "profile":
+        check_profile_shape(result)
+        if (PROFILE_DEFAULTS | result) != (PROFILE_DEFAULTS | profile):
+            raise Problem(503,"ledger_inconsistent")
+    if last["resource"] == "meals":
+        # A current delete receipt must never expose a meal from an earlier copy.
+        key = result.get("id")
+        if not isinstance(key,str) or not key:
+            raise Problem(503,"ledger_inconsistent")
+        present = conn.execute("SELECT 1 FROM meals WHERE uid=? AND id=?", (uid,key)).fetchone()
+        if bool(present) == (result.get("deleted") is True):
+            raise Problem(503,"ledger_inconsistent")
+    check_deleted_rows(conn,uid)
+
+
 def profile_campus(conn, uid):
     row = conn.execute("SELECT value FROM profiles WHERE uid=? AND field='campus'", (uid,)).fetchone()
     return (json.loads(row[0]) or None) if row else None
 
 
 def state(conn, uid):
-    profile = dict(campus="", place="", budget=None, likes=[], avoids=[], spice="")
-    for key,val in conn.execute("SELECT field,value FROM profiles WHERE uid=?", (uid,)):
-        profile[key] = json.loads(val)
+    profile = profile_snapshot(conn, uid)
     result = dict(revision=revision(conn, uid), profile=profile, favorites=[], blocked=[], meals=[], history=[])
     for kind,offer in conn.execute("SELECT kind,offer FROM marks WHERE uid=? ORDER BY offer", (uid,)):
         result["favorites" if kind=="favorite" else "blocked"].append(offer)
@@ -399,9 +494,9 @@ def mutate(conn, uid, area, body):
     need(type(body) is dict and set(body)=={"requestId","base","data"})
     key = request_key(body["requestId"])
     base,data = body["base"],body["data"]
-    need(type(base) is int and base>=0 and type(data) is dict and data)
+    need(type(base) is int and 0 <= base <= MAX_REVISION and type(data) is dict and data)
     head = revision(conn,uid)
-    digest = hashlib.sha256(dump([area,base,data]).encode()).digest()
+    digest = request_digest(area,base,data)
     done = conn.execute("SELECT * FROM ledger_requests WHERE uid=? AND request_id=?",(uid,key)).fetchone()
     if done:
         if done["digest"]!=digest:
@@ -411,6 +506,8 @@ def mutate(conn, uid, area, body):
         return receipt(done,head)
     if base!=head:
         raise Problem(409,"changed",revision=head)
+    if head == MAX_REVISION:
+        raise Problem(503,"ledger_revision_exhausted")
     now = policy.now()*1000
     personal = personal_state(conn,uid)
     if area=="undo":

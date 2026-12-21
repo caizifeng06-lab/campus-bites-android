@@ -121,6 +121,7 @@ def ready(conn,user):
                   conn.execute("SELECT 1 FROM legacy_imports WHERE uid=?", (user["uid"],)).fetchone())
     if has_legacy and not legacy.migrated(conn,user["uid"]):
         raise Problem(503,"migration_required")
+    ledger.check_snapshot(conn,user["uid"])
 
 
 def identity(conn,user):
@@ -175,7 +176,8 @@ def route(conn, method, path, auth, body, query=""):
         raise Problem(401, "session_expired")
     digest = hashlib.sha256(auth[7:].encode()).digest()
     user = conn.execute("""SELECT users.* FROM sessions JOIN users ON sessions.owner=users.name
-                           WHERE digest=? AND expires>?""", (digest, int(time.time()))).fetchone()
+                           WHERE digest=? AND typeof(expires)='integer' AND expires>?""",
+                        (digest, int(time.time()))).fetchone()
     if user is None:
         raise Problem(401, "session_expired")
     if method == "POST" and path == "/v1/logout":
