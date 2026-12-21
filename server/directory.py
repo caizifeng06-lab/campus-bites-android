@@ -172,7 +172,7 @@ def read(conn, user, body, query):
         # "Seen" suppresses only the current recommendation batch. Explicit skips persist.
         row["matches"] = eligible and not ranking._exclude(row,conditions,signals,False)
         groups[row["placeId"]].append(row)
-        snapshot.append((row["id"],row["revision"],row["supplyState"],row["matches"],
+        snapshot.append((row["id"],row["revision"],row["supplyState"],row["ingredientState"],row["matches"],
                          (row["media"] or {}).get("url")))
         if _matches_filter(row,body):
             rank = _search_rank(row,words,fields)

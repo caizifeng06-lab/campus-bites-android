@@ -6,10 +6,12 @@ import re
 import time
 import unicodedata
 import uuid
+from decimal import Decimal
 
 REFERENCE = "周边纠错"
 WINDOW = ("窗口关闭", "窗口暂停", "窗口复业")
 SUPPLY = ("新增", "核实供应", "价格变更", "重新供应")
+UNAVAILABLE = ("暂停供应", "售罄")
 AMBIGUOUS = re.compile(r"^[一二三四五六0-9]+楼$|[、,，/]|[一二三四五六七八九十0-9]号?[-至~—和及][一二三四五六七八九十0-9]|教师窗口|花宝街|广式夜茶")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS menu_head (
@@ -153,12 +155,43 @@ def import_seeds(conn, rows):
     return current(conn)
 
 
+def _cents(price):
+    return None if price is None else int(Decimal(str(price)) * 100)
+
+
+def _ingredients(conn, row, item, day, period):
+    """Price approval must never start another lifetime for existing ingredient claims."""
+    if row["status"] != "供应":
+        return
+    evidence = json.loads(row["ingredient_record"] or "{}")
+    if evidence.get("state") == "cleared":
+        item["ingredientState"] = "cleared"
+        return
+    stamp = evidence.get("verifiedAt")
+    if not evidence and row["operation"] in ("核实供应", "新增", "重新供应"):
+        # Legacy supply confirmations had a single proof. Legacy price edits did not
+        # distinguish new evidence from copied fields, so do not trust them here.
+        stamp = row["verified_at"]
+    if type(stamp) is not int or not 0 < stamp <= row["verified_at"]:
+        return
+    tags, free = json.loads(row["tags"]), json.loads(row["known_free"])
+    if not (tags or free) and evidence.get("state") != "expired":
+        return
+    end = policy.expires(conn, row["campus"], stamp)
+    item.update(ingredientVerifiedAt=stamp, ingredientExpiresAt=end)
+    if not policy.active(conn, row["campus"], day, period, stamp):
+        item["ingredientState"] = "expired"
+    elif evidence.get("state") != "expired":
+        item.update(ingredientState="verified", tags=tags, knownFree=free)
+
+
 def _supply(conn, row, item, day, period):
     """Expose only a verified meal-specific quote or the distinct historical reference."""
-    reference = None if item["price"] is None else round(item["price"] * 100)
+    reference = _cents(item["price"])
     item.update(referencePriceCents=reference, priceCents=reference, supplySource="",
                 supplyState="closed" if row["state"] else "pending", supplyIssue="",
                 lastVerifiedAt=0, lastExpiresAt=0, verifiedAt=0, expiresAt=0,
+                ingredientState="unknown", ingredientVerifiedAt=0, ingredientExpiresAt=0,
                 status=row["state"] or "待核实", tags=[], knownFree=[], checked="", period="")
     if row["state"] or not row["status"]:
         return
@@ -166,29 +199,34 @@ def _supply(conn, row, item, day, period):
     if type(verified) is not int or not 0 < verified <= policy.now():
         item.update(supplyState="conflict", supplyIssue="invalid_time")
         return
-    end = policy.expires(conn, row["campus"], verified)
+    sold = row["status"] == "售罄"
+    end = policy.expires(conn, row["campus"], verified, until_period_end=sold)
     item.update(lastVerifiedAt=verified, lastExpiresAt=end)
     if not row["proof_matches"] or item["kind"] != "校内":
         item.update(supplyState="conflict", supplyIssue="invalid_evidence")
         return
     item["supplySource"] = "维护者复核"
-    if not policy.active(conn, row["campus"], day, period, verified):
+    if not policy.active(conn, row["campus"], day, period, verified, until_period_end=sold):
         item["supplyState"] = "expired"
+        _ingredients(conn, row, item, day, period)
         return
-    price = row["cents"]
+    price = row["cents"] if row["status"] == "供应" else None
     if row["status"] == "供应" and (type(price) is not int or price < 0):
         item.update(supplyState="conflict", supplyIssue="missing_price")
         return
     item.update(status=row["status"], period=period, checked=day, verifiedAt=verified,
-                expiresAt=end, tags=json.loads(row["tags"]), knownFree=json.loads(row["known_free"]),
+                expiresAt=end,
                 supplyState="verified" if row["status"] == "供应" else "unavailable",
                 priceCents=price, price=price/100 if price is not None else None)
+    _ingredients(conn, row, item, day, period)
 
 
 def select_items(conn, campus, day, period, uid=None, include_nearby=False):
     """Single authoritative offer projection shared by every read and write."""
     query = """SELECT o.id,o.seed,o.revision,o.spec,w.state,w.epoch,w.id AS wid,w.stall,
         p.id AS pid,p.name AS place,p.campus,d.name,d.category,c.status,c.cents,c.tags,c.known_free,c.verified_at,
+        CASE WHEN json_valid(a.record) THEN json_extract(a.record,'$.ingredients') END AS ingredient_record,
+        CASE WHEN json_valid(a.request) THEN json_extract(a.request,'$[0]') END AS operation,
         CASE WHEN json_valid(a.request) THEN
              a.campus=p.campus AND a.epoch=w.epoch AND a.reviewer<>a.owner AND a.version IS NOT NULL
              AND json_extract(a.request,'$[2].id')=o.id AND json_extract(a.request,'$[2].checked')=c.day
@@ -249,7 +287,7 @@ def labels(value, allowed):
 
 def from_request(conn, op, item):
     config = policy.get(conn)
-    if (op not in (*WINDOW, *SUPPLY, "暂停供应", REFERENCE) or type(item) is not dict
+    if (op not in (*WINDOW, *SUPPLY, *UNAVAILABLE, REFERENCE) or type(item) is not dict
             or item.get("kind", "校内") != ("周边" if op==REFERENCE else "校内") or item.get("campus") not in config["campuses"]
             or type(item.get("revision")) is not int
             or not 0 <= item["revision"] <= 2**31-1 or type(item.get("checked")) is not str):
@@ -264,6 +302,8 @@ def from_request(conn, op, item):
                   tags=[], knownFree=[], status=op)
     if op in WINDOW and (not values["stall"] or AMBIGUOUS.search(values["stall"])):
         raise Problem(400, "ambiguous_window")
+    if op not in SUPPLY and ("ingredientMode" in item or "ingredientProof" in item):
+        raise Problem(400, "bad_ingredient_mode")
     if op in SUPPLY or op==REFERENCE:
         price = item.get("price")
         if type(price) not in (int, float) or not 0 <= price <= 999.99 or round(price, 2) != price:
@@ -275,6 +315,18 @@ def from_request(conn, op, item):
             raise Problem(400, "contradictory_spice")
         values.update(price=price, status="供应", tags=labels(item.get("tags", []), config["tags"]),
                       knownFree=labels(item.get("knownFree", []), config["allergens"]))
+        if "ingredientMode" in item or "ingredientProof" in item:
+            mode = item.get("ingredientMode")
+            if mode not in ("omit", "clear", "verify"):
+                raise Problem(400, "bad_ingredient_mode")
+            supplied = bool(values["tags"] or values["knownFree"])
+            if (mode == "verify") != supplied or (mode != "verify" and "ingredientProof" in item):
+                raise Problem(400, "bad_ingredient_mode")
+            if mode != "omit" and not {"tags","knownFree"} <= item.keys():
+                raise Problem(400, "bad_ingredient_mode")
+            values["ingredientMode"] = mode
+            if mode == "verify":
+                values["ingredientProof"] = field(item.get("ingredientProof"), 160)
     return values
 
 
@@ -310,28 +362,106 @@ def target(conn, op, item):
         raise Problem(409, "window_closed")
     if op == "窗口复业" and not state:
         raise Problem(409, "changed")
+    if op in WINDOW and not old["windowId"]:
+        raise Problem(400, "ambiguous_window")
+    if op in ("价格变更", "售罄") and old["status"] != "供应":
+        raise Problem(409, "not_available")
+    if op in ("核实供应", "暂停供应") and old["status"] in UNAVAILABLE:
+        raise Problem(409, "restore_required")
+    if op == "重新供应" and old["status"] not in UNAVAILABLE and not (
+            old["status"] == "待核实" and epoch > 0):
+        raise Problem(409, "not_paused")
     return old, epoch
+
+
+def _scope(conn, owner, campus):
+    if not conn.execute("""SELECT 1 FROM menu_scopes s JOIN users u ON u.name=s.owner
+                           WHERE s.owner=? AND s.campus=? AND u.role='maintainer'""",
+                        (owner, campus)).fetchone():
+        raise Problem(403, "forbidden")
+
+
+def _plan(conn, key, op, proof, values, old, *, approving=False):
+    """Build an audit-only proof and the labels that may be stored with this check."""
+    tags, free = values["tags"], values["knownFree"]
+    mode = values.get("ingredientMode", "omit")
+    if "ingredientMode" not in values and (tags or free) and op != "价格变更":
+        # Legacy supply confirmations supplied both kinds of evidence in one proof.
+        mode = "verify"
+    audit = dict(mode=mode, state="unknown", verifiedAt=0, origin="", proof="")
+    if mode == "verify":
+        audit.update(origin=key, proof=values.get("ingredientProof", proof))
+        if approving:
+            audit.update(state="verified", verifiedAt=policy.now())
+    elif mode == "clear":
+        audit["state"] = "cleared"
+    elif op == "价格变更":
+        if tags or free:
+            # Old clients echo a complete item. A subset may remove a declaration
+            # but can neither introduce a new one nor renew any old assertion.
+            if not set(tags) <= set(old["tags"]) or not set(free) <= set(old["knownFree"]):
+                raise Problem(409 if approving else 400, "ingredient_proof_required")
+        else:
+            tags, free = old["tags"], old["knownFree"]
+        previous = conn.execute("""SELECT a.id,a.record FROM menu_checks c
+                                   JOIN menu_changes a ON c.evidence_id=a.id
+                                   WHERE c.offer_id=? AND c.day=? AND c.period=? AND c.epoch=?""",
+                                (old["id"],old["checked"],old["period"],old["epoch"])).fetchone()
+        source = json.loads(previous["record"]).get("ingredients")
+        # Never copy a different author's proof into an applicant's readable record.
+        if old["ingredientVerifiedAt"]:
+            audit["origin"] = source["origin"] if source else previous["id"]
+        audit.update(state=old["ingredientState"], verifiedAt=old["ingredientVerifiedAt"])
+    return audit, tags, free
 
 
 def create(conn, user, body):
     if (type(body) is not dict or set(body) -
-            {"id","operation","proof","item","author","at","old","reviewed","reviewer","explanation","result"}):
+            {"id","operation","proof","item","author","at","old","reviewed","reviewer","explanation","result",
+             "requestId","baseRevision","reason"}):
         raise Problem(400, "bad_change")
-    key = identifier(body.get("id"))
-    proof = field(body.get("proof"), 160)
+    key = identifier(body.get("id",body.get("requestId")))
+    proof = field(body.get("proof",body.get("reason")), 160)
+    if body.get("requestId",key) != key or field(body.get("reason",proof), 160) != proof:
+        raise Problem(400, "bad_change")
     op = body.get("operation")
     values = from_request(conn, op, body.get("item"))
+    if user["role"] == "maintainer":
+        _scope(conn, user["name"], values["campus"])
+    base = body.get("baseRevision",values["revision"])
+    if type(base) is not int or base != values["revision"]:
+        raise Problem(409, "changed")
     request = dump([op, proof, values])
     row = conn.execute("SELECT * FROM menu_changes WHERE id=?", (key,)).fetchone()
     if row:
         if row["owner"] != user["name"] or row["request"] != request:
             raise Problem(409, "request_id_reused")
-        return json.loads(row["record"])
-    old, epoch = target(conn, op, values)
-    item = dict(old or dict(kind="校内", category="其他", date=policy.today(conn,values["campus"]), source="校园维护组",
+        record = json.loads(row["record"])
+        location = record["old"] or record["item"]
+    else:
+        old, epoch = target(conn, op, values)
+        if old:
+            location = old
+        else:
+            place, wid, _ = venue.keys(conn, values)
+            window = wid if values["stall"] and not AMBIGUOUS.search(values["stall"]) else None
+            location = dict(placeId=place, windowId=window)
+    if any(body["item"][k] != location.get(k) for k in ("placeId","windowId") if k in body["item"]):
+        raise Problem(409, "changed")
+    if row:
+        return record
+    audit, tags, free = _plan(conn, key, op, proof, values, old)
+    item = dict(old or dict(location, kind="校内", category="其他", date=policy.today(conn,values["campus"]), source="校园维护组",
                             url="", price=None))
-    item.update(values, verifiedAt=0)
-    record = dict(id=key, author="维护者" if user["role"] == "maintainer" else "学生",
+    item.update(values)
+    item.pop("ingredientProof", None)
+    item.pop("ingredientMode", None)
+    item.update(verifiedAt=0, expiresAt=0, price=values.get("price"), priceCents=_cents(values.get("price")),
+                tags=tags, knownFree=free, supplyState="pending", supplySource="",
+                ingredientState=audit["state"], ingredientVerifiedAt=audit["verifiedAt"],
+                ingredientExpiresAt=old["ingredientExpiresAt"] if audit["verifiedAt"] else 0)
+    record = dict(id=key, requestId=key, traceId=key, baseRevision=values["revision"], ingredients=audit,
+                  author="维护者" if user["role"] == "maintainer" else "学生",
                   operation=op, item=item, proof=proof, old=old, at=time.time_ns()//1_000_000,
                   reviewer="", reviewed=0, result="待审核", explanation="")
     conn.execute("""INSERT INTO menu_changes(id,owner,campus,request,epoch,record) VALUES(?,?,?,?,?,?)""",
@@ -358,7 +488,7 @@ def publish(conn, key, op, item, epoch):
             insert_offer(conn, dict(seed, price=None), version, use_live=True)
         else:
             conn.execute("UPDATE menu_offers SET revision=? WHERE id=?", (version, item["id"]))
-        cents = round(item["price"]*100) if item["price"] is not None else None
+        cents = _cents(item["price"]) if op in SUPPLY else None
         conn.execute("""INSERT OR REPLACE INTO menu_checks VALUES(?,?,?,?,?,?,?,?,?,?)""",
                      (item["id"], item["checked"], item["period"], epoch, item["status"], cents,
                       dump(item["tags"]), dump(item["knownFree"]), policy.now(), key))
@@ -385,19 +515,26 @@ def review(conn, user, key, body):
     version = None
     result = "已驳回"
     if body["ok"]:
+        if record["author"] == "维护者":
+            _scope(conn, row["owner"], row["campus"])
         try:
             previous, epoch = target(conn, op, item)
             if epoch != row["epoch"]:
                 raise Problem(409, "changed")
+            values = json.loads(row["request"])[2]
+            audit, tags, free = _plan(conn, key, op, record["proof"], values, previous, approving=True)
         except Problem as conflict:
-            if conflict.status != 409:
+            if conflict.status != 409 or (op == "售罄" and conflict.body["error"] in ("stale_day", "not_available")):
                 raise
             result = "版本冲突"
         else:
+            item.update(tags=tags, knownFree=free)
+            record["ingredients"] = audit
             version = publish(conn, key, op, item, epoch)
             result = "已采纳"
             # The readback below must see the same approval as other readers.
-            conn.execute("UPDATE menu_changes SET reviewer=?,version=? WHERE id=?", (user["name"],version,key))
+            conn.execute("UPDATE menu_changes SET reviewer=?,version=?,record=? WHERE id=?",
+                         (user["name"],version,dump(record),key))
             record["old"] = previous
             record["item"] = next(select_items(conn, item["campus"], item["checked"], item["period"], item["id"],include_nearby=op==REFERENCE))
     record.update(result=result, reviewed=time.time_ns()//1_000_000, reviewer="维护者", explanation=reason)

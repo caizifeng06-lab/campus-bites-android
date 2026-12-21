@@ -133,7 +133,7 @@ def read(conn, path, query):
     import json
     signature=[meta[k] for k in (*PINS,'day','period','campus')]
     signature.append(sorted((k,v) for k,v in p.items() if k not in (*PINS,"offset","limit","version")))
-    signature.extend((r['id'],r['revision'],r['status'],r['verifiedAt'],
+    signature.extend((r['id'],r['revision'],r['status'],r['verifiedAt'],r['ingredientState'],
                       (r.get('media') or {}).get('url')) for r in matches)
     version=hashlib.sha256(json.dumps(signature).encode()).hexdigest()[:24]
     if 'version' in p and p['version']!=version:

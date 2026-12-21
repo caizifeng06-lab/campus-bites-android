@@ -83,7 +83,7 @@ def current_period(conn, campus=None):
     return _period(get(conn, campus), now())
 
 
-def expires(conn, campus, verified_at):
+def expires(conn, campus, verified_at, *, until_period_end=False):
     """Earliest applicable expiry. Later edits cannot prolong an existing check."""
     cfg = get(conn, campus)
     check_time = _local(cfg, verified_at)
@@ -101,18 +101,19 @@ def expires(conn, campus, verified_at):
         if day in historical["holidays"] or any(
                 cfg[k] != historical[k] for k in ("slots", "utcOffset", "dayStart")):
             limit = min(limit, max(verified_at, starts))
-        else:
+        elif not until_period_end:
             limit = min(limit, max(starts, verified_at + historical["ttlSeconds"]))
     return limit
 
 
-def active(conn, campus, day, period, verified_at):
+def active(conn, campus, day, period, verified_at, *, until_period_end=False):
     stamp = now()
     if type(verified_at) is not int or not 0 < verified_at <= stamp:
         return False
     cfg = get(conn, campus)
     return (period in cfg["periods"] and _period(cfg, verified_at) == period and
-            _local(cfg, verified_at).date().isoformat() == day and stamp < expires(conn, campus, verified_at))
+            _local(cfg, verified_at).date().isoformat() == day and
+            stamp < expires(conn, campus, verified_at, until_period_end=until_period_end))
 
 
 def _int(value, lo, hi):
