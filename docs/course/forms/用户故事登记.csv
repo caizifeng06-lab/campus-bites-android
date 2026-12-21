@@ -1,0 +1,25 @@
+﻿编号,优先级,迭代,需求分类,标题,当前进度,关联故事,处理人,创建人,预计开始,预计结束,验收结论,证据链接,Issue
+US01,P0,第一阶段,食堂目录,查询食堂窗口和当餐菜品,部分实现，待现场核实,无,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/1
+US02,P0,第一阶段,智能选餐,按预算和忌口推荐至多三道菜,已实现，待实地验收,US01、US06,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/2
+US03,P0,第一阶段,临时替换,售罄后优先换同窗口的菜,已实现，待设备复测,US02,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/3
+US04,P0,第一阶段,偏好管理,预览并撤销吃后反馈的影响,已实现，待试用,US06、US08,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/4
+US05,P0,第一阶段,目录维护,审核菜价纠错和窗口营业变更,本机审核已实现,US01、US09,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/5
+US06,P0,第一阶段,个人档案,建立可跳过的口味档案,已实现，待冷启动复测,无,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/6
+US07,P0,第一阶段,本餐卡,课间快选并解释无结果原因,已实现，待计时,US02、US03,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/7
+US08,P0,第一阶段,私人记录,确认吃过并管理收藏和避雷,已实现，待真机复测,US01、US06,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/8
+US09,P0,第一阶段,权限与数据,隔离个人记录并验证同步恢复,本地服务待联调,US06,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/9
+US10,P0,第一阶段,试用验收,验证选餐流程和菜单维护成本,已有方案，待试用,US01、US02、US03、US04、US05、US07、US08、US09,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/10
+US11,P1,第二阶段,探索推荐,切换熟悉口味和渐进式尝鲜,待开发,US02、US08,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/11
+US12,P1,第二阶段,价格参考,对比两道候选并复制搜索词,部分实现,US01、US07,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/12
+US13,P1,第二阶段,个人报表,查看可追溯的口味报表,待开发,US08,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/13
+US14,P1,第二阶段,爱吃清单,分享爱吃清单并独立复制,待开发,US08、US09,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/14
+US15,P1,第二阶段,菜单计划,生成和套用可编辑的每日菜单,待开发,US02、US14,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/15
+US16,P1,第二阶段,窗口热度,分别展示浏览热度和自愿就餐热度,待开发,US05、US08、US09,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/16
+US17,P1,第二阶段,个人导入,从订单截图批量确认个人记录,待开发,US08、US13,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/17
+US18,P1,第二阶段,菜单维护,拍摄价牌并只核对菜单变化,待开发,US01、US05,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/18
+US19,P1,第二阶段,熟人合餐,同桌不同菜并求共同食堂,待开发,US02、US09,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/19
+US20,P1,第二阶段,智能输入,将口语需求转成可核对的条件,待验证,US02、US07、US08,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/20
+US21,P2,第三阶段,内置 AI,验证 DeepSeek 云端识别与确认写入,待验证,US09、US17、US18,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/21
+US22,P2,第三阶段,外部工具,为自带 AI 的用户验证 MCP 草稿接口,待验证,US09、US17、US18,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/22
+US23,P2,第三阶段,饭搭子,发布自愿邀约并双向确认饭搭子,待评估,US09、US19,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/23
+US24,P2,第三阶段,平台比价,核实外卖跨平台只读比价条件,待核实授权,US12,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/24
