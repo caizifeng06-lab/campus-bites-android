@@ -381,6 +381,17 @@ def refresh_detail(ui,rec,label,visible):
     rec.shot(label)
 
 
+def guest_return(ui,rec,uploads):
+    ui.back()
+    # Cancelling sign-in restores the detail's scroll position, sometimes below its title.
+    find(ui,'详情')
+    find(ui,'宫保鸡丁')
+    find(ui,WEST,False)
+    find(ui,'补充实拍')
+    assert not uploads
+    rec.shot('return')
+
+
 def journey(a,b,api,clock,out,uploads,finished):
     def record(ui,name):
         print('US30',name,flush=True)
@@ -391,11 +402,7 @@ def journey(a,b,api,clock,out,uploads,finished):
         findtap(a,'补充实拍')
         a.wait('登录后继续照片维护')
         rec.shot('guard')
-        a.back()
-        a.wait('详情',15,True)
-        find(a,'补充实拍')
-        assert not uploads
-        rec.shot('return')
+        guest_return(a,rec,uploads)
         finished.append('guest_cancel')
     for scenario in ('reject','withdraw','report','expiry'):
         login_as(a,AUTHOR)

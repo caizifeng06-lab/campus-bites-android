@@ -180,8 +180,7 @@ private fun PhotoForm(b:Bites,item:J){
     val body=remember(request,consent){
         photoRequest(request,item,version,now,reason,report,image,author,date,consent)
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
-        verticalArrangement=Arrangement.spacedBy(10.dp)){
+    PhotoEditor(if(report)"核对举报" else "核对投稿",!busy && body!=null,!b.busy,{confirm=true},b::back){
         Text(if(report)"举报错图" else "补充实拍",style=MaterialTheme.typography.headlineMedium)
         Text(item.photoTarget(),style=MaterialTheme.typography.titleMedium)
         if(!item.isNull("media")){
@@ -214,9 +213,6 @@ private fun PhotoForm(b:Bites,item:J){
                     Modifier.padding(start=8.dp),style=MaterialTheme.typography.bodyMedium)
             }
         }
-        Primary(if(report)"核对举报" else "核对投稿",Modifier.fillMaxWidth(),!busy && body!=null){confirm=true}
-        TextButton({b.back()},enabled=!b.busy){Text("取消并返回")}
-        Caption("可在「我的」查看进度。网络中断时先核对进度，再重试同一申请。")
     }
     if(confirm && body!=null) AlertDialog(onDismissRequest={confirm=false},
         title={Text(if(report)"提交举报？" else "提交实拍审核？")},
@@ -232,6 +228,25 @@ private fun PhotoForm(b:Bites,item:J){
                 }
             }
         },enabled=!busy){Text(if(report)"确认举报" else "确认上传")}})
+}
+
+@Composable
+internal fun PhotoEditor(label:String,ready:Boolean,cancellable:Boolean,review:()->Unit,
+                         cancel:()->Unit,fields:@Composable ColumnScope.()->Unit){
+    BoxWithConstraints(Modifier.fillMaxSize().imePadding()){
+        // With very little height left above the keyboard, keep all controls in one scroll.
+        val pinned=maxHeight>=240.dp
+        Column(Modifier.fillMaxSize()){
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp),
+                verticalArrangement=Arrangement.spacedBy(10.dp)){
+                fields()
+                if(!pinned)Primary(label,Modifier.fillMaxWidth(),ready,review)
+                TextButton(cancel,enabled=cancellable){Text("取消并返回")}
+                Caption("可在「我的」查看进度。网络中断时先核对进度，再重试同一申请。")
+            }
+            if(pinned)Primary(label,Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=8.dp),ready,review)
+        }
+    }
 }
 
 internal fun J.photoDecisionNote()=if(s("state")=="withdrawn"){

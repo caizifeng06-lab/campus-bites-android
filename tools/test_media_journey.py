@@ -12,6 +12,22 @@ import media_journey as m
 
 
 class MediaJourneyTests(unittest.TestCase):
+    def test_guest_cancel_returns_to_same_offer_even_when_heading_scrolled_offscreen(self):
+        from unittest.mock import Mock,call
+        ui,rec=Mock(),Mock()
+        ui.wait.side_effect=TimeoutError('heading outside viewport')
+        with patch.object(m,'find') as find:
+            m.guest_return(ui,rec,[])
+            ui.back.assert_called_once()
+            self.assertEqual(find.call_args_list,[call(ui,'详情'),call(ui,'宫保鸡丁'),call(ui,m.WEST,False),call(ui,'补充实拍')])
+            rec.shot.assert_called_once_with('return')
+            with self.assertRaises(AssertionError):
+                m.guest_return(ui,rec,[{'operation':'upload'}])
+            find.side_effect=AssertionError('wrong offer')
+            with self.assertRaisesRegex(AssertionError,'wrong offer'):
+                m.guest_return(ui,rec,[])
+        rec.shot.assert_called_once()
+
     def test_original_fixture_and_scrub_checks(self):
         png=m.test_card()
         self.assertTrue(png.startswith(b'\x89PNG'))
