@@ -12,6 +12,17 @@ class CloudStateTest {
     private fun version(n:Int=9)=obj("catalog_version" to n,"media_version" to n,
         "config_version" to n,"schema_version" to 2)
 
+    @Test fun publicReviewVersionCannotGoBackOrDisappear(){
+        val state=Bites()
+        fun accept(cfg:J)=state.accept(Snapshot(cfg,MealScope("甲","2026-12-21","午餐"),J(),J(),emptyList()))
+        accept(version())
+        accept(version().put("rating_version",8))
+        for(malformed in listOf(7,8.5,"9",0,J.NULL)){
+            assertThrows(CloudError::class.java){accept(version().put("rating_version",malformed))}
+        }
+        assertThrows(CloudError::class.java){accept(version())}
+        accept(version().put("rating_version",9))
+    }
     @Test fun refreshMakesOldSelectionUnwritableAndExplainsTheChange(){
         val state=Bites()
         val f=MealScope("甲","2026-12-21","午餐")

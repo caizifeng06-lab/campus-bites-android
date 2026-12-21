@@ -133,6 +133,7 @@ private fun Details(b:Bites,x:J){
             Secondary(if(x.id() in b.me.strings("favorites"))"已收藏" else "收藏",enabled=!b.busy){b.go(Route.Favorite,x)}
             Secondary(if(x.id() in b.me.strings("blocked"))"已避雷" else "避雷",enabled=!b.busy){b.go(Route.Block,x)}
             Secondary("纠错",enabled=!b.busy){b.go(Route.Correction,x)}
+            PlaceReviewLink(b,x.s("placeId"))
         }
         if(x.active(b)){
             Primary("就吃这个",Modifier.fillMaxWidth(),!b.busy && x.optBoolean("matches",true)){b.choose(x)}

@@ -31,6 +31,12 @@ CREATE TABLE IF NOT EXISTS config_audit(
 );
 """
 
+# Legacy releases predate public place reviews. Project the defaults without
+# rewriting their immutable payload or changing any existing campus version.
+REVIEW_DEFAULTS = dict(reviewMinCount=5, reviewTrendDays=30, reviewPriorWeight=10,
+                       reviewRateLimit=10, reviewBurstLimit=20)
+
+
 def now():
     return int(time.time())
 
@@ -61,7 +67,9 @@ def get(conn, campus=None):
     _require(sites, "policy_uninitialized")
     campus = sites[0] if campus is None else campus
     version, payload, _ = _release(conn, campus, now())
-    return dict(json.loads(payload), config_version=version, schema_version=2,
+    cfg = REVIEW_DEFAULTS | json.loads(payload)
+    _validate_reviews(cfg)
+    return dict(cfg, config_version=version, schema_version=2,
                 campus=campus, campuses=sites)
 
 
@@ -130,7 +138,14 @@ def _keys(d, keys):
     _require(type(d) is dict and set(d) == set(keys), "invalid_object_keys")
 
 
+def _validate_reviews(cfg):
+    for key, initial in REVIEW_DEFAULTS.items():
+        _int(cfg.get(key,initial), 5 if key=="reviewMinCount" else 1,
+             3650 if key=="reviewTrendDays" else 2**31-1)
+
+
 def _validate(conn, campus, cfg):
+    _validate_reviews(cfg)
     for k, lo, hi in (("minimumClient", 5, 100000), ("utcOffset", -720, 840), ("dayStart", 0, 1439),
                       ("ttlSeconds", 1, 86400), ("recentDays", 1, 90), ("feedbackThreshold", 2, 20), ("topN", 1, 3),
                       ("defaultBudget", 1, 500)):
@@ -215,7 +230,7 @@ def install(conn):
         return
     path = Path(__file__).resolve().parents[1] / "tools/defaults.json"
     data = json.loads(path.read_text(encoding="utf-8-sig"))
-    cfg = data["configuration"]
+    cfg = REVIEW_DEFAULTS | data["configuration"]
     for site in data["campuses"]:
         _text(site)
         _validate(conn, site, cfg)
@@ -243,7 +258,7 @@ def _check(conn, campus, base, patch, starts, ends):
     _int(base, 1, 2**62)
     version, old, _ = _release(conn, campus, stamp)
     _require(version == base, "version_conflict")
-    before = json.loads(old)
+    before = REVIEW_DEFAULTS | json.loads(old)
     _require(type(patch) is dict and patch and patch.keys() <= before.keys(), "unknown_config_keys")
     after = before | patch
     _validate(conn, campus, after)
@@ -356,7 +371,7 @@ def provision(conn, actor, reviewer, campus, base):
                                 AND (ends IS NULL OR ends>starts)""", (stamp,)).fetchone(), "pending_interval")
     version, template, _ = _release(conn, sites[0], stamp)
     _require(version == base, "version_conflict")
-    cfg = dict(json.loads(template), pins=[], announcement="", holidays=[])
+    cfg = dict(REVIEW_DEFAULTS | json.loads(template), pins=[], announcement="", holidays=[])
     _validate(conn, campus, cfg)
     conn.execute("INSERT INTO config_sites VALUES(?)", (campus,))
     conn.execute("INSERT INTO config_releases VALUES(?,1,?,NULL,NULL,?,NULL,?)",

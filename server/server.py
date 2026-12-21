@@ -20,10 +20,10 @@ from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 if __package__:
     from . import catalog_store, import_schema, media, policy, public_api, venue, ledger, legacy, ranking
-    from . import media_changes, directory, maintenance_groups
+    from . import media_changes, directory, maintenance_groups, reviews
 else:
     import catalog_store, import_schema, media, policy, public_api, venue, ledger, legacy, ranking
-    import media_changes, directory, maintenance_groups
+    import media_changes, directory, maintenance_groups, reviews
 
 Problem = catalog_store.Problem
 
@@ -64,7 +64,7 @@ def initialize(path):
     with closing(connect(path)) as conn, conn:
         conn.executescript("BEGIN IMMEDIATE;\n" + "\n".join((
             SCHEMA, catalog_store.SCHEMA, import_schema.SCHEMA, media.SCHEMA, policy.SCHEMA, venue.SCHEMA,
-            ledger.SCHEMA, maintenance_groups.SCHEMA)))
+            ledger.SCHEMA, maintenance_groups.SCHEMA, reviews.SCHEMA)))
 
 
 def credentials(name, password):
@@ -173,6 +173,8 @@ def route(conn, method, path, auth, body, query=""):
         return ranking.inspect_offers(conn,None,body)
     if not auth and method=="POST" and path=="/v2/directory":
         return directory.read(conn,None,body,query)
+    if not auth and method=="GET" and path.startswith("/v2/reviews/"):
+        return reviews.handle(conn,None,method,path,body,query)
     if not auth.startswith("Bearer "):
         raise Problem(401, "session_expired")
     digest = hashlib.sha256(auth[7:].encode()).digest()
@@ -190,6 +192,8 @@ def route(conn, method, path, auth, body, query=""):
             raise Problem(403,"forbidden")
         raise Problem(410,"upgrade_required")
     ready(conn,user)
+    if path.startswith("/v2/reviews/"):
+        return reviews.handle(conn,user,method,path,body,query)
     if method=="POST" and path=="/v2/directory":
         return directory.read(conn,user,body,query)
     if path in ("/v2/media-missing","/v2/media-changes") or path.startswith("/v2/media-changes/"):
@@ -211,6 +215,7 @@ def route(conn, method, path, auth, body, query=""):
         _,meta=public_api.context(conn,ledger.profile_campus(conn,user["uid"]))
         if method == "GET" and path in ("/v2/me", "/v2/me/meals"):
             media.project_meals(conn, data["meals"], meta["media_version"])
+            ledger.project_places(conn,user["uid"],data["meals"])
         return {**meta,**data}
     if path=="/v2/selection/inspect" and method=="POST":
         return ranking.inspect_offers(conn,ledger.state(conn,user["uid"]),body)

@@ -11,7 +11,7 @@ import org.robolectric.annotation.Config
 class FlowTest {
     @Test fun everyPrivateTargetIsGuarded() {
         for (r in Route.entries) {
-            if(r in listOf(Route.Home,Route.Discover,Route.Detail,Route.Compare)) assertFalse(r.locked)
+            if(r in listOf(Route.Home,Route.Discover,Route.Detail,Route.Compare,Route.PlaceReviews)) assertFalse(r.locked)
             else assertTrue(r.name,r.locked)
             assertEquals(r,routeOf(r.link))
         }

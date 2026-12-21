@@ -197,6 +197,17 @@ def personal_state(conn, uid):
     return personal
 
 
+def project_places(conn, uid, meals):
+    """Attach only the current public place identity for an owner's confirmed offer."""
+    locations = dict(conn.execute("""SELECT m.id,p.id FROM meals m
+        JOIN menu_offers o ON o.id=m.offer JOIN menu_windows w ON w.id=o.window_id
+        JOIN menu_places p ON p.id=w.place_id WHERE m.uid=? AND m.source NOT IN ('手填','手动录入','粘贴')""",
+        (uid,)))
+    for meal in meals:
+        if meal["id"] in locations:
+            meal["placeId"] = locations[meal["id"]]
+
+
 def feedback_of(m):
     return {key:m.get(key,"") for key in FEEDBACK}
 

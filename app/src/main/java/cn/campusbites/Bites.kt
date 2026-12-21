@@ -9,6 +9,12 @@ import kotlinx.coroutines.*
 
 val tabs=listOf(Route.Home,Route.Discover,Route.Records,Route.Mine)
 private fun CloudError.messageForUi()=when(code){
+    "bad_tags"->"请重新选择评价标签"
+    "bad_comment"->"请检查短评长度和内容"
+    "already_reported"->"这条评价已举报，请勿重复提交"
+    "stale_cursor"->"评价有更新，请刷新后再看"
+    "unknown_target"->"评价对象暂不可用"
+    "unknown_meal"->"原餐已变化，请取消关联后重试"
     "group_exists"->"本校区已有同名小组，可以直接加入"
     "bad_group"->"名称请用 2–12 个汉字，不含联系方式"
     "group_forbidden"->"请先核对校区和小组成员身份"
@@ -50,6 +56,14 @@ class Bites:ViewModel(){
     private var session:String?=null
     // Catalog and media are global. Configuration versions belong to a campus.
     private val configRevisions=mutableMapOf<String,Long>()
+    private var reviewVersion=0L
+    private fun observeRatings(data:J,required:Boolean=false){
+        if(!required && reviewVersion==0L && !data.has("rating_version"))return
+        val v=data.opt("rating_version")
+        if((v !is Long && v !is Int) || data.optLong("rating_version")<maxOf(1L,reviewVersion))
+            throw CloudError(409,"stale_snapshot")
+        reviewVersion=data.optLong("rating_version")
+    }
     private var sequence=0
     var epoch by mutableIntStateOf(0)
     var error by mutableStateOf("")
@@ -136,6 +150,7 @@ class Bites:ViewModel(){
             val reply=withContext(Dispatchers.IO){CloudApi.call("/v2/directory",body,key)}
             if(current!=epoch || session!=key)throw CloudError(0,"superseded")
             checkPins(cfg,reply)
+            observeRatings(reply)
             reply
         }catch(e:CloudError){
             if(e.status==401 && key!=null && current==epoch && key==session)expireSession()
@@ -165,6 +180,7 @@ class Bites:ViewModel(){
         session=null
         discardDraft()
         configRevisions.clear()
+        reviewVersion=0L
         interrupted=null
         entering=false
         registered=false
@@ -228,6 +244,7 @@ class Bites:ViewModel(){
             p.cfg.optLong("media_version") < cfg.optLong("media_version") ||
             (member && (p.me.s("uid") != me.s("uid") || p.me.i("revision") < me.i("revision"))))
             throw CloudError(409,"stale_snapshot")
+        observeRatings(p.cfg)
         configRevisions[campus]=next
         if (cfg.optLong("media_version") != p.cfg.optLong("media_version")) CloudApi.clear()
         if(p.scope.campus!=f.campus || p.scope.day!=f.day || p.scope.period!=f.period){
@@ -388,6 +405,20 @@ class Bites:ViewModel(){
         val key=session?:return
         work({CloudApi.call(path,body,key)},done=done)
     }
+    fun reviews(path:String,body:J?=null,method:String="POST",done:(J)->Unit){
+        val token=session
+        if(body!=null && token==null){error="请先登录";return}
+        work({CloudApi.call(path,body,token,method)},{failure->
+            error=when{
+                failure.status==409 && failure.code=="changed"->"评价已变化，请刷新评价并核对后再提交"
+                body!=null && (failure.status==0 || failure.status>=500)->"提交结果待核对，请刷新评价或按原请求重试"
+                else->failure.messageForUi()
+            }
+        }){response->
+            observeRatings(response,required=true)
+            done(response)
+        }
+    }
     fun submitChange(entry:J,decision:J?=null,done:(J)->Unit){
         val key=session?:return
         work({resolveChange(entry,decision){path,body->CloudApi.call(path,body,key)}},{failure->
@@ -468,8 +499,14 @@ class Bites:ViewModel(){
             return
         }
         error="";message=""
-        if(r==Route.Review && (me.s("role")!="maintainer" || f.campus !in me.strings("scopes"))){
+        if(r in listOf(Route.Review,Route.RatingQueue) && (me.s("role")!="maintainer" || f.campus !in me.strings("scopes"))){
             error="无权审核当前校区"
+            return
+        }
+        if(r==Route.WritePlace || r==Route.PlaceReviews){
+            if(!validId(dest.id)){error="请从门店进入评价";return}
+            val page=dest.copy(route=Route.PlaceReviews)
+            if(target!=page)show(page)
             return
         }
         if(r==Route.Yesterday){change(f.copy(yesterday=!f.yesterday,action="rank",previous=""));return}

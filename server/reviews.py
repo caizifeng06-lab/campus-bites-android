@@ -1,0 +1,496 @@
+"""Public branch reviews. An authenticated mutation runs under BEGIN IMMEDIATE."""
+from collections import Counter, defaultdict
+from decimal import Decimal, ROUND_HALF_UP
+import hashlib
+import json
+import re
+import uuid
+
+if __package__:
+    from . import catalog_store as store, policy, public_api
+else:
+    import catalog_store as store, policy, public_api
+
+Problem = store.Problem
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS review_head (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1), version INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO review_head VALUES(1,1);
+CREATE TABLE IF NOT EXISTS reviews (
+    id TEXT PRIMARY KEY, author TEXT NOT NULL REFERENCES users(uid),
+    place_id TEXT NOT NULL REFERENCES menu_places,
+    stars INTEGER CHECK(stars BETWEEN 1 AND 5), tags TEXT NOT NULL, comment TEXT NOT NULL,
+    self_reported INTEGER NOT NULL, status TEXT NOT NULL
+        CHECK(status IN ('visible','pending','withdrawn','hidden','appealed')),
+    revision INTEGER NOT NULL, at INTEGER NOT NULL, created INTEGER NOT NULL,
+    updated INTEGER NOT NULL, reason TEXT NOT NULL, appeal TEXT NOT NULL DEFAULT '',
+    moderator TEXT REFERENCES users(uid), withdrawn INTEGER,
+    UNIQUE(author,place_id)
+);
+CREATE INDEX IF NOT EXISTS reviews_place ON reviews(place_id,status,updated);
+CREATE TABLE IF NOT EXISTS review_revisions (
+    review_id TEXT REFERENCES reviews, revision INTEGER NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL,
+    PRIMARY KEY(review_id,revision)
+);
+CREATE TABLE IF NOT EXISTS review_reports (
+    review_id TEXT REFERENCES reviews, revision INTEGER NOT NULL, actor TEXT REFERENCES users(uid),
+    reason TEXT NOT NULL, at INTEGER NOT NULL, disposition TEXT,
+    PRIMARY KEY(review_id,revision,actor)
+);
+CREATE TABLE IF NOT EXISTS review_decisions (
+    review_id TEXT REFERENCES reviews, revision INTEGER NOT NULL, actor TEXT REFERENCES users(uid),
+    action TEXT NOT NULL, reason TEXT NOT NULL, at INTEGER NOT NULL,
+    PRIMARY KEY(review_id,revision)
+);
+CREATE TABLE IF NOT EXISTS review_requests (
+    actor TEXT REFERENCES users(uid), request_id TEXT NOT NULL, digest BLOB NOT NULL,
+    review_id TEXT REFERENCES reviews, revision INTEGER NOT NULL, at INTEGER NOT NULL,
+    PRIMARY KEY(actor,request_id)
+);
+CREATE INDEX IF NOT EXISTS review_rate ON review_requests(actor,at);
+"""
+PROS = ("出品稳定","环境好","服务好","出餐快","价格实惠","干净整洁")
+CONS = ("出品不稳","环境嘈杂","服务待改进","出餐慢","价格偏高","卫生待改进")
+TAGS = PROS+CONS
+MAX_REVISION = 2**63-1
+
+
+def version(conn):
+    return conn.execute("SELECT version FROM review_head WHERE singleton=1").fetchone()[0]
+
+
+def _target(conn,kind,key):
+    if kind!="place":
+        raise Problem(404,"unknown_target")
+    row = conn.execute("SELECT id,campus,name FROM menu_places WHERE id=?",(key,)).fetchone()
+    if not row:
+        raise Problem(404,"unknown_target")
+    return dict(row,kind=kind)
+
+
+def _average(stars,count):
+    return float((Decimal(stars)/count).quantize(Decimal("0.1"),rounding=ROUND_HALF_UP))
+
+
+def _aggregate(rows,cfg,now):
+    count = len(rows)
+    minimum = cfg.get("reviewMinCount",5)
+    summary = dict(count=count,average=None,distribution=[],sample="样本少" if count else "暂无评分",
+                   tags=[],trend=None)
+    if count<minimum:
+        return summary
+    days = cfg.get("reviewTrendDays",30)
+    window = days*86400000
+    recent,previous = [],[]
+    labels,distribution = Counter(),Counter()
+    for row in rows:
+        stars = row["stars"]
+        distribution[stars] += 1
+        labels.update(json.loads(row["tags"]))
+        age = now-row["at"]
+        if 0<=age<window:
+            recent.append(stars)
+        elif window<=age<2*window:
+            previous.append(stars)
+    if min(len(recent),len(previous))>=minimum:
+        summary["trend"] = dict(days=days,recent=_average(sum(recent),len(recent)),
+                                previous=_average(sum(previous),len(previous)),
+                                recentCount=len(recent),previousCount=len(previous))
+    summary.update(average=_average(sum(r["stars"] for r in rows),count),sample="充足",
+                   distribution=[distribution[i] for i in range(1,6)],
+                   tags=[dict(name=t,count=labels[t],total=count,kind="优点" if t in PROS else "不足")
+                         for t in sorted(labels,key=lambda t:(-labels[t],t))])
+    return summary
+
+
+def _rows(conn,kind,ids):
+    if kind!="place":
+        raise Problem(404,"unknown_target")
+    ids = list(dict.fromkeys(ids))
+    sites,rows = {},defaultdict(list)
+    for offset in range(0,len(ids),400):
+        keys = ids[offset:offset+400]
+        sql = """SELECT p.id,p.campus,r.stars,r.tags,r.at FROM menu_places p
+                 LEFT JOIN reviews r ON r.place_id=p.id AND r.status='visible'
+                 WHERE p.id IN ("""+",".join("?" for _ in keys)+")"
+        for row in conn.execute(sql,keys):
+            sites[row["id"]] = row["campus"]
+            if row["stars"] is not None:
+                rows[row["id"]].append(row)
+    return sites,rows
+
+
+def _branch_codes(conn,sites):
+    """Compare all campus siblings, even when only one is on this page."""
+    codes = {}
+    for campus in set(sites.values()):
+        groups = defaultdict(list)
+        for key,name in conn.execute("SELECT id,name FROM menu_places WHERE campus=?",(campus,)):
+            groups[store.normalized(name)].append(key)
+        for siblings in groups.values():
+            if len(siblings)<2 or not any(key in sites for key in siblings):
+                continue
+            raw = {k:k.replace("-","").upper() for k in siblings}
+            for width in range(6,33):
+                if len({value[-width:] for value in raw.values()})==len(siblings):
+                    codes.update({key:value[-width:] for key,value in raw.items() if key in sites})
+                    break
+    return codes
+
+
+def _branch_hint(conn,target,code):
+    if not code:
+        return ""
+    label = "分店编号 "+code
+    pid,campus = target["id"],target["campus"]
+    day,period = policy.today(conn,campus),policy.current_period(conn,campus)
+    candidates = conn.execute("""SELECT o.id FROM menu_windows w JOIN menu_offers o ON o.window_id=w.id
+             JOIN menu_checks c ON c.offer_id=o.id AND c.epoch=w.epoch
+             WHERE w.place_id=? AND w.state='' AND c.status='供应' AND c.day=? AND c.period=?
+             ORDER BY w.stall,o.id""",(pid,day,period))
+    windows = []
+    for offer, in candidates:
+        item = next(store.select_items(conn,campus,day,period,offer),None)
+        if (item and item["windowId"] and item["status"]=="供应" and
+                item["supplyState"]=="verified" and item["stall"] not in windows):
+            windows.append(item["stall"])
+            if len(windows)==2:
+                break
+    if windows:
+        return "窗口 "+"、".join(windows)+" · "+label
+    dishes = [name for name, in conn.execute("""SELECT DISTINCT d.name FROM menu_windows w
+               JOIN menu_offers o ON o.window_id=w.id JOIN menu_dishes d ON d.id=o.dish_id
+               LEFT JOIN menu_retired r ON r.offer_id=o.id
+               WHERE w.place_id=? AND r.offer_id IS NULL ORDER BY d.name LIMIT 2""",(pid,))]
+    return "目录菜品 "+"、".join(dishes)+" · "+label if dishes else label
+
+
+def summaries(conn,kind,ids):
+    sites,rows = _rows(conn,kind,ids)
+    configs = {site:policy.get(conn,site) for site in set(sites.values())}
+    now = policy.now()*1000
+    result = {key:_aggregate(rows[key],configs[site],now) for key,site in sites.items()}
+    for key,code in _branch_codes(conn,sites).items():
+        result[key]["branchCode"] = code
+    return result
+
+
+def summary(conn,kind,target_id):
+    result = summaries(conn,kind,[target_id])
+    if target_id not in result:
+        raise Problem(404,"unknown_target")
+    return result[target_id]
+
+
+def deviations(conn,kind,ids):
+    """Internal only. Neutral until the target meets the campus sample threshold."""
+    sites,rows = _rows(conn,kind,ids)
+    priors = dict(conn.execute("""SELECT p.campus,avg(r.stars) FROM reviews r
+                   JOIN menu_places p ON p.id=r.place_id WHERE r.status='visible' GROUP BY p.campus"""))
+    configs = {site:policy.get(conn,site) for site in set(sites.values())}
+    result = {}
+    for key,site in sites.items():
+        cfg,mu,n = configs[site],priors.get(site),len(rows[key])
+        m = cfg.get("reviewPriorWeight",10)
+        result[key] = ((sum(r["stars"] for r in rows[key])+m*mu)/(n+m)-mu
+                       if mu is not None and n>=cfg.get("reviewMinCount",5) else 0.0)
+    return result
+
+def _need(valid,code="bad_review"):
+    if not valid:
+        raise Problem(400,code)
+
+
+def _text(value,code,required=False):
+    _need(type(value) is str and len(value)<=120 and value.replace("\n"," ").isprintable() and
+          not re.search(r"[<>]|https?://",value,re.I) and (not required or value.strip()),code)
+    return value.strip()
+
+
+def _id(value):
+    _need(type(value) is str and re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",value))
+    return value
+
+
+def _owner(row,user):
+    return bool(user and row["author"]==user["uid"])
+
+
+def _entry(row,user,*,private=False):
+    mine = _owner(row,user)
+    item = dict(id=row["id"],revision=row["revision"],stars=row["stars"],tags=json.loads(row["tags"]),
+                comment=row["comment"],selfReported=bool(row["self_reported"]),at=row["at"],
+                status=row["status"],mine=mine,canReport=False)
+    if private:
+        item.update(canEdit=row["status"]!="appealed",reason=row["reason"],
+                    canAppeal=row["status"]=="hidden" and not row["appeal"])
+    return item
+
+
+def _page(params,salt):
+    limit = params.get("limit","20")
+    _need(re.fullmatch(r"[1-9][0-9]?",limit) and int(limit)<=50,"bad_query")
+    stamp = hashlib.sha256(store.dump([salt,limit]).encode()).hexdigest()[:24]
+    offset = 0
+    if "cursor" in params:
+        prefix,_,value = params["cursor"].partition(".")
+        if prefix!=stamp or not re.fullmatch(r"[1-9][0-9]{0,9}",value):
+            raise Problem(409,"stale_cursor")
+        offset = int(value)
+    return offset,int(limit),stamp
+
+
+def _read(conn,user,target,params):
+    _need(not params.keys()-{"sort","cursor","limit"},"bad_query")
+    sort = params.get("sort","recent")
+    orders = {"low":"stars ASC,","recent":"","related":"(comment<>'') DESC,self_reported DESC,length(tags) DESC,"}
+    _need(sort in orders,"bad_query")
+    key = target["id"]
+    _,meta = public_api.context(conn,target["campus"])
+    epoch = version(conn)
+    totals = summary(conn,target["kind"],key)
+    target["branchHint"] = _branch_hint(conn,target,totals.get("branchCode"))
+    offset,limit,stamp = _page(params,[target,sort,epoch,meta["config_version"],totals["trend"]])
+    uid = user["uid"] if user else None
+    rows = conn.execute("""SELECT r.*, EXISTS(SELECT 1 FROM review_reports p
+        WHERE p.review_id=r.id AND p.actor=? AND p.revision=r.revision) reported
+        FROM reviews r WHERE place_id=? AND status='visible' ORDER BY """+orders[sort]+
+        "at DESC,updated DESC,id LIMIT ? OFFSET ?",(uid,key,limit+1,offset)).fetchall()
+    items = []
+    for row in rows[:limit]:
+        item = _entry(row,user)
+        item["canReport"] = bool(user and user["role"]=="student" and not item["mine"] and not row["reported"])
+        items.append(item)
+    mine = conn.execute("SELECT * FROM reviews WHERE place_id=? AND author=?",(key,uid)).fetchone() if uid else None
+    return dict(meta,target=target,summary=totals,items=items,
+                mine=_entry(mine,user,private=True) if mine else None,tags=list(TAGS),
+                next=f"{stamp}.{offset+limit}" if len(rows)>limit else "",rating_version=epoch)
+
+
+def _interested(conn,row,user):
+    # A reporter who becomes a maintainer must not decide their own case or
+    # its appeal, even when the original report is already closed.
+    return (_owner(row,user) or (row["status"]=="appealed" and row["moderator"]==user["uid"])
+            or conn.execute("SELECT 1 FROM review_reports WHERE review_id=? AND actor=? LIMIT 1",
+                            (row["id"],user["uid"])).fetchone() is not None)
+
+
+def _actions(conn,row,user):
+    if _interested(conn,row,user):
+        return [],""
+    if row["status"]=="appealed":
+        return ["restore","reject"],row["reason"]
+    if row["status"]=="pending":
+        return ["approve","hide"],row["reason"]
+    if row["status"]=="visible":
+        reasons = [r[0] for r in conn.execute("""SELECT DISTINCT reason FROM review_reports
+            WHERE review_id=? AND revision=? AND disposition IS NULL ORDER BY reason""",
+            (row["id"],row["revision"]))]
+        if reasons:
+            return (["dismiss","hide"] if row["comment"] else ["dismiss"]),"、".join(reasons)
+    return [],""
+
+
+def _queue(conn,user,params):
+    _need(not params.keys()-{"campus","limit","cursor"} and "campus" in params,"bad_query")
+    campus = params["campus"]
+    store._scope(conn,user["name"],campus)
+    epoch = version(conn)
+    offset,limit,stamp = _page(params,["queue",campus,user["uid"],epoch])
+    rows = conn.execute("""SELECT r.*,p.name target_name FROM reviews r JOIN menu_places p ON p.id=r.place_id
+           WHERE p.campus=? AND (r.status IN ('pending','appealed') OR EXISTS (SELECT 1 FROM review_reports b
+           WHERE b.review_id=r.id AND b.disposition IS NULL)) ORDER BY r.updated,r.id""",(campus,))
+    items = []
+    skip = offset
+    for row in rows:
+        actions,reason = _actions(conn,row,user)
+        if not actions:
+            continue
+        if skip:
+            skip -= 1
+            continue
+        target = dict(kind="place",id=row["place_id"],name=row["target_name"],campus=campus)
+        items.append(dict(_entry(row,user),target=target,actions=actions,reason=reason,appeal=row["appeal"]))
+        if len(items)>limit:
+            break
+    return dict(campus=campus,items=items[:limit],rating_version=epoch,
+                next=f"{stamp}.{offset+limit}" if len(items)>limit else "")
+
+
+def _rate(conn,uid,now,cfg):
+    count,first = conn.execute("SELECT count(*),min(at) FROM review_requests WHERE actor=? AND at>?",
+                               (uid,now-60000)).fetchone()
+    if count>=cfg.get("reviewRateLimit",10):
+        raise Problem(429,"try_later",retryAfter=max(1,(first+60000-now+999)//1000))
+
+
+def _self_reported(conn,uid,key,meal_id):
+    if not isinstance(meal_id,str) or not conn.execute("""SELECT 1 FROM meals m
+            JOIN menu_offers o ON o.id=m.offer JOIN menu_windows w ON w.id=o.window_id
+            WHERE m.uid=? AND m.id=? AND w.place_id=? AND m.source NOT IN ('手填','手动录入','粘贴')""",
+            (uid,meal_id,key)).fetchone():
+        raise Problem(404,"unknown_meal")
+    return True
+
+
+def _burst(conn,pid,row,now,cfg):
+    # An anomaly remains held across edits, withdrawals, restarts and the
+    # passage of time until a scoped reviewer has actually processed it.
+    if row and conn.execute("""SELECT 1 FROM review_revisions v WHERE v.review_id=?
+           AND json_extract(v.state,'$.status')='pending' AND json_extract(v.state,'$.reason')='异常增量'
+           AND NOT EXISTS(SELECT 1 FROM review_decisions d
+                          WHERE d.review_id=v.review_id AND d.revision>=v.revision) LIMIT 1""",
+           (row["id"],)).fetchone():
+        return True
+    if row and row["status"]!="withdrawn":
+        return False
+    return conn.execute("SELECT count(*) FROM reviews WHERE place_id=? AND created>?",
+                        (pid,now-60000)).fetchone()[0]>=cfg.get("reviewBurstLimit",20)
+
+
+def _edit(conn,uid,target,row,method,data,cfg,now,epoch):
+    pid = target["id"]
+    if method=="DELETE":
+        _need(not data)
+        if not row or row["status"]=="withdrawn":
+            raise Problem(409,"invalid_state")
+        conn.execute("""UPDATE reviews SET status='withdrawn',stars=NULL,tags='[]',comment='',
+             self_reported=0,withdrawn=?,reason='',appeal='',revision=revision+1,updated=?
+             WHERE id=?""",(now,epoch,row["id"]))
+        return row["id"]
+    _need(not data.keys()-{"stars","tags","comment","mealId"})
+    stars,tags = data.get("stars"),data.get("tags",[])
+    _need(type(stars) is int and 1<=stars<=5,"bad_stars")
+    _need(type(tags) is list and len(tags)<=3 and all(t in TAGS for t in tags) and
+          len(tags)==len(set(tags)),"bad_tags")
+    comment = _text(data.get("comment",""),"bad_comment")
+    linked = "mealId" in data and _self_reported(conn,uid,pid,data["mealId"])
+    if row and row["status"]=="appealed":
+        raise Problem(409,"invalid_state")
+    reason = ""
+    if _burst(conn,pid,row,now,cfg):
+        reason = "异常增量"
+    elif re.search(r"笨蛋|傻[逼比]|蠢货|白痴|废物|辱骂",comment):
+        reason = "辱骂"
+    elif re.search(r"电话|微信|学号|联系方式|地址|@|(?:[0-9０-９][\s-]*){7}",comment):
+        reason = "隐私"
+    elif row and row["moderator"]:
+        reason = "隐藏后重新提交"
+    elif row and conn.execute("SELECT 1 FROM review_reports WHERE review_id=? AND disposition IS NULL",
+                              (row["id"],)).fetchone():
+        reason = "被举报后编辑"
+    status = "pending" if reason else "visible"
+    key = row["id"] if row else str(uuid.uuid4())
+    conn.execute("""INSERT INTO reviews(id,author,place_id,stars,tags,comment,self_reported,status,revision,
+         at,created,updated,reason) VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?)
+         ON CONFLICT(author,place_id) DO UPDATE SET stars=excluded.stars,tags=excluded.tags,
+         comment=excluded.comment,self_reported=excluded.self_reported,status=excluded.status,
+         revision=reviews.revision+1,at=excluded.at,updated=excluded.updated,reason=excluded.reason,
+         appeal='',withdrawn=NULL""",(key,uid,pid,stars,store.dump(tags),comment,linked,status,now,now,epoch,reason))
+    return key
+
+
+def _moderate(conn,user,row,action,data,now,epoch):
+    key = row["id"]
+    uid = user["uid"]
+    if action=="report":
+        _need(set(data)=={"reason"} and data["reason"] in ("隐私","辱骂"),"bad_report")
+        if _owner(row,user):
+            raise Problem(403,"forbidden")
+        if row["status"]!="visible":
+            raise Problem(409,"invalid_state")
+        if not conn.execute("INSERT OR IGNORE INTO review_reports VALUES(?,?,?,?,?,NULL)",
+                            (key,row["revision"],uid,data["reason"],now)).rowcount:
+            raise Problem(409,"already_reported")
+        return key
+    if action=="appeal":
+        _need(set(data)=={"reason"})
+        text = _text(data["reason"],"bad_review",True)
+        if row["status"]!="hidden" or row["appeal"]:
+            raise Problem(409,"invalid_state")
+        conn.execute("UPDATE reviews SET status='appealed',appeal=?,revision=revision+1,updated=? WHERE id=?",
+                     (text,epoch,key))
+        return key
+    _need(set(data)=={"action","reason"})
+    allowed,_ = _actions(conn,row,user)
+    if data["action"] not in allowed:
+        raise Problem(409,"invalid_state")
+    decision = data["action"]
+    reason = _text(data["reason"],"bad_review",True)
+    hidden = decision in ("hide","reject")
+    if hidden:
+        _need(not re.search(r"低分|差评|评分低|打分低|[一二12]星",reason))
+    conn.execute("INSERT INTO review_decisions VALUES(?,?,?,?,?,?)",
+                 (key,row["revision"],uid,decision,reason,now))
+    conn.execute("""UPDATE reviews SET status=?,reason=?,moderator=?,revision=revision+1,updated=? WHERE id=?""",
+                 ("hidden" if hidden else "visible",reason if hidden else "",uid if hidden else None,epoch,key))
+    return key
+
+def _reply(row,epoch,replay):
+    return dict(id=row["id"],revision=row["revision"],status=row["status"],replay=replay,rating_version=epoch)
+
+
+def handle(conn,user,method,path,body,query):
+    """Caller resolves the session and opens a transaction before this entry point."""
+    params = public_api.params(query)
+    location = re.fullmatch(r"/v2/reviews/(place)/([0-9a-f-]{36})",path)
+    operation = re.fullmatch(r"/v2/reviews/([0-9a-f-]{36})/(report|appeal|decide)",path)
+    if not user and not (location and method=="GET"):
+        raise Problem(401,"session_expired")
+    if path=="/v2/reviews/queue" and method=="GET":
+        return _queue(conn,user,params)
+    if location and method in ("GET","PUT","DELETE"):
+        target = _target(conn,location[1],_id(location[2]))
+        if method=="GET":
+            return _read(conn,user,target,params)
+        action = method
+        row = conn.execute("SELECT * FROM reviews WHERE author=? AND place_id=?",
+                           (user["uid"],target["id"])).fetchone()
+    elif operation and method=="POST":
+        row = conn.execute("SELECT * FROM reviews WHERE id=?",(_id(operation[1]),)).fetchone()
+        if not row:
+            raise Problem(404,"unknown_review")
+        target = _target(conn,"place",row["place_id"])
+        action = operation[2]
+    else:
+        raise Problem(404,"unknown_endpoint")
+    uid = user["uid"]
+    if action=="decide":
+        store._scope(conn,user["name"],target["campus"])
+        if _interested(conn,row,user):
+            raise Problem(403,"forbidden")
+    elif user["role"]!="student" or (action=="appeal" and not _owner(row,user)):
+        raise Problem(403,"forbidden")
+    _need(not params and type(body) is dict)
+    key = _id(body.get("requestId"))
+    base = body.get("baseRevision")
+    _need(type(base) is int and 0<=base<MAX_REVISION)
+    data = {k:v for k,v in body.items() if k not in ("requestId","baseRevision")}
+    digest = hashlib.sha256(store.dump([method,path,body]).encode()).digest()
+    prior = conn.execute("SELECT * FROM review_requests WHERE actor=? AND request_id=?",(uid,key)).fetchone()
+    revision = row["revision"] if row else 0
+    if prior:
+        if prior["digest"]!=digest:
+            raise Problem(409,"request_id_reused")
+        if not row or prior["review_id"]!=row["id"] or prior["revision"]!=revision:
+            raise Problem(409,"changed")
+        return _reply(row,version(conn),True)
+    if base!=revision:
+        raise Problem(409,"changed")
+    now,epoch = policy.now()*1000,version(conn)+1
+    cfg = policy.get(conn,target["campus"])
+    _rate(conn,uid,now,cfg)
+    if location:
+        rid = _edit(conn,uid,target,row,method,data,cfg,now,epoch)
+    else:
+        rid = _moderate(conn,user,row,action,data,now,epoch)
+    saved = conn.execute("SELECT * FROM reviews WHERE id=?",(rid,)).fetchone()
+    if action!="report":
+        conn.execute("""UPDATE review_reports SET disposition=? WHERE review_id=? AND disposition IS NULL""",
+                     (data.get("action",action),rid))
+        state = {k:saved[k] for k in ("stars","tags","comment","status","reason","appeal","self_reported")}
+        conn.execute("INSERT INTO review_revisions VALUES(?,?,?,?)",(rid,saved["revision"],store.dump(state),now))
+    conn.execute("UPDATE review_head SET version=? WHERE singleton=1",(epoch,))
+    conn.execute("INSERT INTO review_requests VALUES(?,?,?,?,?,?)",(uid,key,digest,rid,saved["revision"],now))
+    return _reply(saved,epoch,False)

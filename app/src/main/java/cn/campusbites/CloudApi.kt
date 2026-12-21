@@ -155,7 +155,7 @@ object CloudApi {
         return obj
     }
 
-    private fun exchange(path: String, body: ByteArray?, token: String?, image: Boolean): ByteArray {
+    private fun exchange(path: String, body: ByteArray?, token: String?, image: Boolean, method:String="POST"): ByteArray {
         val c = endpoint(path).openConnection(Proxy.NO_PROXY) as HttpsURLConnection
         try {
             c.useCaches = false
@@ -170,7 +170,7 @@ object CloudApi {
                 c.setRequestProperty("Authorization","Bearer $token")
             }
             if (body != null) {
-                c.requestMethod = "POST"
+                c.requestMethod = method
                 c.doOutput = true
                 c.setFixedLengthStreamingMode(body.size)
                 c.setRequestProperty("Content-Type","application/json; charset=utf-8")
@@ -200,7 +200,9 @@ object CloudApi {
     }
 
     /** Blocking. Caller owns dispatch and the per-screen request sequence. */
-    fun call(path: String, body: JSONObject? = null, token: String? = null): JSONObject {
+    fun call(path: String, body: JSONObject? = null, token: String? = null, method:String="POST"): JSONObject {
+        if(method!="POST" && (method !in setOf("PUT","DELETE") || body==null || token==null ||
+            !path.startsWith("/v2/reviews/")))throw CloudError(0,"invalid_request")
         val start = generation
         val bytes = if (body == null) null else {
             val encoded: String? = body.toString()
@@ -209,7 +211,7 @@ object CloudApi {
         return try {
             val reply = retry(body==null && token==null) {
                 ensureCurrent(start)
-                exchange(path,bytes,token,false)
+                exchange(path,bytes,token,false,method)
             }
             decode(reply,200)
         } finally {

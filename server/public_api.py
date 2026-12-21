@@ -61,6 +61,11 @@ def read(conn, path, query):
     campus=p.get('campus')
     cfg,meta=context(conn,campus,p)
     if path == '/v2/bootstrap':
+        # The review routes reuse this module's query parser.
+        if __package__:
+            from . import reviews
+        else:
+            import reviews
         if p.keys()-{'campus'}:
             raise Problem(400,'bad_query')
         places={site:[] for site in cfg['campuses']}
@@ -77,6 +82,7 @@ def read(conn, path, query):
             if hint:
                 delivery.add((site,name))
         return {**cfg, **meta,'currentPeriod':policy.current_period(conn,campus),
+                'rating_version':reviews.version(conn),
                 'places':places.get(campus,[]),'placesByCampus':places,'deliveryPlaces':len(delivery)}
 
     allowed={'campus','day','period',*PINS}

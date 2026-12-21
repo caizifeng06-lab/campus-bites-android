@@ -231,7 +231,10 @@ private fun DirectoryPanel(b:Bites,filter:DirectoryFilter){
             LazyColumn(state=if(inside)d.inner else d.list,modifier=Modifier.fillMaxSize(),
                 contentPadding=PaddingValues(bottom=18.dp)){
                 item("controls"){
-                    result.store?.let{StoreSummary(it)}
+                    result.store?.let{
+                        StoreSummary(it)
+                        PlaceReviewLink(b,it.s("placeId"))
+                    }
                     DirectoryControls(b,filter,section,::expand,result.store)
                     if(result.rows.isEmpty() || b.menu.isEmpty())
                         Text("没有符合条件的菜品",Modifier.padding(vertical=18.dp),color=Ink)
@@ -391,6 +394,7 @@ private fun StoreSummary(place:J){
         Text(label,color=Muted,style=MaterialTheme.typography.bodySmall)
         priceRange(place).takeIf{it.isNotBlank()}?.let{Text(it,color=Ink,style=MaterialTheme.typography.titleSmall)}
     }
+    RatingLabel(place.optJSONObject("ratingSummary"))
     val details=buildList{
         if(available>0 && total!=available)add("共 $total 道")
         for((key,status) in listOf("pending" to "待核实","expired" to "已过期","conflict" to "核实冲突",

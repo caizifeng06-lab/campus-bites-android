@@ -4,16 +4,17 @@ import hashlib
 import re
 
 if __package__:
-    from . import catalog_store as store, ledger, public_api, ranking
+    from . import catalog_store as store, ledger, public_api, ranking, reviews
 else:
     import catalog_store as store
     import ledger
     import public_api
     import ranking
+    import reviews
 
 Problem = store.Problem
 FILTERS = {"kind", "placeId", "placeName", "stall", "q", "category", "sort", "maxPriceCents",
-           "onlyActive", "onlyImages", "delivery", "limit", "cursor"}
+           "onlyActive", "onlyImages", "delivery", "limit", "cursor", "rating_version"}
 
 
 def _require(ok):
@@ -70,7 +71,7 @@ def _window_key(item):
     return item["windowId"] is None, item["stall"], item["windowId"] or ""
 
 
-def _card(items, hits):
+def _card(items, hits, summary):
     first = items[0]
     counts = Counter(row["supplyState"] for row in items)
     prices = [row["priceCents"] for row in items if row["supplyState"] == "verified"]
@@ -98,7 +99,7 @@ def _card(items, hits):
                 minPriceCents=min(prices,default=None), maxPriceCents=max(prices,default=None),
                 verifiedAt=max(r["verifiedAt"] for r in items),
                 windows=[windows[k] for k in sorted(windows)], media=covers[0] if covers else None,
-                covers=covers, hitCount=len(hits), hits=hits[:2])
+                covers=covers, hitCount=len(hits), hits=hits[:2], ratingSummary=summary)
 
 
 def _place_order(card, sort):
@@ -136,6 +137,12 @@ def read(conn, user, body, query):
     account = user["uid"] if user else None
     state = ledger.state(conn,account) if user else None
     cfg, meta, conditions = ranking._request(conn,state,scope)
+    # Reviews are a fourth, independent snapshot only on surfaces displaying them.
+    meta["rating_version"] = reviews.version(conn)
+    if "rating_version" in body:
+        _require(type(body["rating_version"]) is int and body["rating_version"]>=1)
+        if body["rating_version"]!=meta["rating_version"]:
+            raise Problem(409,"changed",**meta)
     for k in ("onlyActive","onlyImages","delivery"):
         _require(type(body.get(k,False)) is bool)
     for k in ("placeName","q","stall","category","cursor","placeId","sort"):
@@ -164,7 +171,8 @@ def read(conn, user, body, query):
     relevance = {}
     # Even unchanged version numbers cannot keep an expired supply or image alive.
     snapshot = [account, state["revision"] if state else None,
-                {k:v for k,v in body.items() if k!="cursor"}, [meta[k] for k in public_api.PINS]]
+                {k:v for k,v in body.items() if k not in ("cursor","rating_version")},
+                [meta[k] for k in public_api.PINS]]
     for row in rows:
         if row["kind"] != kind or (place and row["placeId"]!=place):
             continue
@@ -178,16 +186,20 @@ def read(conn, user, body, query):
             rank = _search_rank(row,words,fields)
             if rank is not None:
                 relevance[row["id"]] = rank
-    version = hashlib.sha256(store.dump(snapshot).encode()).hexdigest()[:24]
     if place and not groups:
         raise Problem(404,"place_gone")
+    # A rolling trend can expire even without a write. Bind both the visible
+    # summaries and the version to the cursor, never to the supply or dish IDs.
+    summaries = reviews.summaries(conn,"place",list(groups))
+    snapshot.extend((meta["rating_version"],summaries))
+    version = hashlib.sha256(store.dump(snapshot).encode()).hexdigest()[:24]
     cards = []
-    for offers in groups.values():
+    for place_id,offers in groups.items():
         hits = sorted((r for r in offers if r["id"] in relevance),
                       key=lambda r:(relevance[r["id"]],_sort_key(r,sort)))
         if not hits and not place:
             continue
-        card = _card(offers,hits)
+        card = _card(offers,hits,summaries[place_id])
         if place:
             hits.sort(key=_window_key)
             return dict(_page(hits,body,meta,version), store=card)
