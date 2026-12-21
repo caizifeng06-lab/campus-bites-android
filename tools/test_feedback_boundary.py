@@ -11,6 +11,30 @@ from test_ranking import uid
 
 
 class BoundaryTests(unittest.TestCase):
+    def test_relogin_captures_visible_budget_and_avoidance_without_writes(self):
+        for key,stage in [('edited-again','edit'),('cleared-again','clear'),
+                          ('undo-again','restored'),('other','other')]:
+            with self.subTest(key=key):
+                ui=Mock()
+                default=stage in ('clear','other')
+                source='默认预算 15 元 · 午餐' if default else '档案预算 18 元 · 午餐'
+                home=[dict(text='理由')]
+                dialog=[dict(text=source)]
+                if not default:
+                    dialog.append(dict(text='已排除含有 花生 或配料不明的菜'))
+                ui.nodes.side_effect=[home,dialog,home]
+                info=dict(budget=15 if default else 18,budgetSource='default' if default else 'profile',
+                          avoids=[] if default else ['花生'],name='模拟菜',price='¥12')
+                page={'items':[{'shortReason':'理由'}]}
+                with patch.multiple(f,shot=Mock(),settled=Mock(),check_rank=Mock(return_value=info),
+                                    primary_card=Mock(return_value={}),visible=Mock(),see=Mock(),
+                                    requests=[],writes=Mock(),tap=Mock()):
+                    f.home(ui,Mock(),key,stage,page,{},dict(observations={}))
+                    self.assertEqual([c.args[1] for c in f.tap.call_args_list],['为什么','收起依据'])
+                    self.assertEqual([c.args[2] for c in f.shot.call_args_list],[key,key+'-reason',key+'-return'])
+                    self.assertEqual(f.see.call_args_list[0].args[1:],('为什么选这道',source,'模拟菜 · ¥12','收起依据'))
+                    f.writes.assert_called_once_with([])
+
     def test_local_https_two_logins_read_back_exact_cleared_and_restored_states(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory

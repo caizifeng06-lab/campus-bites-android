@@ -136,6 +136,7 @@ def segment(ui,out,result,label):
         yield rec
     manifest=json.loads(rec.manifest.read_text(encoding='utf8'))
     assert manifest['status']=='CAPTURED' and manifest['screens'] and manifest['video']
+    assert manifest['actions']['tap']>0 and all(v['frames']>1 for v in manifest['video'])
     for screen in [manifest['display'],*manifest['screens']]:
         assert all(screen[k]==v for k,v in asdict(PRIMARY).items())
     result['sessions'].append(dict(label=label,actions=manifest['actions'],manifest=rec.manifest.name))
@@ -152,6 +153,24 @@ def home(ui,rec,label,stage,page,state,result):
     assert page['items'][0]['shortReason'] in [n['text'] for n in rows]
     info.update(primary_card(rows,TOP[stage][0],PRIMARY))
     result['observations'][label]=info
+    if label in ('edited-again','cleared-again','undo-again','other'):
+        # Reconfirm the actual reason on this device, without filming sign-in.
+        start=len(requests)
+        default=info['budgetSource']=='default'
+        source=('默认预算' if default else '档案预算')+f" {info['budget']} 元 · 午餐"
+        tap(ui,'为什么')
+        see(ui,'为什么选这道',source,info['name']+' · '+info['price'],'收起依据')
+        exclusions=[n['text'] for n in ui.nodes() if n['text'].startswith('已排除含有 ')]
+        assert exclusions==(['已排除含有 花生 或配料不明的菜'] if info['avoids'] else [])
+        shot(ui,rec,label+'-reason')
+        tap(ui,'收起依据')
+        ui.wait('本餐条件',15,True)
+        settled(ui)
+        rows=ui.nodes()
+        visible(rows,info['budget'],default)
+        assert page['items'][0]['shortReason'] in [n['text'] for n in rows]
+        shot(ui,rec,label+'-return')
+        writes(requests[start:])
 
 
 def exercise(a,b,db,proxy,out,result):
