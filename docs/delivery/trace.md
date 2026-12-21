@@ -21,6 +21,14 @@ python tools/delivery_matrix.py init P0 R01 --root $rounds
 
 初始化拒绝覆盖已有轮次。它创建状态为 NOT_RUN 的清单、证据目录、检查点及原始模板，不启动模拟器，不执行测试。P0 初始 132 行，P1 累计 179 行，P2 累计 259 行，含另列项。交叉场景在最晚涉及的级别加入。P1、P2 初始化前会检查前级记录。
 
+P0 旅程可由 [round_capture.py](../../tools/round_capture.py) 逐项启动。请在干净检出构建匹配的隔离调试包，保持证书不变。工具每次只运行一个指定旅程，不能与另一个设备任务共用端口。已有目录不覆盖。使用 `python tools/round_capture.py --help` 查白名单。下列示例从演示冷启动开始。
+
+~~~powershell
+python tools/round_capture.py "$rounds/P0/R01" pilot
+~~~
+
+在 tests/pilot/command.log 查控制台输出，raw 下是原始文件，capture.json 检查安装包、工作树、设备、版本、图像尺寸、录像及文件摘要。screens 与 video 中的同一文件采用硬链接，勿覆盖或编辑。REVIEW_REQUIRED 仍要逐图复核和填写验收证据。INCOMPLETE 保留原始失败及命令；启动重测用新的私有路径，手工记录对照。不改变正式状态或补填旧轮次。原 25 项仍须同一提交执行 `python tools/verify.py --all`。
+
 1. 在本轮目录填写 cases.csv 前 15 列及扩展列。TASK 为附加任务，OLD 为原回归，MOCK 为本期隔离契约。保留原预期、关联场景、来源和提交。记录实际操作、用户可见结果、点击数、HTTP 分类或未发请求原因。每个证据引用从本轮目录起算，放在 screens、video 或 tests 下，多个路径用竖线分隔。实测版本、设备参数、原始截图、录像和报告均须留存。
 2. 每项失败或阻塞在 issues.csv 留下条件编号、最短复现、影响、预期实见、原因、证据及复测条件。复用主 Issue 的完整 URL。接口暂时不可用时，偏差和状态写“待发”并保留草稿，恢复后在新记录中用相同条件编号补 URL。修复后保留原失败行，后续轮记录修复提交、第二端和相邻路径复测，通过才写“复测通过”。无缺陷时保留表头。
 3. 更新 checkpoint.json 中的数据版本、上次成功命令、未过项、Issue 链接和下一动作。summary.md 写本轮新增检查、真实观察、失败分析、遗留、与上一轮差异。按[模板](../reviews/TEMPLATE.md)另交仓库内脱敏记录。原始证据、身份、密钥、数据库和私有日志留在受控环境。
