@@ -28,6 +28,16 @@
 
 ## P0 R01
 
+修复 `26f3a52` 在 [US28 店铺供给](https://github.com/caizifeng06-lab/campus-bites-android/issues/47#issuecomment-7925653916) 的 `POST /v2/directory` 增加门店信息。搜索结果的 `items[]` 和进店的 `store` 使用相同口径。请求和鉴权不变。
+
+| 字段 | 示例 | 读取规则 |
+| --- | --- | --- |
+| locationHint | 05 号窗口 | 字符串，只展示同门店的已有位置。空串表示无可靠位置 |
+| soldOut、pausedOffers | 1、0 | 当餐售罄、暂停供应的菜数，合计为 unavailable |
+| pausedWindowOffers、closedOffers | 0、2 | 窗口暂停和关闭涉及的菜数，合计为 closed |
+
+四个计数均为非负整数，按全店统计。搜索命中一项时仍显示全店分项。若旧端缺字段或分项与合计不一致，只展示较宽的状态范围。隔离测试 `tests/branch-fields-tls.log` 对照卡片和店内响应，并证明待审核的暂停申请不改变公开供给。`tests/server-store.log` 覆盖同店多窗口、售罄、暂停和复业后重新核实。Web 模拟和浏览器联调尚未运行。
+
 冻结服务 `3d85eb1`。本轮全量服务单测 261 项通过，另用 [实际 HTTPS 请求](../../tools/test_handoff_tls.py) 覆盖先前未测的 14 行。用 `python tools/test_handoff_tls.py -v` 在仓库根目录复跑。脚本自动创建仅回环可达的临时 TLS 服务、演示库与合成账号，结束即清理。隔离证据为 `rounds/P0/R01/tests/handoff01.log` 和 `server.log`。这一专项不启动网页，不接公网，接口路径和业务参数未改变。
 
 - 健康、配置、两种目录、详情、比较、按店查询共七项。两菜差价为 −50 分，空搜索没有下一页，越校详情返回 404，超出分页上限返回 400。
