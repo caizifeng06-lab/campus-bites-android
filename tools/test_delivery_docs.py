@@ -12,6 +12,27 @@ class DeliveryDocs(TestCase):
         self.base=dd.documents()[1].read_bytes()
         self.first=self.history[0]
 
+    def test_story_pages_keep_two_numbers_and_the_supplied_footer(self):
+        dd.verify_page(1,2,"食间项目 用户故事 3 1. 【US01】菜单 2. 【US02】选餐")
+        dd.verify_page(1,17,"食间项目 用户故事 18 【US31】管理 【US32】纯云")
+        dd.verify_page(7,1,"软件测试用例 第 2 页 目录")
+        for sample in ("食间项目 用户故事 30 【US01】【US02】",
+                       "食间项目 用户故事 3 【US02】【US01】",
+                       "食间项目 用户故事 3 【US01】",
+                       "食间项目 用户故事 3 【US01】【US02】【US03】"):
+            with self.assertRaises(ValueError):
+                dd.verify_page(1,2,sample)
+
+    def test_course_reference_and_execution_sequences_are_distinct(self):
+        stories,order,links=dd.course_tables()
+        dd.verify_tables(stories,order,links)
+        for broken in (links[::-1],[links[0]|{"1号稿页码":"18"}]+links[1:],
+                       [links[0]|{"验收条件":"US32-01 至 US32-04"}]+links[1:]):
+            with self.assertRaises(ValueError):
+                dd.verify_tables(stories,order,broken)
+        with self.assertRaises(ValueError):
+            dd.verify_tables(stories,order[::-1],links)
+
     def test_batch_grammar(self):
         for patch in (dict(id="??"),dict(head="not-a-commit"),dict(stories=["US99"]),
                       dict(issues=[0]),dict(tests=""),dict(evidence="C:\\private\\note.txt")):

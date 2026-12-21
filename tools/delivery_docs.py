@@ -4,6 +4,7 @@ Run with bundled document Python. prepare renders candidates outside the repo.
 After checking PNGs, apply the exact reviewed files. check is read-only.
 """
 import argparse
+import csv
 from contextlib import closing
 from copy import copy
 from datetime import date
@@ -24,7 +25,8 @@ BATCHES=ROOT/'docs/delivery/batches.json'
 XML='word/document.xml'
 START=b'<!--campus-batches '
 END=b'<!--campus-end-->'
-PAGES={1:35,3:13,5:10,7:12}
+PAGES={1:18,3:15,5:9,7:11}
+HEADINGS={1:'食间项目 用户故事',3:'食间 产品功能设计文档',5:'食间 系统设计与实现',7:'软件测试用例'}
 ROLES={1:'用户故事进展',3:'产品操作复核',5:'系统实现进展',7:'隔离测试记录'}
 
 
@@ -100,7 +102,7 @@ def rewrite(data,body):
 
 
 def paragraph(text,role='body'):
-    # Same fonts, 18 pt baseline and navy/oxide hierarchy as the supplied 2.0 course series.
+    # Preserve the appendix typography. The main document, headers and footers belong to the supplied original.
     size,color,bold,spacing,before,after={
         'title':(36,'1A3049',1,530,0,120),
         'meta':(20,'4E6276',0,320,0,70),
@@ -155,6 +157,18 @@ def appendix(number,rows):
     return ''.join(chunks).encode()
 
 
+def verify_page(n,i,value):
+    compact=' '.join(value.split())
+    if n==7 and i==0:
+        require(compact.startswith('食间软件测试用例 ') and '第 1 页' not in compact,'测试封面有变化')
+    else:
+        number=f'第 {i+1} 页' if n==7 else str(i+1)
+        require(compact.startswith(f'{HEADINGS[n]} {number} '),f'{n} 号文档第 {i+1} 页页眉或页码异常')
+    if n==1 and 2<=i<PAGES[n]:
+        ids=re.findall(r'【(US\d+)】',value)
+        require(ids==[f'US{i*2-3:02}',f'US{i*2-2:02}'],f'第 {i+1} 页故事顺序或数量有变化')
+
+
 def pdf_check(path,n,rows,reference=None):
     import pypdfium2 as pdf
     from PIL import ImageChops
@@ -166,10 +180,7 @@ def pdf_check(path,n,rows,reference=None):
             with closing(new[i]) as page:
                 with closing(page.get_textpage()) as text:
                     value=text.get_text_bounded()
-            if n==7 and i==0:  # supplied test-plan title page deliberately has no running footer
-                require('食间软件测试用例' in value and '文档 2.0 ·' not in value,'测试封面有变化')
-            else:
-                require(re.search(rf'\b{i+1}\s*/\s*{len(new)}\b',value),f'{n} 号文档第 {i+1} 页页码异常')
+            verify_page(n,i,value)
             pages.append(''.join(value.split()))
         appendix=''.join(pages[base:])
         for r in rows:
@@ -180,11 +191,40 @@ def pdf_check(path,n,rows,reference=None):
                 for i in range(base):
                     with closing(prior[i]) as first, closing(new[i]) as second:
                         require(first.get_size()==second.get_size(),'原页面尺寸变化')
-                        # Only the dynamic page-count denominator may differ.
+                        # The 2.1 footer uses the page number only. Even footer pixels must agree.
                         diff=ImageChops.difference(first.render(scale=1.5).to_pil(),second.render(scale=1.5).to_pil()).getbbox()
-                        require(not diff or ((n,i)!=(7,0) and diff[0]>690 and diff[1]>1140 and diff[3]<1200),
+                        require(not diff,
                                 f'{n} 号稿第 {i+1} 页原排版有变化 {diff}')
         return len(new)
+
+
+def preserve_original_pages(reference,candidate,n):
+    """Keep the original 2.1 PDF pages, including its links and embedded fonts."""
+    import pypdfium2 as pdf
+    from pypdf import PdfWriter
+    count=PAGES[n]
+    with pdf.PdfDocument(str(reference)) as prior, pdf.PdfDocument(str(candidate)) as new:
+        if len(prior)>count:
+            # Later rounds already share the same appendix layout. Verify exact pixels below.
+            return
+        require(len(prior)==count and len(new)>count,'原件或附页数不符')
+        for i in range(count):
+            with closing(prior[i]) as a,closing(new[i]) as b:
+                require(a.get_size()==b.get_size(),'原页面尺寸变化')
+                with closing(a.get_textpage()) as left,closing(b.get_textpage()) as right:
+                    require(left.get_text_bounded()==right.get_text_bounded()
+                            and left.count_chars()==right.count_chars(),f'{n} 号稿第 {i+1} 页正文变动')
+                    # Writer moves the old final page by one screen pixel when a page follows it.
+                    delta=max((abs(x-y) for k in range(left.count_chars())
+                               for x,y in zip(left.get_charbox(k),right.get_charbox(k))),default=0)
+                    require(delta <= (0.751 if i==count-1 else 0),f'第 {i+1} 页字符位置异常')
+        end=len(new)
+    result=PdfWriter(clone_from=str(reference))
+    result.append(str(candidate),pages=(count,end),import_outline=False)
+    out=BytesIO()
+    result.write(out)
+    result.close()
+    candidate.write_bytes(out.getvalue())
 
 
 def prepare(folder,renderer):
@@ -204,6 +244,7 @@ def prepare(folder,renderer):
                        check=True,cwd=folder,env=env,timeout=240)
         new_pdf=output.with_suffix('.pdf')
         (image_dir/pdf.name).replace(new_pdf)
+        preserve_original_pages(pdf,new_pdf,n)
     review(folder)
 
 
@@ -259,7 +300,32 @@ def apply(folder):
         raise
 
 
+def course_tables():
+    tables=[]
+    for name in ('用户故事登记','开发顺序','需求追踪'):
+        with (COURSE/'forms'/(name+'.csv')).open(encoding='utf-8-sig',newline='') as stream:
+            tables.append(list(csv.DictReader(stream)))
+    return tables
+
+
+def verify_tables(stories,order,links):
+    expected=[f'US{i:02}' for i in range(1,33)]
+    require([r['故事编号'] for r in links]==expected,'需求追踪必须按故事编号排序')
+    require(sorted(s['编号'] for s in stories)==expected and len(order)==32,'缺故事或排期')
+    for ix,(s,job) in enumerate(zip(stories,order,strict=True),1):
+        key=s['编号']
+        num=int(key[2:])
+        link=links[num-1]
+        require(job['开发顺序']==str(ix) and job['故事编号']==key
+                and job['优先级']==s['优先级'],'登记与开发顺序不一致')
+        require(link['用户任务']==s['标题']==job['标题']
+                and job['1号稿页码']==link['1号稿页码']==str(3+(num-1)//2)
+                and job['验收条件起止']==link['验收条件']==f'{key}-01 至 {key}-04',
+                f'{key} 需求追踪与正文页码不符')
+
+
 def check():
+    verify_tables(*course_tables())
     rows=history()
     for n,doc in documents().items():
         content=doc.read_bytes()

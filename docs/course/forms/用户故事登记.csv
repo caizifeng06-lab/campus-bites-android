@@ -1,33 +1,33 @@
 ﻿编号,优先级,迭代,需求分类,标题,当前进度,关联故事,处理人,创建人,预计开始,预计结束,验收结论,证据链接,Issue
-US32,P0,下一版,云端数据,验证云端是业务数据唯一来源,已迁云，需持续回归 ｜ 〔开发 D01〕云端版本与恢复，待分级复验,US09、US30,,,,,,〔开发 D01〕../../reviews/development-cloud.md,
-US27,P0,下一版,身份入口,冷启选择身份并从登录返回,入口已具备，需串联 ｜ 〔开发 D02〕注册、建档与返回目标，待分级复验,US06、US09,,,,,,〔开发 D02〕../../reviews/development-identity.md,
-US06,P0,下一版,个人档案,建立可跳过的口味档案,可编辑，缺注册引导 ｜ 〔开发 D02〕注册、建档与返回目标，待分级复验,无,,,,,,〔开发 D02〕../../reviews/development-identity.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/6
-US01,P0,下一版,食堂目录,查询食堂窗口和当餐菜品,云目录已接通，现场未核 ｜ 〔开发 D03〕当餐供给、授权图片与独立演示，待分级复验 ｜ 〔开发 D06〕当餐状态与配料证据，待分级复验 ｜ 〔开发 D07〕供给与照片双机实装，待分级复验 ｜ 〔开发 D15〕高清演示与交叉试用演练，待分级复验,无,,,,,,〔开发 D03〕../../reviews/development-catalog.md ｜ 〔开发 D06〕../../reviews/development-supply.md ｜ 〔开发 D07〕../../reviews/development-supply.md ｜ 〔开发 D15〕../../reviews/development-pilot.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/1
-US30,P0,下一版,图片治理,核对实拍、参考和撤图,已有版本化媒体，待补供图 ｜ 〔开发 D03〕当餐供给、授权图片与独立演示，待分级复验 ｜ 〔开发 D07〕供给与照片双机实装，待分级复验 ｜ 〔开发 D11〕会话恢复与账本核查，待分级复验 ｜ 〔开发 D15〕高清演示与交叉试用演练，待分级复验 ｜ 〔开发 D16〕凭图回看原餐与换号隔离，待分级复验,US01、US31,,,,,,〔开发 D03〕../../reviews/development-catalog.md ｜ 〔开发 D07〕../../reviews/development-supply.md ｜ 〔开发 D11〕../../reviews/development-recovery.md ｜ 〔开发 D15〕../../reviews/development-pilot.md ｜ 〔开发 D16〕../../reviews/development-recall.md,
-US29,P0,下一版,视觉体验,在高清屏上看清主菜和行动入口,视觉复核未过 ｜ 〔开发 D04〕选餐首屏与尺寸，待分级复验 ｜ 〔开发 D16〕凭图回看原餐与换号隔离，待分级复验,US02、US28,,,,,,〔开发 D04〕../../reviews/development-home.md ｜ 〔开发 D16〕../../reviews/development-recall.md,
-US28,P0,下一版,商户发现,按门店进入窗口与菜品,有检索，仍按菜平铺 ｜ 〔开发 D05〕按店发现与返回，待分级复验 ｜ 〔开发 D13〕分店口碑与举报申诉，待分级复验,US01、US25,,,,,,〔开发 D05〕../../reviews/development-stores.md ｜ 〔开发 D13〕../../reviews/development-place-reviews.md,
-US02,P0,下一版,智能选餐,按预算和忌口推荐至多三道菜,有规则，理由偏弱 ｜ 〔开发 D08〕推荐依据、试算与对比，待分级复验,US01、US06,,,,,,〔开发 D08〕../../reviews/development-reasons.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/2
-US07,P0,下一版,本餐卡,课间快选并解释无结果原因,已能换批及说明无解 ｜ 〔开发 D08〕推荐依据、试算与对比，待分级复验,US02、US03,,,,,,〔开发 D08〕../../reviews/development-reasons.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/7
-US03,P0,下一版,临时替换,售罄后优先换同窗口的菜,已有同窗替换 ｜ 〔开发 D08〕推荐依据、试算与对比，待分级复验,US02,,,,,,〔开发 D08〕../../reviews/development-reasons.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/3
-US12,P0,下一版,价格参考,对比两道候选并复制搜索词,可对比与主动复制 ｜ 〔开发 D08〕推荐依据、试算与对比，待分级复验,US01、US07,,,,,,〔开发 D08〕../../reviews/development-reasons.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/12
-US08,P0,下一版,私人记录,一键记餐并管理收藏与避雷,可记餐，操作冗长 ｜ 〔开发 D09〕一键记餐与本人回执，待分级复验 ｜ 〔开发 D10〕主动试算与自愿反馈，待分级复验 ｜ 〔开发 D11〕会话恢复与账本核查，待分级复验 ｜ 〔开发 D16〕凭图回看原餐与换号隔离，待分级复验,US01、US06,,,,,,〔开发 D09〕../../reviews/development-receipts.md ｜ 〔开发 D10〕../../reviews/development-feedback.md ｜ 〔开发 D11〕../../reviews/development-recovery.md ｜ 〔开发 D16〕../../reviews/development-recall.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/8
-US04,P0,下一版,偏好管理,自愿反馈并撤销对推荐的影响,可试算，当前强制预览 ｜ 〔开发 D10〕主动试算与自愿反馈，待分级复验,US06、US08,,,,,,〔开发 D10〕../../reviews/development-feedback.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/4
-US09,P0,下一版,云端账户,跨设备读回云端资料并隔离账号,云端分项账本已接通 ｜ 〔开发 D09〕一键记餐与本人回执，待分级复验 ｜ 〔开发 D11〕会话恢复与账本核查，待分级复验 ｜ 〔开发 D12〕维护小组与审核冲突，待分级复验,US06,,,,,,〔开发 D09〕../../reviews/development-receipts.md ｜ 〔开发 D11〕../../reviews/development-recovery.md ｜ 〔开发 D12〕../../reviews/development-groups.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/9
-US05,P0,下一版,目录维护,审核菜价纠错和窗口营业变更,跨端审核已测 ｜ 〔开发 D06〕当餐状态与配料证据，待分级复验 ｜ 〔开发 D07〕供给与照片双机实装，待分级复验 ｜ 〔开发 D12〕维护小组与审核冲突，待分级复验,US01、US09,,,,,,〔开发 D06〕../../reviews/development-supply.md ｜ 〔开发 D07〕../../reviews/development-supply.md ｜ 〔开发 D12〕../../reviews/development-groups.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/5
-US25,P0,下一版,店铺评价,评价每一家门店并查看口碑,待实现 ｜ 〔开发 D13〕分店口碑与举报申诉，待分级复验 ｜ 〔开发 D14〕菜品评价与跨端冲突，待分级复验,US26、US28,,,,,,〔开发 D13〕../../reviews/development-place-reviews.md ｜ 〔开发 D14〕../../reviews/development-offer-reviews.md,
-US26,P0,下一版,菜品评价,评价具体门店下的每道菜,待实现 ｜ 〔开发 D14〕菜品评价与跨端冲突，待分级复验,US25、US08,,,,,,〔开发 D14〕../../reviews/development-offer-reviews.md,
-US10,P0,现场试点,试用验收,验证选餐流程和菜单维护成本,待真人试点 ｜ 〔开发 D15〕高清演示与交叉试用演练，待分级复验,US01、US02、US03、US04、US05、US07、US08、US09,,,,,,〔开发 D15〕../../reviews/development-pilot.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/10
-US11,P1,下一版,探索推荐,切换熟悉口味和渐进式尝鲜,待实现,US02、US08,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/11
-US20,P1,下一版,智能输入,将口语需求转成可核对的条件,待实现,US02、US07、US08,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/20
-US13,P1,下一版,个人报表,查看可追溯的口味报表,可回查，待扩展来源,US08,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/13
-US14,P1,下一版,爱吃清单,分享爱吃清单并独立复制,待实现,US08、US09,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/14
-US15,P1,下一版,菜单计划,生成和套用可编辑的每日菜单,待实现,US02、US14,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/15
-US19,P1,下一版,熟人合餐,同桌不同菜并求共同食堂,待实现,US02、US09,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/19
-US16,P1,下一版,窗口热度,分别展示浏览热度和自愿就餐热度,待实现,US05、US08、US09,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/16
-US31,P1,下一版,管理控制台,在隔离控制台跨端审核,已有部分管理能力,US05、US30,,,,,,,
-US17,P2,下一版,个人导入,订单截图转确认草稿,本期隔离验证，外接待补,US08、US13,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/17
-US18,P2,下一版,菜单维护,从价牌生成菜单差异草稿,本期隔离验证，外接待补,US01、US05,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/18
-US21,P2,下一版,云端识别,预留云端模型识别适配接口,本期隔离验证，外接待补,US09、US17、US18,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/21
-US22,P2,下一版,外部工具,预留外部 AI 草稿接口,本期隔离验证，外接待补,US09、US17、US18,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/22
-US23,P2,下一版,饭搭子,验证自愿饭搭子与同校校验接口,本期隔离验证，外接待补,US09、US19,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/23
-US24,P2,下一版,平台比价,预留授权比价与费用接口,本期隔离验证，外接待补,US12,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/24
+US32,P0,第一阶段,云端数据,验证云端是业务数据唯一来源,已迁云，需持续回归 ｜ 〔开发 D01〕云端版本与恢复，待分级复验,US09、US30,,,,,,〔开发 D01〕../../reviews/development-cloud.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/47
+US27,P0,第一阶段,身份入口,冷启选择身份并从登录返回,入口已具备，需串联 ｜ 〔开发 D02〕注册、建档与返回目标，待分级复验,US06、US09,,,,,,〔开发 D02〕../../reviews/development-identity.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/9
+US06,P0,第一阶段,个人档案,建立可跳过的口味档案,可编辑，缺注册引导 ｜ 〔开发 D02〕注册、建档与返回目标，待分级复验,无,,,,,,〔开发 D02〕../../reviews/development-identity.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/6
+US01,P0,第一阶段,食堂目录,查询食堂窗口和当餐菜品,云目录已接通，现场未核 ｜ 〔开发 D03〕当餐供给、授权图片与独立演示，待分级复验 ｜ 〔开发 D06〕当餐状态与配料证据，待分级复验 ｜ 〔开发 D07〕供给与照片双机实装，待分级复验 ｜ 〔开发 D15〕高清演示与交叉试用演练，待分级复验,无,,,,,,〔开发 D03〕../../reviews/development-catalog.md ｜ 〔开发 D06〕../../reviews/development-supply.md ｜ 〔开发 D07〕../../reviews/development-supply.md ｜ 〔开发 D15〕../../reviews/development-pilot.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/1
+US30,P0,第一阶段,图片治理,核对实拍、参考和撤图,已有版本化媒体，待补供图 ｜ 〔开发 D03〕当餐供给、授权图片与独立演示，待分级复验 ｜ 〔开发 D07〕供给与照片双机实装，待分级复验 ｜ 〔开发 D11〕会话恢复与账本核查，待分级复验 ｜ 〔开发 D15〕高清演示与交叉试用演练，待分级复验 ｜ 〔开发 D16〕凭图回看原餐与换号隔离，待分级复验,US01、US31,,,,,,〔开发 D03〕../../reviews/development-catalog.md ｜ 〔开发 D07〕../../reviews/development-supply.md ｜ 〔开发 D11〕../../reviews/development-recovery.md ｜ 〔开发 D15〕../../reviews/development-pilot.md ｜ 〔开发 D16〕../../reviews/development-recall.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/54
+US29,P0,第一阶段,视觉体验,在高清屏上看清主菜和行动入口,视觉复核未过 ｜ 〔开发 D04〕选餐首屏与尺寸，待分级复验 ｜ 〔开发 D16〕凭图回看原餐与换号隔离，待分级复验,US02、US28,,,,,,〔开发 D04〕../../reviews/development-home.md ｜ 〔开发 D16〕../../reviews/development-recall.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/51
+US28,P0,第一阶段,商户发现,按门店进入窗口与菜品,有检索，仍按菜平铺 ｜ 〔开发 D05〕按店发现与返回，待分级复验 ｜ 〔开发 D13〕分店口碑与举报申诉，待分级复验,US01、US25,,,,,,〔开发 D05〕../../reviews/development-stores.md ｜ 〔开发 D13〕../../reviews/development-place-reviews.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/52
+US02,P0,第一阶段,智能选餐,按预算和忌口推荐至多三道菜,有规则，理由偏弱 ｜ 〔开发 D08〕推荐依据、试算与对比，待分级复验,US01、US06,,,,,,〔开发 D08〕../../reviews/development-reasons.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/2
+US07,P0,第一阶段,本餐卡,课间快选并解释无结果原因,已能换批及说明无解 ｜ 〔开发 D08〕推荐依据、试算与对比，待分级复验,US02、US03,,,,,,〔开发 D08〕../../reviews/development-reasons.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/7
+US03,P0,第一阶段,临时替换,售罄后优先换同窗口的菜,已有同窗替换 ｜ 〔开发 D08〕推荐依据、试算与对比，待分级复验,US02,,,,,,〔开发 D08〕../../reviews/development-reasons.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/3
+US12,P0,第一阶段,价格参考,对比两道候选并复制搜索词,可对比与主动复制 ｜ 〔开发 D08〕推荐依据、试算与对比，待分级复验,US01、US07,,,,,,〔开发 D08〕../../reviews/development-reasons.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/12
+US08,P0,第一阶段,私人记录,一键记餐并管理收藏与避雷,可记餐，操作冗长 ｜ 〔开发 D09〕一键记餐与本人回执，待分级复验 ｜ 〔开发 D10〕主动试算与自愿反馈，待分级复验 ｜ 〔开发 D11〕会话恢复与账本核查，待分级复验 ｜ 〔开发 D16〕凭图回看原餐与换号隔离，待分级复验,US01、US06,,,,,,〔开发 D09〕../../reviews/development-receipts.md ｜ 〔开发 D10〕../../reviews/development-feedback.md ｜ 〔开发 D11〕../../reviews/development-recovery.md ｜ 〔开发 D16〕../../reviews/development-recall.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/8
+US04,P0,第一阶段,偏好管理,自愿反馈并撤销对推荐的影响,可试算，当前强制预览 ｜ 〔开发 D10〕主动试算与自愿反馈，待分级复验,US06、US08,,,,,,〔开发 D10〕../../reviews/development-feedback.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/4
+US09,P0,第一阶段,云端账户,跨设备读回云端资料并隔离账号,云端分项账本已接通 ｜ 〔开发 D09〕一键记餐与本人回执，待分级复验 ｜ 〔开发 D11〕会话恢复与账本核查，待分级复验 ｜ 〔开发 D12〕维护小组与审核冲突，待分级复验,US06,,,,,,〔开发 D09〕../../reviews/development-receipts.md ｜ 〔开发 D11〕../../reviews/development-recovery.md ｜ 〔开发 D12〕../../reviews/development-groups.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/9
+US05,P0,第一阶段,目录维护,审核菜价纠错和窗口营业变更,跨端审核已测 ｜ 〔开发 D06〕当餐状态与配料证据，待分级复验 ｜ 〔开发 D07〕供给与照片双机实装，待分级复验 ｜ 〔开发 D12〕维护小组与审核冲突，待分级复验,US01、US09,,,,,,〔开发 D06〕../../reviews/development-supply.md ｜ 〔开发 D07〕../../reviews/development-supply.md ｜ 〔开发 D12〕../../reviews/development-groups.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/5
+US25,P0,第一阶段,店铺评价,评价每一家门店并查看口碑,待实现 ｜ 〔开发 D13〕分店口碑与举报申诉，待分级复验 ｜ 〔开发 D14〕菜品评价与跨端冲突，待分级复验,US26、US28,,,,,,〔开发 D13〕../../reviews/development-place-reviews.md ｜ 〔开发 D14〕../../reviews/development-offer-reviews.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/59
+US26,P0,第一阶段,菜品评价,评价具体门店下的每道菜,待实现 ｜ 〔开发 D14〕菜品评价与跨端冲突，待分级复验,US25、US08,,,,,,〔开发 D14〕../../reviews/development-offer-reviews.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/60
+US10,P0,第一阶段,试用验收,验证选餐流程和菜单维护成本,待真人试点 ｜ 〔开发 D15〕高清演示与交叉试用演练，待分级复验,US01、US02、US03、US04、US05、US07、US08、US09,,,,,,〔开发 D15〕../../reviews/development-pilot.md,https://github.com/caizifeng06-lab/campus-bites-android/issues/10
+US11,P1,第二阶段,探索推荐,切换熟悉口味和渐进式尝鲜,待实现,US02、US08,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/11
+US20,P1,第二阶段,智能输入,将口语需求转成可核对的条件,待实现,US02、US07、US08,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/20
+US13,P1,第二阶段,个人报表,查看可追溯的口味报表,可回查，待扩展来源,US08,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/13
+US14,P1,第二阶段,爱吃清单,分享爱吃清单并独立复制,待实现,US08、US09,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/14
+US15,P1,第二阶段,菜单计划,生成和套用可编辑的每日菜单,待实现,US02、US14,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/15
+US19,P1,第二阶段,熟人合餐,同桌不同菜并求共同食堂,待实现,US02、US09,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/19
+US16,P1,第二阶段,窗口热度,分别展示浏览热度和自愿就餐热度,待实现,US05、US08、US09,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/16
+US31,P1,第二阶段,管理控制台,在隔离控制台跨端审核,已有网页原型，待真机联合复验,US05、US30,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/42
+US17,P2,第三阶段,个人导入,订单截图转确认草稿,本期隔离验证，外接待补,US08、US13,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/17
+US18,P2,第三阶段,菜单维护,从价牌生成菜单差异草稿,本期隔离验证，外接待补,US01、US05,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/18
+US21,P2,第三阶段,云端识别,预留云端模型识别适配接口,本期隔离验证，外接待补,US09、US17、US18,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/21
+US22,P2,第三阶段,外部工具,预留外部 AI 草稿接口,本期隔离验证，外接待补,US09、US17、US18,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/22
+US23,P2,第三阶段,饭搭子,验证自愿饭搭子与同校校验接口,本期隔离验证，外接待补,US09、US19,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/23
+US24,P2,第三阶段,平台比价,预留授权比价与费用接口,本期隔离验证，外接待补,US12,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/24
