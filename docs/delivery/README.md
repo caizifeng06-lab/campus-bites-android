@@ -1,6 +1,8 @@
 # 食间 0.6.0 开发与复验证据
 
-P0 已记录 1 轮 · P1 已记录 0 轮 · P2 已记录 0 轮
+[当前验收进度](https://github.com/caizifeng06-lab/campus-bites-android/issues/56#issuecomment-7923550075) · [GitHub 里程碑](https://github.com/caizifeng06-lab/campus-bites-android/milestones)
+
+P0 已记录 1 轮 · P1 已记录 0 轮 · P2 已记录 0 轮。只统计已有结论的轮次，含未通过的轮次。进行中的实测见上方进度记录。
 
 这里记录分支开发进展。已实现、单测通过、真机或模拟器实测和正式验收分别记录。历史 0.5.0 的结果只作对照。各批次所列提交为功能修订，实测包摘要以对应复核记录为准。
 

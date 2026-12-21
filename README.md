@@ -1,6 +1,8 @@
 # 食间 CampusBites
 
 <!-- CampusBites:delivery -->
+> [当前验收进度](https://github.com/caizifeng06-lab/campus-bites-android/issues/56#issuecomment-7923550075) · [GitHub 里程碑](https://github.com/caizifeng06-lab/campus-bites-android/milestones)
+>
 > [0.6.0 开发记录](docs/delivery/README.md) · P0/R01 首轮正常路径复核与问题复现 · P0 已记录 1 轮 · P1 已记录 0 轮 · P2 已记录 0 轮。下文 0.5.0 部分保留为历史基线。
 <!-- /CampusBites:delivery -->
 
