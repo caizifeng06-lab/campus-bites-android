@@ -145,8 +145,12 @@ def appendix(number,rows):
             else:
                 line=re.search(r'^\*\*交付证据\*\*　(.+)',block,re.M)[1]
             refs.append(paragraph(f"{us}    {summary}。{line}"))
-        parts.append(paragraph({1:'学生希望得到的结果',3:'对应操作路径',5:'异常处理与恢复要求',7:'故事要求的证据'}[number],'label'))
-        parts.extend(refs)
+        if dev:
+            parts.append(paragraph({1:'学生希望得到的结果',3:'对应操作路径',5:'异常处理与恢复要求',7:'故事要求的证据'}[number],'label'))
+            parts.extend(refs)
+        else:
+            report=r['evidence'].removesuffix('.md')+'.csv'
+            ranges=f'上述 {len(r["stories"])} 条用户故事，每条按编号核对 01 至 04 四项条件。逐项证据见 {report}'
         parts.extend([paragraph('已观察到的结果','label'),paragraph(r['observed']),
                       paragraph('测试范围','label'),paragraph(r['tests']),
                       paragraph('尚需复核','label'),paragraph(r['pending']),
@@ -204,10 +208,7 @@ def preserve_original_pages(reference,candidate,n):
     from pypdf import PdfWriter
     count=PAGES[n]
     with pdf.PdfDocument(str(reference)) as prior, pdf.PdfDocument(str(candidate)) as new:
-        if len(prior)>count:
-            # Later rounds already share the same appendix layout. Verify exact pixels below.
-            return
-        require(len(prior)==count and len(new)>count,'原件或附页数不符')
+        require(len(prior)>=count and len(new)>count,'原件或附页数不符')
         for i in range(count):
             with closing(prior[i]) as a,closing(new[i]) as b:
                 require(a.get_size()==b.get_size(),'原页面尺寸变化')
@@ -220,6 +221,8 @@ def preserve_original_pages(reference,candidate,n):
                     require(delta <= (0.751 if i==count-1 else 0),f'第 {i+1} 页字符位置异常')
         end=len(new)
     result=PdfWriter(clone_from=str(reference))
+    if len(result.pages)>count:
+        del result.pages[count:]
     result.append(str(candidate),pages=(count,end),import_outline=False)
     out=BytesIO()
     result.write(out)

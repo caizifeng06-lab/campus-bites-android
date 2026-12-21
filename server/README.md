@@ -1,7 +1,7 @@
 # 食间后端与 Android 联调 · 0.5.0
 
 <!-- CampusBites:delivery -->
-> [0.6.0 开发记录](../docs/delivery/README.md) · D16 凭图回看原餐与换号隔离 · P0 已记录 0 轮 · P1 已记录 0 轮 · P2 已记录 0 轮。下文 0.5.0 部分保留为历史基线。
+> [0.6.0 开发记录](../docs/delivery/README.md) · P0/R01 首轮正常路径复核与问题复现 · P0 已记录 1 轮 · P1 已记录 0 轮 · P2 已记录 0 轮。下文 0.5.0 部分保留为历史基线。
 <!-- /CampusBites:delivery -->
 
 [服务契约及 JSON 示例](../docs/050/contract-v2.md) · [公开目录](../docs/050/S1.md) · [账号与审核](../docs/050/S2.md) · [独立复验](../docs/050/review.md) · [版本交接](../docs/050/handoff.md)

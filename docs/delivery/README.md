@@ -1,12 +1,26 @@
 # 食间 0.6.0 开发与复验证据
 
-P0 已记录 0 轮 · P1 已记录 0 轮 · P2 已记录 0 轮
+P0 已记录 1 轮 · P1 已记录 0 轮 · P2 已记录 0 轮
 
 这里记录分支开发进展。已实现、单测通过、真机或模拟器实测和正式验收分别记录。历史 0.5.0 的结果只作对照。各批次所列提交为功能修订，实测包摘要以对应复核记录为准。
 
 [逐项索引与执行命令](trace.md) · [128 项条件](trace.csv) · [课程验收表](../course/forms/逐项验收.csv) · [轮次](../course/forms/分级迭代.csv) · [隔离演示](demo.md) · [试点与演练](field.md) · [接口变更](api.md) · [供给与配料](supply-contract.md) · [推荐重放](rank-replay.md) · [记餐回执](receipt-api.md) · [反馈](feedback-api.md) · [会话恢复](account-recovery.md) · [维护小组](group-api.md) · [店铺和菜品评价](reviews-api.md) · [跨端交接](web-api.md) · [逐项接口验收](web-api.csv) · [课程稿同步](课程稿同步.md)
 
 实地核价与真人部分保留 FIELD_PENDING。暂缓的外部调用保留 DEFERRED_EXTERNAL。生产未发布，管理网页由独立协作者开发。
+
+## P0/R01　首轮正常路径复核与问题复现
+
+2026-12-22 · 3d85eb1 · US32、US27、US06、US01、US30、US29、US28、US02、US07、US03、US12、US08、US04、US09、US05、US25、US26、US10 · [#6](https://github.com/caizifeng06-lab/campus-bites-android/issues/6)、[#7](https://github.com/caizifeng06-lab/campus-bites-android/issues/7)、[#45](https://github.com/caizifeng06-lab/campus-bites-android/issues/45)、[#47](https://github.com/caizifeng06-lab/campus-bites-android/issues/47)、[#48](https://github.com/caizifeng06-lab/campus-bites-android/issues/48)、[#49](https://github.com/caizifeng06-lab/campus-bites-android/issues/49)、[#50](https://github.com/caizifeng06-lab/campus-bites-android/issues/50)、[#51](https://github.com/caizifeng06-lab/campus-bites-android/issues/51)、[#52](https://github.com/caizifeng06-lab/campus-bites-android/issues/52)、[#53](https://github.com/caizifeng06-lab/campus-bites-android/issues/53)、[#54](https://github.com/caizifeng06-lab/campus-bites-android/issues/54)、[#55](https://github.com/caizifeng06-lab/campus-bites-android/issues/55)、[#56](https://github.com/caizifeng06-lab/campus-bites-android/issues/56)、[#59](https://github.com/caizifeng06-lab/campus-bites-android/issues/59)、[#60](https://github.com/caizifeng06-lab/campus-bites-android/issues/60)
+
+修复延迟回执、门店售罄状态、跳过建档、键盘与底栏遮挡，增加紧凑字号、焦点和撤图测试。
+
+两台临时 Android 设备、隔离 HTTPS 和 16 组布局。旧回归通过 19 项，失败 4 项，受阻 2 项。
+
+本轮未通过。72 条故事条件通过 64 条，失败 8 条。双端纠错后原消费仍为 10 元。新包专项结果与原版分列。
+
+下一轮实装复核选定与图片、建档、窄屏、断网及审核。现场三项单列。
+
+[详细记录与证据位置](../../docs/reviews/P0-R01.md)
 
 ## D16　凭图回看原餐与换号隔离
 
