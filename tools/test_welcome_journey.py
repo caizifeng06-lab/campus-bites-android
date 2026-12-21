@@ -105,6 +105,24 @@ class WelcomeTests(unittest.TestCase):
                     self.fail('unexpected recording')
             recorder.assert_not_called()
 
+    def test_profile_cycle_rejects_stale_or_partially_cleared_projection(self):
+        base = dict(user='sample',uid='isolated',role='student',revision=1,meals=[],favorites=[],
+                    blocked=[],history=[],profile=dict(onboardingState='completed',campus='',place='',
+                    budget=12,likes=['清淡'],avoids=[],spice='',strictNoSpice=True))
+        current = dict(base,revision=3,profile=dict(base['profile'],onboardingState='skipped',
+                       budget=None,likes=[],strictNoSpice=False))
+        page = dict(effective=dict(budgetSource='default',budget=15,strictSource='default',
+                    strict=False,profileLikes=[],profileAvoids=[]))
+        self.assertEqual(j.cycle_check(base,current,page,3)['budget'],15)
+        for stale in (dict(current,uid='else'),dict(current,revision=2),
+                      dict(current,profile=dict(current['profile'],budget=12)),
+                      dict(current,profile=dict(current['profile'],strictNoSpice=True)),
+                      dict(current,history=[{}])):
+            with self.assertRaises(AssertionError):
+                j.cycle_check(base,stale,page,3)
+        with self.assertRaises(AssertionError):
+            j.cycle_check(base,current,dict(effective=dict(page['effective'],budgetSource='profile')),3)
+
     def test_https_register_choose_skip_and_distinct_unknowns(self):
         with TemporaryDirectory() as tmp,patch.object(client_lab,'CERT',create_tls(Path(tmp))), \
                 client_lab.sandbox([],catalog='demo') as (db,url,proxy,clock):
@@ -168,7 +186,30 @@ class WelcomeTests(unittest.TestCase):
             again = Probe(url,client_lab.CERT)
             again.tokens[names[0]] = again.call(None,'/v1/login','POST',
                                                 dict(user=names[0],password=client_lab.PASSWORD))['token']
-            j.account(again.call(names[0],'/v2/me'),names[0],'completed')
+            owner = names[0]
+            initial = again.call(owner,'/v2/me')
+            j.account(initial,owner,'completed')
+            clear_id = str(uuid4())
+            clear = dict(campus='',place='',budget=None,likes=[],avoids=[],spice='',
+                         strictNoSpice=False,onboardingState='skipped')
+            for revision,(resource,key,data) in enumerate((
+                    ('profile',str(uuid4()),dict(budget=18)),
+                    ('profile',clear_id,clear),
+                    ('undo',str(uuid4()),dict(target=clear_id))),start=2):
+                payload = dict(requestId=key,base=revision-1,data=data)
+                again.call(owner,'/v2/me/'+resource,'POST',payload)
+                again.call(owner,'/v2/me/'+resource,'POST',payload)
+                current = again.call(owner,'/v2/me')
+                selection = again.call(owner,j.SELECT,'POST',j.SCOPE)
+                j.cycle_check(initial,current,selection,revision)
+            again.call(owner,'/v1/logout','POST',{})
+            again.call(owner,'/v2/me',code=401)
+            def fresh(name):
+                again.tokens[name] = again.call(None,'/v1/login','POST',
+                                              dict(user=name,password=client_lab.PASSWORD))['token']
+                return again.call(name,'/v2/me')
+            j.cycle_check(initial,fresh(owner),again.call(owner,j.SELECT,'POST',j.SCOPE),4)
+            j.account(fresh(names[1]),names[1],'skipped')
 
 
 if __name__=='__main__':

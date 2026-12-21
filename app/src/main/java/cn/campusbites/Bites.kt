@@ -235,7 +235,7 @@ class Bites:ViewModel(){
                 else changedOffer(old,p.menu.firstOrNull{it.id()==old.id()})
         }
     }
-    internal fun accept(p:Snapshot){
+    internal fun accept(p:Snapshot,confirmation:J?=null){
         checkPins(p.cfg,p.cfg)
         checkReceiptMedia(p.cfg,p.me)
         val campus=p.scope.campus
@@ -257,7 +257,9 @@ class Bites:ViewModel(){
             discovery=DiscoveryState()
             comparison=J()
         }
-        chosen?.let{old->
+        // A history acknowledgement confirms the write, not continued availability.
+        // Compare the original selection, but only expose rows from this snapshot.
+        (confirmation ?: chosen)?.let{old->
             val ranked=p.rank.rows().firstOrNull{it.id()==old.id()}
             val fresh=ranked ?: p.checkedChoice ?: p.menu.firstOrNull{it.id()==old.id()}
             if(fresh==null || fresh.id()!=old.id() || fresh.opt("revision")!=old.opt("revision") ||
@@ -270,6 +272,11 @@ class Bites:ViewModel(){
             }else chosen=fresh
         }
         if(completed?.lookup(p.me)==null)completed=null
+        // A saved profile can reorder the first recommendation while Home is off screen.
+        // Cancelling the editor or refreshing unchanged preferences keeps the reader's position.
+        if(failed || (route==Route.Profile && me.o("profile").toString()!=p.me.o("profile").toString())){
+            positions.remove(Route.Home)
+        }
         cfg=p.cfg;me=p.me;rank=p.rank;f=p.scope;menu=p.menu
         failed=false
     }
@@ -603,10 +610,16 @@ class Bites:ViewModel(){
                 result.opt("revision") is Int && result.i("revision")>task.payload.i("base"))
             if(!finishing && result.has("currentRevision") && result.i("currentRevision")!=result.i("revision"))
                 throw CloudError(409,"changed")
-            val p=try{loadSnapshot(key,want,catalog,deferRank=finishing,selected=selected)}catch(e:CloudError){
+            val p=try{loadSnapshot(key,want,catalog,deferRank=finishing,selected=task.selection ?: selected)}catch(e:CloudError){
                 if(e.status==401)throw CloudError(401,"verify_after_login") else throw CloudError(0,"uncertain")
             }
             require(p.me.s("uid")==prior.s("uid") && receiptIsCurrent(result,p.me))
+            if(task.selection!=null){
+                val original=patch.o("context")
+                if(p.me.i("revision")!=result.i("revision") || original.s("campus")!=p.scope.campus ||
+                    original.s("day")!=p.scope.day || original.s("period")!=p.scope.period)
+                    throw CloudError(409,"changed")
+            }
             p to result
         },{e->
             if(e.status==0){
@@ -637,7 +650,7 @@ class Bites:ViewModel(){
         },submitted=task){(p,result)->
             if(finishing)clearChoice()
             discardDraft()
-            accept(p)
+            accept(p,task.selection)
             uncertain=null
             if(onboarding && task.resource=="profile"){
                 onboarding=false
@@ -645,10 +658,8 @@ class Bites:ViewModel(){
                 resumeTarget()
                 return@work
             }
-            if(task.selection!=null){
-                completed=null
-                chosen=task.selection
-            }else undoId=if(task.resource=="undo")"" else id
+            if(task.selection!=null)completed=null
+            else undoId=if(task.resource=="undo")"" else id
             if(finishing){
                 clearChoice()
                 priorTrial=null

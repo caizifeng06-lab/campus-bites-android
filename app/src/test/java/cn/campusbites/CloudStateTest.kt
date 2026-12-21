@@ -12,6 +12,41 @@ class CloudStateTest {
     private fun version(n:Int=9)=obj("catalog_version" to n,"media_version" to n,
         "config_version" to n,"schema_version" to 2)
 
+    @Test fun changedTasteMustNotReturnToTheOldHomeFooter(){
+        val b=Bites().apply { gate=Gate.App }
+        val scope=MealScope("甲","2026-12-21","午餐")
+        fun snapshot(rev:Int,budget:Int?)=Snapshot(version(),scope,
+            obj("uid" to "student","revision" to rev,"profile" to obj("budget" to budget)),
+            J(),emptyList())
+        fun footer()=b.scroll().also { it.dispatchRawDelta(500f); assertTrue(it.value>0) }
+        b.accept(snapshot(1,12))
+        val pos=footer()
+        b.stack=listOf(Target(Route.Home),Target(Route.Profile))
+        b.back()
+        assertSame(pos,b.scroll())
+        b.accept(snapshot(1,12))
+        assertSame(pos,b.scroll())
+        for ((index,budget) in listOf(18,null,18).withIndex()){
+            b.stack=listOf(Target(Route.Home),Target(Route.Profile))
+            b.accept(snapshot(index+2,budget))
+            b.stack=listOf(Target(Route.Home))
+            assertEquals("new recommendation should start at the top",0,b.scroll().value)
+            footer()
+        }
+    }
+
+    @Test fun successfulRetryReturnsToMainConditionsInsteadOfTheOldFooter(){
+        val b=Bites().apply { gate=Gate.App }
+        val snapshot=Snapshot(version(),MealScope("甲","2026-12-21","午餐"),J(),J(),emptyList())
+        b.accept(snapshot)
+        b.scroll().dispatchRawDelta(550f)
+        assertEquals(550,b.scroll().value)
+        b.failed=true
+        b.accept(snapshot)
+        assertFalse(b.failed)
+        assertEquals("recovered to footer",0,b.scroll().value)
+    }
+
     @Test fun publicReviewVersionCannotGoBackOrDisappear(){
         val state=Bites()
         fun accept(cfg:J)=state.accept(Snapshot(cfg,MealScope("甲","2026-12-21","午餐"),J(),J(),emptyList()))

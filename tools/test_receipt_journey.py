@@ -1,11 +1,15 @@
 """US08 device-free tests of receipt, privacy, idempotence and fault assertions."""
 from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from uuid import uuid4
 import unittest
 
 import receipt_journey as flow
+import client_lab
+from lab import create_tls
+from place_reviews_journey import Probe
 from client_lab import database, server, PASSWORD
 import ledger
 import public_api
@@ -16,6 +20,84 @@ def event(path,method='POST',status=200,auth=True):
 
 
 class ReceiptTests(unittest.TestCase):
+    def test_history_race_reprice_and_remove(self):
+        self.exercise_selection('price')
+
+    def test_history_race_only_remove(self):
+        self.exercise_selection('photo')
+
+    def exercise_selection(self, mode):
+        # Use the real loopback TLS server, ledger and moderation routes. UI
+        # snapshots below only exercise the oracle, never stand in for the APK.
+        with TemporaryDirectory() as tmp, patch.object(client_lab,'CERT',create_tls(Path(tmp))), \
+                client_lab.sandbox([],catalog='demo') as (db,url,proxy,_):
+            api = Probe(url,client_lab.CERT)
+            hook = flow.SelectionRace(db,mode)
+            original = api.call(flow.A,flow.SELECT,'POST',flow.SCOPE)
+            item = original['items'][0]
+            self.assertEqual(item['id'],hook.item['id'])
+            self.assertEqual(item['media']['offerId'],item['id'])
+            account = api.call(flow.A,'/v2/me')
+            self.assertEqual(len(account['meals']),1)
+            witness = api.call(flow.B,'/v2/me')
+            context = dict(flow.SCOPE,revision=item['revision'],
+                           **{k:original[k] for k in ('catalog_version','config_version','media_version')})
+            data = dict(chosen=item['id'],ids=[r['id'] for r in original['items']],
+                        day=context['day'],period=context['period'],context=context)
+            payload = dict(requestId=uuid4().hex,base=account['revision'],data=data)
+            proxy.inject = hook
+            try:
+                # Failed writes must not fire the moderator.
+                api.call(flow.A,flow.HISTORY,'POST',dict(payload,base=0),code=409)
+                self.assertFalse(hook.changed.is_set())
+                start = len(client_lab.requests)
+                confirm = api.call(flow.A,flow.SELECT,'POST',dict(context,action='confirm',offer=item['id']))
+                self.assertEqual(confirm['items'][0]['media'],item['media'])
+                saved = api.call(flow.A,flow.HISTORY,'POST',payload)
+                self.assertTrue(hook.changed.is_set())
+                self.assertEqual(saved['result']['chosen'],item['id'])
+                fresh = api.call(flow.A,'/v2/me')
+                cfg = api.call(None,'/v2/bootstrap?campus=%E7%B2%A4%E6%B5%B7')
+                ranked = api.call(flow.A,flow.SELECT,'POST',flow.SCOPE)
+            finally:
+                proxy.inject = None
+            events = client_lab.requests[start:]
+            self.assertEqual(account['meals'],fresh['meals'])
+            self.assertEqual(len(fresh['history']),1)
+            self.assertEqual(witness['meals'],api.call(flow.B,'/v2/me')['meals'])
+            self.assertGreater(fresh['media_version'],original['media_version'])
+            self.assertEqual(cfg['media_version'],fresh['media_version'])
+            self.assertEqual(ranked['items'][0]['id'],item['id'])
+            self.assertIsNone(ranked['items'][0]['media'])
+            self.assertEqual(ranked['items'][0]['priceCents'],800 if mode=='price' else 900)
+            def nodes(*labels):
+                return [{'text':s,'content-desc':''} for s in ('牛肉炒河粉','南区二楼餐厅·演示 · 03 面档',*labels)]
+            valid = nodes('面食 · 类别示意',*(
+                ('本餐条件','就吃这个','¥8','菜品已变更，¥9 → ¥8，请重新选择') if mode=='price' else
+                ('本餐已选','¥9',flow.QUICK,flow.PREVIEW)))
+            result = hook.check(events,valid)
+            self.assertEqual(result['historyWrites'],1)
+            self.assertEqual(result['staleFetches'],0)
+            for secret in (flow.A,flow.B,payload['requestId'],account['uid'],item['id'],item['media']['url']):
+                self.assertNotIn(secret,repr(result))
+            for stale in (nodes('本餐已选','¥9',flow.QUICK,flow.PREVIEW,'同款参考'),
+                          valid+[{'text':'','content-desc':hook.credit}],
+                          valid[0:2]+valid[3:],valid[:-1]):
+                with self.assertRaises(AssertionError):
+                    hook.check(events,stale)
+            for extra in (event(flow.MEALS),event(flow.HISTORY),event('/v2/preview')):
+                with self.assertRaises(AssertionError):
+                    hook.check(events+[extra],valid)
+            for bad in (events[1:],events[:2]+events[3:],events[::-1]):
+                with self.assertRaises(AssertionError):
+                    hook.check(bad,valid)
+            for variant in item['media']['variants']:
+                path = variant['url']
+                self.assertEqual(api.call(None,path,code=404)['error'],'image_unavailable')
+                for status in (200,404):
+                    with self.assertRaises(AssertionError):
+                        hook.check(events+[event(path,'GET',status,False)],valid)
+
     def test_reject_preview_duplicate_or_other_writes(self):
         write = event(flow.MEALS)
         for extra in (write,event('/v2/preview'),event('/v2/selection'),event('/v2/me/marks'),event('/v2/me/history')):

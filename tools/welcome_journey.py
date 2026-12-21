@@ -349,6 +349,66 @@ def profile(ui,out,db,trace,completed,report):
     return name
 
 
+def cycle_check(initial,projection,page,revision):
+    """Compare against pre-edit data, keeping all identity fields in memory."""
+    assert initial['revision']==1 and revision in (2,3,4)
+    for key in ('user','uid','role','meals','favorites','blocked','history'):
+        assert projection[key]==initial[key], 'account or unrelated user data changed'
+    assert projection['revision']==revision
+    cleared = revision==3
+    expected = dict(initial['profile'],budget=18)
+    if cleared:
+        expected.update(budget=None,likes=[],strictNoSpice=False,onboardingState='skipped')
+    assert projection['profile']==expected, 'profile differs from saved edit, clear or undo'
+    eff = page['effective']
+    source = 'default' if cleared else 'profile'
+    assert eff['budgetSource']==eff['strictSource']==source
+    assert eff['budget']==(15 if cleared else 18)
+    assert eff['strict'] is expected['strictNoSpice']
+    assert eff['profileLikes']==expected['likes'] and not eff['profileAvoids']
+    return dict(revision=revision,source=source,budget=eff['budget'],strict=eff['strict'])
+
+
+def edit_cycle(ui,out,db,trace,name):
+    initial = trace.snapshots[-1]
+    account(initial,name,'completed')
+    results = {}
+    def verify(label,revision,action,path):
+        count,index,start = len(trace.snapshots),len(trace.results),len(requests)
+        action()
+        ui.wait('本餐条件',25,True)
+        settled(ui)
+        assert len(trace.snapshots)>count
+        page = trace.latest(index)
+        info = cycle_check(initial,trace.snapshots[-1],page,revision)
+        assert identity(db,name)['revision']==revision
+        changes = [e for e in requests[start:] if e['path'].startswith('/v2/me') and e['method']!='GET']
+        assert len(changes)==int(bool(path))
+        if path:
+            assert changes[0]['path']==path and changes[0]['status']==200 and changes[0]['auth']
+        budget = '15 元 · 默认预算' if revision==3 else '18 元 · 常用预算'
+        with clip(ui,out,'profile-'+label,'本餐条件',budget) as rec:
+            rows = view(ui,budget,'本餐条件')
+            assert any(r['text']=='档案 · 完全不吃辣' for r in rows)==(revision!=3)
+            if revision==3:
+                skipped_entry(rows)
+            shot(ui,rec,'home','本餐条件',budget)
+        results[label] = info
+    # All off-screen forms, login and logout stay outside recording windows.
+    verify('edit',2,lambda:tap(ui,'口味档案','18 元','保存档案'),'/v2/me/profile')
+    old = identity(db,name)
+    before = len(requests)
+    tap(ui,'口味档案','清除自填档案','取消')
+    assert not any(e['path'].startswith('/v2/me') and e['method']!='GET' for e in requests[before:])
+    assert old==identity(db,name)
+    verify('clear',3,lambda:tap(ui,'清除自填档案','确认清除'),'/v2/me/profile')
+    verify('undo',4,lambda:tap(ui,'撤销修改'),'/v2/me/undo')
+    sign_out(ui)
+    verify('login',4,lambda:login(ui,name),None)
+    assert results['undo']==results['login']
+    return dict(states=results,cancelWrites=0)
+
+
 def exercise(ui,out,db,trace,report):
     def stage(value):
         report['stage'] = value
@@ -374,6 +434,10 @@ def exercise(ui,out,db,trace,report):
         report['returning'] = home(ui,rec,page,True,start)
     assert not any(e['path'].startswith('/v2/me') and e['method']!='GET' for e in requests[start:])
     assert identity(db,first)==saved
+    other = identity(db,second)
+    stage('edit-clear-undo')
+    report['profileCycle'] = edit_cycle(ui,out,db,trace,first)
+    assert identity(db,second)==other
     sign_out(ui)
     report['actions'] = dict(ui.actions)
     stage('capture-complete')

@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -24,8 +25,8 @@ private fun HomeLink(text: String, b: Bites, icon: ImageVector? = null, label: S
             if (label.isNotEmpty()) contentDescription = label
         }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
         if (icon != null) {
-            Icon(icon, null, Modifier.size(17.dp))
-            Spacer(Modifier.width(5.dp))
+            Icon(icon, null, Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp))
         }
         Text(text, style = MaterialTheme.typography.titleSmall)
     }
@@ -71,7 +72,7 @@ fun Home(b: Bites) {
         val inlineProfile=needsProfile && maxWidth.value / scale >= 360f
         val height=(maxHeight*0.27f).coerceIn(135.dp,245.dp)
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 18.dp, vertical = 6.dp),
-            verticalArrangement=Arrangement.spacedBy(9.dp)){
+            verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Text(if(chosen!=null){if(largeText)"已选" else "这餐选好了"} else if(largeText)b.f.period else b.f.period+"吃什么",
                     Modifier.weight(1f).semantics{heading()},style=MaterialTheme.typography.headlineMedium)
@@ -90,13 +91,18 @@ fun Home(b: Bites) {
             }
             if(featured==null)EmptySelection(b)
             else if(wide && chosen==null){
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(20.dp)){
+                Row(Modifier.fillMaxWidth().padding(top=8.dp),horizontalArrangement=Arrangement.spacedBy(20.dp)){
                     Column(Modifier.weight(1.1f)){Featured(b,featured,false,height){panel=HomePanel.Filters}}
-                    Column(Modifier.weight(1f)){Alternatives(b,rows,featured)}
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                        Alternatives(b,rows,featured)
+                    }
                 }
             }else{
-                Featured(b,featured,chosen!=null,height){panel=HomePanel.Filters}
-                if(chosen==null) Alternatives(b,rows,featured)
+                // The outer column supplies 8 dp, with another 8 dp before each meal section.
+                Box(Modifier.fillMaxWidth().padding(top=8.dp)) {
+                    Featured(b,featured,chosen!=null,height){panel=HomePanel.Filters}
+                }
+                if(chosen==null) Alternatives(b,rows,featured,stacked=true)
             }
             if(b.rank.s("ingredientHint").isNotEmpty())Text(b.rank.s("ingredientHint"),
                 color=Muted,style=MaterialTheme.typography.bodySmall)
@@ -156,8 +162,8 @@ private fun Conditions(b:Bites,largeText:Boolean,inlineProfile:Boolean,edit:()->
         if(f.exclude.isNotEmpty())add("本餐避"+f.exclude.joinToString("、"))
     }
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(12.dp))
-        .padding(start=12.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
-        Column(Modifier.weight(1f).padding(vertical=7.dp)){
+        .padding(start=12.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically){
+        Column(Modifier.weight(1f).padding(vertical=7.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
             Text("本餐条件",style=MaterialTheme.typography.labelSmall,color=Muted)
             val budget=effective.i("budget").toString()+" 元"
             Text(if(largeText)budget else "$budget · $origin",style=MaterialTheme.typography.titleSmall)
@@ -195,12 +201,13 @@ private fun brief(b:Bites,item:J):String{
 }
 
 @Composable
-private fun DishImage(item:J,modifier:Modifier,enabled:Boolean=true){
+private fun DishImage(item:J,modifier:Modifier,height:Dp,enabled:Boolean=true){
     val photo=if(enabled)item.optJSONObject("media") else null
-    if(CloudApi.photoRef(photo,now=LocalServerTime.current)!=null)CloudPhoto(photo,modifier)
-    else Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(12.dp)),
+    if(CloudApi.photoRef(photo,now=LocalServerTime.current)!=null)CloudPhoto(photo,modifier.height(height))
+    // Category text may wrap at larger font scales. The thumbnail height is a minimum only here.
+    else Box(modifier.heightIn(min=height).background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(12.dp)),
         contentAlignment=Alignment.Center){
-        Column(horizontalAlignment=Alignment.CenterHorizontally){
+        Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)){
             Icon(Icons.Outlined.Restaurant,null,tint=Muted)
             Text(item.s("category").ifBlank{"菜品"}+" · 类别示意",style=MaterialTheme.typography.labelSmall,color=Muted)
         }
@@ -208,12 +215,12 @@ private fun DishImage(item:J,modifier:Modifier,enabled:Boolean=true){
 }
 
 @Composable
-private fun Featured(b:Bites,item:J,chosen:Boolean,height:androidx.compose.ui.unit.Dp,adjust:()->Unit){
+private fun Featured(b:Bites,item:J,chosen:Boolean,height:Dp,adjust:()->Unit){
     val flags=b.cfg.o("flags")
     val photo=flags.optBoolean("showImages") && b.cfg.s("imageMode")!="none" &&
         CloudApi.photoRef(item.optJSONObject("media"),now=LocalServerTime.current)!=null
-    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(9.dp)){
-        DishImage(item,Modifier.fillMaxWidth().height(if(photo)height else 78.dp),photo)
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        DishImage(item,Modifier.fillMaxWidth(),if(photo)height else 78.dp,photo)
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
             Text(item.s("name"),Modifier.weight(1f).semantics{heading()},
                 style=MaterialTheme.typography.headlineSmall)
@@ -333,20 +340,21 @@ private fun ReasonDialog(b:Bites,item:J,close:()->Unit,adjust:()->Unit){
 }
 
 @Composable
-private fun Alternatives(b:Bites,rows:List<J>,featured:J){
+private fun Alternatives(b:Bites,rows:List<J>,featured:J,stacked:Boolean=false){
     if("备选" !in b.cfg.strings("homeSections"))return
     val others=rows.filterNot{it.id()==featured.id()}.take(2)
     if(others.isEmpty())return
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+    Row(Modifier.fillMaxWidth().padding(top=if(stacked)8.dp else 0.dp),verticalAlignment=Alignment.CenterVertically){
         Text("其他选择",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
         HomeLink("换一批",b,Icons.Outlined.Refresh){b.batch()}
     }
-    others.forEach{item->
+    others.forEachIndexed{index,item->
         val name=item.s("name")
-        Row(Modifier.fillMaxWidth().clickable{b.go(Route.Detail,item)}.padding(vertical=6.dp),
-            horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
-            DishImage(item,Modifier.size(width=94.dp,height=76.dp))
-            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+        if(index>0) HorizontalDivider()
+        Row(Modifier.fillMaxWidth().clickable{b.go(Route.Detail,item)},
+            horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
+            DishImage(item,Modifier.width(94.dp),76.dp)
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 Text(name,style=MaterialTheme.typography.titleMedium)
                 Text(item.location(),style=MaterialTheme.typography.bodySmall,color=Muted)
                 OfferRatings(item,includeStore=false)
@@ -359,7 +367,6 @@ private fun Alternatives(b:Bites,rows:List<J>,featured:J){
             HomeLink("比较",b,label="与 $name 比较"){b.compare(featured,item)}
             HomeLink("选这道",b,label="选 $name"){b.choose(item)}
         }
-        HorizontalDivider()
     }
 }
 
@@ -369,7 +376,7 @@ private fun EmptySelection(b: Bites) {
     val reasons = b.rank.o("failures")
     val raised = b.rank.o("suggestion")
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Icon(Icons.Outlined.Info, null, Modifier.size(26.dp), tint = Jade)
+        Icon(Icons.Outlined.Info, null, Modifier.size(24.dp), tint = Jade)
         Text(b.rank.s("message").ifBlank { b.cfg.o("empty").s(state) },
             Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.titleMedium)
         if (state == "filtered") {
@@ -412,7 +419,7 @@ private fun EmptySelection(b: Bites) {
 @Composable
 private fun TrialRows(items:List<J>){
     items.forEach{row->
-        Column {
+        Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Text(row.s("name")+" · "+row.money(),style=MaterialTheme.typography.bodyMedium)
             if(row.location().isNotBlank())Text(row.location(),color=Muted,style=MaterialTheme.typography.bodySmall)
         }
@@ -428,7 +435,7 @@ private fun FilterEditor(b: Bites, close: () -> Unit) {
     var amount by remember { mutableStateOf(initial.budget?.toString().orEmpty()) }
     Column(Modifier.fillMaxSize().imePadding()) {
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            .padding(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("调整条件", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
                 HomeLink("取消", b, action = close)
@@ -490,7 +497,7 @@ private fun ResetMeal(b: Bites, close: () -> Unit) {
     val temporary = b.f.exclude
     val fixed = b.me.o("profile").strings("avoids")
     Column(Modifier.fillMaxSize().verticalScroll(remember { ScrollState(0) }).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("重置本餐", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
         Text("预算和地点恢复默认，清空本餐选定、跳过、已看和其他临时要求。", color = Muted)
         if (fixed.isNotEmpty()) HomeNotice("长期忌口始终保留 · " + fixed.joinToString("、"))

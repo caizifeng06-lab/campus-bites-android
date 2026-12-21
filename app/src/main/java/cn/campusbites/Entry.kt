@@ -277,11 +277,11 @@ private fun MealTab(index: Int, selected: Boolean, modifier: Modifier, open: () 
     Column(
         modifier.heightIn(min = 56.dp).clip(RoundedCornerShape(15.dp))
             .selectable(selected, onClick = open, role = Role.Tab)
-            .padding(vertical = 6.dp),
+            .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
     ) {
         Icon(icon, null, Modifier.size(21.dp), tint = color)
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(6.dp))
         Text(label, color = color, style = MaterialTheme.typography.labelMedium,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
     }
@@ -318,7 +318,7 @@ fun Destinations(selected: Int, select: (Int) -> Unit, content: @Composable () -
                 Row(
                     Modifier.fillMaxWidth().testTag("bottom").selectableGroup()
                         .padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     repeat(4) { i ->
                         MealTab(i, selected == i, Modifier.weight(1f)) { select(i) }
