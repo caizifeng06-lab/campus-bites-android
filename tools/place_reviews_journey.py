@@ -28,6 +28,7 @@ from storage_ui import identity, installed
 from supply_journey import NAME, TARGET, check_apk, owners
 from test_ranking import SCOPE
 from verify import ROOT, isolated, save
+import welcome_journey as welcome
 import catalog_store as store
 import policy
 import reviews
@@ -378,6 +379,53 @@ def distribution(ui,rec,stars,tag):
     shot(rec,ui,'distribution')
 
 
+def sort_read(ui,path,order,stars,*,member):
+    start=len(requests)
+    tap(ui,order)
+    see(ui,caption(stars),order)
+    assert welcome.option_active(ui.nodes(),order), 'review order did not change'
+    events=requests[start:]
+    only_write(events)
+    reads=[e for e in events if e['path'].startswith(REVIEWS)]
+    assert reads and all(e['method']=='GET' and e['status']==200 and
+                         e['path']==path and e['auth']==member for e in reads), 'wrong review readback'
+
+
+def guest_stars(ui,labels,order):
+    rows=welcome.view(ui,*labels,'退出','写评价',caption(BASE))
+    assert welcome.option_active(rows,order)
+    possible={f'{s} 星' for s in range(1,6)}
+    stars=sorted(n['text'] for n in rows if n['text'] in possible)
+    assert stars==sorted(f'{s} 星' for s in BASE), 'changed guest star list'
+
+
+def cancel_login(ui,out,key,path,start,*labels):
+    """Keep both transitions off camera. Verify the same guest and four public rows."""
+    guest_stars(ui,labels,'近期')
+    tap(ui,'写评价')
+    ui.wait('登录食间',15)
+    tap(ui,'返回')
+    see(ui,*labels,caption(BASE),'写评价')
+    guest_stars(ui,labels,'近期')
+    only_write(requests[start:])
+    assert not any(e['auth'] or e['path']=='/v1/login' for e in requests[start:])
+    # Only public, stable labels may start the new clip. The guest's exit
+    # action and same-name branch/specification must still be on this screen.
+    regions=welcome.regions(ui,labels)
+    first,second=welcome.frame(ui),welcome.frame(ui)
+    if welcome.regions(ui,labels)!=regions or not welcome.visible_pair(first,second,regions):
+        raise Blocked('unstable public review after login cancellation')
+    guest_stars(ui,labels,'近期')
+    with Recording(ui.serial,out,key,ui=ui) as rec:
+        shot(rec,ui,'returned')
+        for order,label in (('低分','low'),('近期','recent')):
+            sort_read(ui,path,order,BASE,member=False)
+            guest_stars(ui,labels,order)
+            shot(rec,ui,label)
+    only_write(requests[start:])
+    assert not any(e['auth'] or e['path']=='/v1/login' for e in requests[start:])
+
+
 def guest(ui,out,path,other):
     launch(ui)
     tap(ui,'游客访问')
@@ -392,13 +440,8 @@ def guest(ui,out,path,other):
     with Recording(ui.serial,out,'store-guest',ui=ui) as rec:
         enter(ui,rec,path,NAME,BASE)
         find(ui,'写评价')
-    tap(ui,'写评价')
-    ui.wait('登录食间',15)
-    tap(ui,'返回')
-    see(ui,'店铺口碑',caption(BASE),'写评价')
+    cancel_login(ui,out,'store-cancel-login',path,start,'店铺口碑',SCOPE['campus']+' · '+STORE)
     assert not any(e['auth'] for e in requests[start:])
-    with Recording(ui.serial,out,'store-cancel-login',ui=ui) as rec:
-        shot(rec,ui,'returned')
     tap(ui,'写评价')
     ui.wait('登录食间',15)
     ui.field(0,A)
@@ -557,6 +600,11 @@ def pending_ui(a,b,out,api,other):
         find(b,'1 星')
         assert all(PENDING not in n['text'] and '待审核' not in n['text'] for n in b.nodes())
         shot(rec,b,'unchanged')
+        # A held review deliberately leaves the peer's rendered page unchanged.
+        for order in ('低分','近期'):
+            sort_read(b,other,order,(1,),member=True)
+            find(b,'1 星')
+            assert all(PENDING not in n['text'] and '待审核' not in n['text'] for n in b.nodes())
     with Recording(a.serial,out,'store-pending-remove',ui=a) as rec:
         start=len(requests)
         tap(a,'撤回评价','确认撤回')

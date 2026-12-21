@@ -477,14 +477,9 @@ def guest_star(a,b,out,api,rows,db):
     start=len(requests)
     with Recording(b.serial,out,'offer-star-guest',ui=b) as rec:
         open_offer(b,rec,0,rows,BASE,1100)
-    tap(b,'写评价')
-    b.wait('登录食间',15)
-    tap(b,'返回')
-    see(b,'菜品口碑',LABEL,caption(BASE),'写评价')
+    places.cancel_login(b,out,'offer-star-cancel',PATH,start,'菜品口碑','粤海 · '+NAME,LABEL)
     only_write(requests[start:])
     assert not any(e['auth'] for e in requests[start:])
-    with Recording(b.serial,out,'offer-star-cancel',ui=b) as rec:
-        shot(rec,b,'returned')
     # Neither login screen nor any credentials are recorded.
     start=len(requests)
     tap(b,'写评价')
@@ -584,6 +579,9 @@ def exercise(a,b,out,db,proxy,api,rows,result):
         refresh(a,PATH,LOW)
         see(a,'我的评价 · 已公开','2 星 · 自报吃过',COMMENT)
         shot(rec,a,'current')
+        for order in ('低分','近期'):
+            places.sort_read(a,PATH,order,LOW,member=True)
+            see(a,'我的评价 · 已公开','2 星 · 自报吃过',COMMENT)
     fresh = api.owner(PATH,'visible')
     assert fresh['revision']>created['revision']
     publish(a,out,api,proxy)

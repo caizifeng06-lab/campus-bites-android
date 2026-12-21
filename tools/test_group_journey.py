@@ -11,6 +11,22 @@ import group_journey as j
 
 
 class GroupJourneyTests(unittest.TestCase):
+    def test_peer_records_empty_to_pending_without_reopening_profile(self):
+        events = []
+        class Screen:
+            def nodes(self):
+                return [dict(text='2 人 · 已加入')]
+        class Capture:
+            def shot(self, name):
+                events.append(('shot', name))
+        with patch.object(j, 'see', side_effect=lambda ui,*labels: events.append(('see', *labels))), \
+             patch.object(j, 'tap', side_effect=lambda ui,*labels: events.append(('tap', *labels))), \
+             patch.object(j, 'peer_progress', side_effect=lambda ui,label: events.append(('check',label))):
+            j.refresh_pending(Screen(), Capture())
+        self.assertEqual(events, [('see', j.GROUP, '2 人 · 已加入', '暂时没有关联申请'),
+                                  ('shot', 'before-refresh'), ('tap', '刷新'),
+                                  ('check', '待审核'), ('shot', 'pending')])
+
     def test_reject_proof_identity_and_privileged_peer_actions(self):
         base=dict(campus=j.CAMPUS,items=[],changes=[],unread=0)
         j.safe_summary(base)

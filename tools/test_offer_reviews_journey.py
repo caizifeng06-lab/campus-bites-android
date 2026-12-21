@@ -9,9 +9,21 @@ import client_lab
 from lab import create_tls
 import offer_reviews_journey as j
 import public_api
+from test_place_reviews_journey import cancel_trace
 
 
 class OfferReviewJourneyTests(unittest.TestCase):
+    def test_cancel_stays_on_guest_offer_with_two_recorded_sort_actions(self):
+        trace=cancel_trace(j,offer=True)
+        self.assertIn('shot:returned',trace)
+        self.assertEqual([v for v in trace if not v.startswith('shot:')],['低分','近期'])
+        for fault in ('before','after','member','login','write','stale','target','auth','stuck'):
+            with self.subTest(fault=fault),self.assertRaises(AssertionError):
+                cancel_trace(j,fault,offer=True)
+        for fault in ('form','unstable'):
+            with self.subTest(fault=fault),self.assertRaises(j.Blocked):
+                cancel_trace(j,fault,offer=True)
+
     def test_stale_confirmation_cannot_issue_a_second_request_before_readback(self):
         put=dict(method='PUT',path=j.PATH,auth=True,status=409)
         read=dict(put,method='GET',status=200)

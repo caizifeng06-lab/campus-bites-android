@@ -1,15 +1,122 @@
 """US25 test driver checks. Only a disposable local TLS database; no devices."""
+from contextlib import contextmanager, ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import client_lab
 from lab import create_tls
 import place_reviews_journey as j
+import welcome_journey as welcome
+
+
+class BeforeTyping(Exception):
+    """Stop the offline trace at the next intentional login."""
+
+
+def cancel_trace(module,changing='',offer=False):
+    path=module.PATH if offer else '/v2/reviews/place/test'
+    title=['菜品口碑','粤海 · '+module.NAME,module.LABEL] if offer else ['店铺口碑','粤海 · 一食堂']
+    clips,events={},[]
+    active=None
+    auth=returned=False
+    order='近期'
+
+    def nodes():
+        assert not auth, 'credential screen read during capture'
+        labels=[*title,'退出','写评价',j.caption(j.BASE),'近期','低分','4 星','4 星','5 星','5 星']
+        if (changing=='before' and not returned) or (changing=='after' and returned):
+            labels[-1]='1 星'
+        if returned and changing=='member':
+            labels.remove('退出')
+        if returned and changing=='form':
+            labels.append('密码')
+        return [dict(index=i,parent=-1,text=t,clickable='true',enabled='true',
+                     selected=str(t==order).lower(),bounds=f'[1,{i*60}][110,{i*60+55}]')
+                for i,t in enumerate(labels)]
+
+    @contextmanager
+    def recording(serial,out,key,ui):
+        nonlocal active
+        assert not auth and active is None
+        assert not (returned and changing in ('form','unstable')), 'recorder opened too early'
+        active=clips[key]=[]
+        try:
+            yield Mock(shot=lambda label:active.append('shot:'+label))
+        finally:
+            active=None
+
+    def tap(ui,label):
+        nonlocal auth,returned,order
+        if label in ('写评价','返回'):
+            assert active is None, 'recording a login transition'
+            auth=label=='写评价'
+            if not auth:
+                returned=True
+                if changing=='login':
+                    events.append(dict(path='/v1/login',method='POST',status=200,auth=False))
+        if label in ('低分','近期'):
+            assert not auth and active is not None
+            active.append(label)
+            if changing!='stuck':
+                order=label
+            if changing!='stale':
+                events.append(dict(path=path+('-other' if changing=='target' else ''),
+                                   method='PUT' if changing=='write' else 'GET',
+                                   status=200,auth=changing=='auth'))
+
+    ui=Mock(serial='no-device',nodes=nodes,field=Mock(side_effect=BeforeTyping))
+    with ExitStack() as stack:
+        for source in {j,module}:
+            stack.enter_context(patch.multiple(source,Recording=recording,tap=tap,requests=events,
+                                                see=Mock(),find=Mock(),launch=Mock()))
+        stack.enter_context(patch.multiple(welcome,frame=Mock(return_value=b'frame'),
+                                           visible_pair=Mock(return_value=changing!='unstable')))
+        try:
+            if offer:
+                stack.enter_context(patch.multiple(module,identity=Mock(return_value={'meals':[]}),
+                                    open_offer=Mock(),sign_in=Mock(),rank_oracle=Mock()))
+                api=Mock(call=Mock(return_value={'mine':None}))
+                module.guest_star(Mock(),ui,None,api,None,None)
+            else:
+                with patch.object(j,'enter'):
+                    j.guest(ui,None,path,'other')
+        except BeforeTyping:
+            assert auth and returned and active is None
+            return clips['offer-star-cancel' if offer else 'store-cancel-login']
+    raise AssertionError('missing second login')
 
 
 class PlaceReviewsJourney(unittest.TestCase):
+    def test_cancel_is_an_anonymous_public_round_trip_on_video(self):
+        trace=cancel_trace(j)
+        self.assertIn('shot:returned',trace)
+        self.assertEqual([v for v in trace if not v.startswith('shot:')],['低分','近期'])
+        for fault in ('before','after','member','login','write','stale','target','auth','stuck'):
+            with self.subTest(fault=fault),self.assertRaises(AssertionError):
+                cancel_trace(j,fault)
+        for fault in ('form','unstable'):
+            with self.subTest(fault=fault),self.assertRaises(j.Blocked):
+                cancel_trace(j,fault)
+
+    def test_unchanged_member_page_sort_requires_new_authenticated_read(self):
+        path='/v2/reviews/place/twin'
+        row=dict(path=path,method='GET',status=200,auth=True)
+        ui=Mock()
+        ui.nodes.return_value=[dict(index=0,parent=-1,text='低分',clickable='true',
+                                    enabled='true',selected='true')]
+        for change in ({},{'auth':False},{'status':403},{'method':'DELETE'},{'path':path+'2'}):
+            events=[row]
+            def tap(*args):
+                events.append(dict(row,**change))
+            with self.subTest(change=change),patch.multiple(j,tap=tap,see=Mock(),requests=events):
+                if change:
+                    with self.assertRaises(AssertionError):
+                        j.sort_read(ui,path,'低分',(1,),member=True)
+                else:
+                    j.sort_read(ui,path,'低分',(1,),member=True)
+
     def test_pending_is_private_and_trend_threshold_invalidates_cursor(self):
         with TemporaryDirectory() as tmp,patch.object(client_lab,'CERT',create_tls(Path(tmp))), \
                 client_lab.sandbox([]) as (db,url,proxy,clock):

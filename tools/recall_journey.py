@@ -5,6 +5,7 @@ The fixture and image withdrawal are HTTPS writes to a fresh demo sandbox.
 Account navigation, login and logout stay outside recordings.
 """
 import argparse
+from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
 import struct
@@ -15,15 +16,17 @@ from uuid import uuid4
 from client_lab import APK, CERT, find, launch, login, requests, sandbox, settled
 from device_ui import UI, bounds
 from feedback_journey import safe_view
+from frame_check import visible_pair
 from lab import PRIMARY, Blocked, adb, avd_name, devices, read_screen
 from layout_journey import guard
-from pilot_journey import (HERO, LOCATION, NOON, SCOPE, SELECT, Trace, capture, credit,
+from pilot_journey import (HERO, LOCATION, NOON, SCOPE, SELECT, Trace, capture as raw_capture, credit,
                            expect_write, menu, photo_status, shot)
 from place_reviews_journey import Probe
 from receipt_journey import A, B, see, tap
 from storage_ui import identity, installed
 from supply_journey import check_apk
 from verify import ROOT, isolated, save
+from welcome_journey import frame, regions
 
 
 YESTERDAY = '2026-12-20'
@@ -31,6 +34,39 @@ LAST = dict(SCOPE,day=YESTERDAY)
 MANUAL = '手填豆腐汤'
 REASON = '河粉有锅气，牛肉很嫩'
 MEDIA = '/v2/media-changes'
+HOME = ('本餐条件','15 元 · 默认预算')
+
+
+def require_motion(info):
+    """Check the closed recorder without rewriting the raw manifest."""
+    if (info['status']!='CAPTURED' or not info['video']
+            or any(v['frames']<2 for v in info['video'])):
+        raise Blocked('missing or single-frame recall video')
+    screens = info['screens']
+    if not any(0<=a['actions']['tap']<b['actions']['tap']<=info['actions']['tap']
+               and a['sha256']!=b['sha256'] for a,b in zip(screens,screens[1:])):
+        raise Blocked('no visible before/after evidence for a recall tap')
+
+
+def ready(ui,labels):
+    # In particular, do not start on a frame left over from Mine or login.
+    # Only the destination's two static labels are compared, in memory.
+    settled(ui)
+    before = regions(ui,labels)
+    first = frame(ui)
+    time.sleep(.25)
+    second = frame(ui)
+    if regions(ui,labels)!=before or not visible_pair(first,second,before):
+        raise Blocked('recall destination not stable before recording')
+
+
+@contextmanager
+def capture(ui,out,name,title,marker):
+    ready(ui,(title,marker))
+    safe_view(ui)
+    with raw_capture(ui,out,name) as rec:
+        yield rec
+    require_motion(rec.info)
 
 
 def detail(api,item):
@@ -176,7 +212,8 @@ def receipt_screen(ui,rec,item,shown,report,detail_page):
 
 
 def journal(ui,out,item,shown,report):
-    with capture(ui,out,'recall-journal' if shown else 'recall-after') as rec:
+    labels = HOME if shown else ('推荐历史','当时选定')
+    with capture(ui,out,'recall-journal' if shown else 'recall-after',*labels) as rec:
         initial = ui.actions.get('tap',0)
         tap(ui,'记录')
         see(ui,'近 7 天 · 2 餐',MANUAL,HERO)
@@ -201,21 +238,60 @@ def journal(ui,out,item,shown,report):
 def collection(ui,out,item,shown,report,history):
     page = 'history' if history else 'favorite'
     title = '推荐历史' if history else '收藏与避雷'
-    tap(ui,'我的',title)
-    settled(ui)
-    safe_view(ui)
-    with capture(ui,out,'recall-'+page+('-before' if shown else '-after')) as rec:
+    def listed(record):
         see(ui,title,HERO)
         if history:
             see(ui,YESTERDAY+' · 午餐','当时选定','当时备选','清汤抄手','三丝汤面')
             ui.wait('同款参考 · ZhengZhou · CC BY-SA 4.0',15,True)
         else:
             see(ui,'收藏 · 1','取消收藏',LOCATION)
-        thumbnail(ui,item,shown,report,page)
+        thumbnail(ui,item,shown,record,page)
+
+    tap(ui,'我的',title)
+    settled(ui)
+    ui.wait(HERO,15,True)
+    safe_view(ui)
+    with capture(ui,out,'recall-'+page+('-before' if shown else '-after'),title,HERO) as rec:
+        listed(report)
         shot(ui,rec,page)
+        # Check the offer served today, not the receipt's frozen Sunday price.
+        start = len(requests)
+        tap(ui,HERO)
+        see(ui,'详情',HERO,'¥9 · 单份',LOCATION)
+        if shown:
+            ui.wait(credit(item),15,True)
+            ui.wait('同款参考',10,True)
+        else:
+            find(ui,'暂无可用图片',False)
+            absent(ui,credit(item),'同款参考')
+        detail_reads(requests[start:],item,shown)
+        shot(ui,rec,'current')
+        tap(ui,'返回')
+        listed(dict(imageColorBins={}))
+        shot(ui,rec,'returned')
+        read_only(requests[start:],None if shown else item['media'])
+
+
+def detail_reads(events,item,shown):
+    read_only(events,None if shown else item['media'])
+    reads = [(e['method'],e['path'],e['auth'],e['status']) for e in events
+             if e['path'].startswith('/v2/offers/') or e['path']=='/v2/selection/inspect']
+    assert reads==[('GET','/v2/offers/'+item['id'],False,200),
+                   ('POST','/v2/selection/inspect',True,200)], 'wrong or missing offer inspection'
 
 
 def other_account(ui,out,trace,item):
+    def empty_view(title,empty):
+        see(ui,title,empty)
+        absent(ui,HERO,MANUAL,REASON,'同款参考','取消收藏','当时选定')
+        safe_view(ui)
+
+    def empty_journal(rec,key):
+        tap(ui,'记录')
+        empty_view('就餐记录','还没有符合条件的就餐记录。')
+        see(ui,'近 7 天 · 0 餐')
+        shot(ui,rec,key)
+
     tap(ui,'我的','退出登录')
     ui.wait('已安全退出',15)
     index = len(trace.snapshots)
@@ -225,19 +301,18 @@ def other_account(ui,out,trace,item):
     assert len(trace.snapshots)>index and trace.snapshots[-1]['user']==B
     check_empty(trace.snapshots[-1])
     safe_view(ui)
+    with capture(ui,out,'recall-other-journal',*HOME) as rec:
+        shot(ui,rec,'home')
+        empty_journal(rec,'empty')
     for page,title,empty in (
-            ('journal','记录','还没有符合条件的就餐记录。'),
             ('favorite','收藏与避雷','收藏 · 0'),
             ('history','推荐历史','选定一道菜后，可以在这里回看。')):
-        if page=='journal':
-            tap(ui,title)
-        else:
-            tap(ui,'我的',title)
-        see(ui,empty)
-        absent(ui,HERO,MANUAL,REASON,'同款参考','取消收藏','当时选定')
-        safe_view(ui)
-        with capture(ui,out,'recall-other-'+page) as rec:
+        tap(ui,'我的',title)
+        empty_view(title,empty)
+        with capture(ui,out,'recall-other-'+page,title,empty) as rec:
             shot(ui,rec,'empty')
+            # Use the direct tab. Back would expose the account screen.
+            empty_journal(rec,'journal')
     read_only(requests[start:],item['media'])
 
 
@@ -266,7 +341,7 @@ def exercise(ui,out,db,api,trace,item,report):
     start = len(requests)
     stage('refresh-without-relogin')
     index = len(trace.snapshots)
-    with capture(ui,out,'recall-refresh') as rec:
+    with capture(ui,out,'recall-refresh','推荐历史',HERO) as rec:
         ui.wait(credit(item),10,True)
         shot(ui,rec,'before')
         begin = time.monotonic()

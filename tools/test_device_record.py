@@ -85,6 +85,21 @@ class ScreenTests(unittest.TestCase):
             with self.assertRaises(lab.Blocked):
                 dr.check_png(b'\x89PNG\r\n\x1a\n',lab.PRIMARY)
 
+    def test_single_frame_is_not_a_recording(self):
+        def box(kind, data):
+            return struct.pack('>I4s', len(data)+8, kind) + data
+        track = box(b'tkhd', struct.pack('>II', 720<<16, 1600<<16))
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'still.mp4'
+            for count in (1, 2):
+                stsz = box(b'stsz', struct.pack('>III', 0, 1, count))
+                path.write_bytes(box(b'moov', track+b'vide'+stsz)+box(b'mdat', bytes(count)))
+                if count == 1:
+                    with self.assertRaisesRegex(lab.Blocked, 'single frame'):
+                        dr.video_info(path)
+                else:
+                    self.assertEqual(dr.video_info(path)['frames'], 2)
+
     def test_android_extended_mdat(self):
         def box(kind,payload):
             return struct.pack('>I4s',len(payload)+8,kind)+payload

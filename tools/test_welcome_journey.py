@@ -1,5 +1,6 @@
 """No-device regression tests for US27 / US06, including the actual demo HTTPS service."""
 import json
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -13,6 +14,103 @@ import welcome_journey as j
 
 
 class WelcomeTests(unittest.TestCase):
+    def test_clip_requires_multiple_frames_and_an_observed_action_between_distinct_states(self):
+        def image(taps,digest):
+            return dict(actions=dict(tap=taps),sha256=digest*64)
+
+        start,end=image(0,'1'),image(1,'2')
+        good=dict(status='CAPTURED',actions=dict(tap=1),video=[dict(frames=5)],screens=[start,end])
+        def capture(info):
+            ui=Mock()
+            with patch.object(j,'Recording') as recording,patch.object(j,'regions',return_value=[]), \
+                    patch.object(j,'visible_pair',return_value=True),patch.object(j,'frame'), \
+                    patch.object(j,'settled'),patch.object(j.time,'sleep'),patch.object(j,'public_page'):
+                recording.return_value.__enter__.return_value.info=info
+                with j.clip(ui,None,'returning','本餐条件','清汤抄手'):
+                    pass
+
+        capture(good)
+        for cause,bad in [
+            ('single frame',dict(video=[dict(frames=1)],actions=dict(tap=0),screens=[start])),
+            ('trailing single frame',dict(video=[dict(frames=3),dict(frames=1)])),
+            ('no action',dict(actions=dict(tap=0))),
+            ('no earlier state',dict(screens=[end])),
+            ('action before recording',dict(screens=[image(1,'1'),end])),
+            ('same picture',dict(screens=[start,image(1,'1')])),
+            ('no video',dict(video=[])),('incomplete',dict(status='INTERRUPTED'))]:
+            with self.subTest(cause=cause),self.assertRaises(j.Blocked):
+                capture(good|bad)
+
+    def test_edit_cycle_captures_changes_but_never_signout_or_login(self):
+        base=dict(user='sample',uid='isolated',role='student',revision=1,meals=[],favorites=[],
+                  blocked=[],history=[],profile=dict(onboardingState='completed',campus='',place='',
+                  budget=12,likes=['清淡'],avoids=[],spice='',strictNoSpice=True))
+        trace=Mock(snapshots=[base],results=[])
+        trace.latest.side_effect=lambda offset:trace.results[offset]
+        active=[]
+        presses={}
+        shots={}
+        private=[]
+        ui=Mock()
+        def publish(revision,path):
+            cleared=revision==3
+            profile=dict(base['profile'],budget=18)
+            if cleared:
+                profile.update(onboardingState='skipped',budget=None,strictNoSpice=False,likes=[])
+            trace.snapshots.append(dict(base,revision=revision,profile=profile))
+            source='default' if cleared else 'profile'
+            trace.results.append(dict(effective=dict(budgetSource=source,strictSource=source,
+                         budget=15 if cleared else 18,strict=not cleared,profileLikes=profile['likes'],
+                         profileAvoids=[])))
+            j.requests.append(dict(method='POST',status=200,path=path,auth=path!='/v1/login'))
+        @contextmanager
+        def clip(client,out,key,*labels):
+            self.assertFalse(active)
+            active.append(key)
+            presses[key]=[]
+            shots[key]=[]
+            yield key
+            self.assertEqual(active.pop(),key)
+        def press(label,*_):
+            self.assertTrue(active)
+            presses[active[-1]].append(label)
+            if label=='保存档案':
+                publish(2,'/v2/me/profile')
+            elif label=='确认清除':
+                publish(3,'/v2/me/profile')
+            elif label=='撤销修改':
+                publish(4,'/v2/me/undo')
+        def login(client,name):
+            self.assertFalse(active)
+            private.append('login')
+            publish(4,'/v1/login')
+        def logout(client):
+            self.assertFalse(active)
+            private.append('logout')
+        def shot(client,rec,label,*labels):
+            self.assertEqual(active,[rec])
+            shots[rec].append(label)
+        def view(client,*labels):
+            strict=trace.snapshots[-1]['profile']['strictNoSpice']
+            return [dict(text='档案 · 完全不吃辣' if strict else '补充口味')]
+        def selected(rows,label):
+            return label==('18 元' if '18 元' in presses['profile-edit'] else '12 元')
+        ui.tap.side_effect=press
+        mocks=dict(clip=clip,shot=shot,login=login,sign_out=logout,requests=[],
+                   identity=lambda *_:trace.snapshots[-1],view=view,option_active=selected,
+                   tap=lambda client,*labels:[press(label) for label in labels],
+                   skipped_entry=Mock(),find=Mock(),settled=Mock())
+        with patch.multiple(j,**mocks),patch('entry_ui.requests',mocks['requests']):
+            result=j.edit_cycle(ui,None,None,trace,'sample')
+        self.assertEqual(private,['logout','login'])
+        self.assertEqual(presses,{'profile-edit':['口味档案','18 元','保存档案'],
+                         'profile-clear':['口味档案','清除自填档案','取消','清除自填档案','确认清除'],
+                         'profile-undo':['撤销修改'],'profile-login':['为什么','收起依据']})
+        self.assertEqual(shots['profile-clear'],['before','prompt','cancelled','home'])
+        self.assertEqual(shots['profile-login'],['home','reason','return'])
+        self.assertEqual(result['cancelWrites'],0)
+        self.assertEqual([r['revision'] for r in result['states'].values()],[2,3,4,4])
+
     def test_private_folder_and_capture_guard(self):
         with patch.object(j,'devices') as avds,patch.object(j,'adb') as adb:
             with self.assertRaises(j.Blocked):

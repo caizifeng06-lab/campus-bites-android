@@ -104,6 +104,8 @@ def video_info(path):
     frames = struct.unpack_from('>I',moov,samples+12)[0]
     if not (frames and width and height):
         raise Blocked('empty video')
+    if frames == 1:
+        raise Blocked('single frame does not demonstrate a user interaction')
     return dict(frames=frames,width=width>>16,height=height>>16)
 
 
@@ -228,8 +230,9 @@ class Recording:
         end = self._elapsed()
         self._check_device()
         adb(self.serial,'pull',remote,str(path),timeout=90)
-        result = video_info(path)
+        # Preserve the private original even if validation rejects the clip.
         adb(self.serial,'shell','rm','-f',remote)
+        result = video_info(path)
         self.info['video'].append(dict(**_artifact(self.out,path),**result,start=start,end=end))
 
     def _record(self):

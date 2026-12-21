@@ -10,7 +10,7 @@ from pathlib import Path
 import secrets
 import time
 
-from client_lab import APK, CERT, PACKAGE, PASSWORD, launch, login, requests, sandbox, settled
+from client_lab import APK, CERT, PACKAGE, PASSWORD, find, launch, login, requests, sandbox, settled
 from device_record import Recording
 from device_ui import UI, bounds
 from entry_ui import _guard, _submit, _wait_call, _welcome
@@ -134,6 +134,18 @@ def frame(ui):
     return adb(ui.serial,'exec-out','screencap','-p',raw=True)
 
 
+def require_motion(info):
+    """Every clip needs encoded movement and two different views separated by a tap."""
+    video=info['video']
+    if info['status']!='CAPTURED' or not video or any(v['frames']<2 for v in video):
+        raise Blocked('missing, interrupted or single-frame welcome video')
+    shots=info['screens']
+    taps=info['actions']['tap']
+    if not any(0<=a['actions']['tap']<b['actions']['tap']<=taps and a['sha256']!=b['sha256']
+               for a,b in zip(shots,shots[1:])):
+        raise Blocked('missing visible welcome interaction and result')
+
+
 @contextmanager
 def clip(ui,out,key,*labels):
     # Wait out the transition. Before starting the recorder require matching
@@ -149,6 +161,8 @@ def clip(ui,out,key,*labels):
     public_page(ui.nodes())
     with Recording(ui.serial,out,'welcome-'+key,ui=ui) as rec:
         yield rec
+    # Recording finalizes MP4 metadata and action counts in __exit__.
+    require_motion(rec.info)
 
 
 def shot(ui,rec,name,*labels):
@@ -380,6 +394,21 @@ def cycle_check(initial,projection,page,revision):
     return dict(revision=revision,source=source,budget=eff['budget'],strict=eff['strict'])
 
 
+def revisit_reason(ui,rec,budget):
+    """Confirm the saved profile is actually used after a fresh sign-in."""
+    start=len(requests)
+    ui.tap('为什么',True)
+    ui.wait('为什么选这道',15,True)
+    view(ui,f'档案预算 {budget} 元 · 午餐','只看已核实不辣的菜','清汤抄手 · ¥9.5',
+         '口味档案 · 偏好清淡 +3 分','去掉这项会排第 2')
+    shot(ui,rec,'reason','为什么选这道','收起依据')
+    ui.tap('收起依据',True)
+    ui.wait('本餐条件',15,True)
+    view(ui,SECOND,f'{budget} 元 · 常用预算','档案 · 完全不吃辣',CTA)
+    shot(ui,rec,'return',SECOND,'本餐条件')
+    assert not any(e['path'].startswith('/v2/me') and e['method']!='GET' for e in requests[start:])
+
+
 def edit_cycle(ui,out,db,trace,name):
     initial = trace.snapshots[-1]
     account(initial,name,'completed')
@@ -397,26 +426,66 @@ def edit_cycle(ui,out,db,trace,name):
         assert len(changes)==int(bool(path))
         if path:
             assert changes[0]['path']==path and changes[0]['status']==200 and changes[0]['auth']
-        budget = '15 元 · 默认预算' if revision==3 else '18 元 · 常用预算'
-        with clip(ui,out,'profile-'+label,'本餐条件',budget) as rec:
-            rows = view(ui,budget,'本餐条件')
-            assert any(r['text']=='档案 · 完全不吃辣' for r in rows)==(revision!=3)
-            if revision==3:
-                skipped_entry(rows)
-            shot(ui,rec,'home','本餐条件',budget)
+        else:
+            assert not _wait_call(start,'/v1/login',200)['auth']
         results[label] = info
-    # All off-screen forms, login and logout stay outside recording windows.
-    verify('edit',2,lambda:tap(ui,'口味档案','18 元','保存档案'),'/v2/me/profile')
-    old = identity(db,name)
-    before = len(requests)
-    tap(ui,'口味档案','清除自填档案','取消')
-    assert not any(e['path'].startswith('/v2/me') and e['method']!='GET' for e in requests[before:])
-    assert old==identity(db,name)
-    verify('clear',3,lambda:tap(ui,'清除自填档案','确认清除'),'/v2/me/profile')
-    verify('undo',4,lambda:tap(ui,'撤销修改'),'/v2/me/undo')
+
+    edited,default='18 元 · 常用预算','15 元 · 默认预算'
+    def result_screen(rec,cleared=False):
+        budget=default if cleared else edited
+        rows=view(ui,budget,'本餐条件')
+        assert any(r['text']=='档案 · 完全不吃辣' for r in rows)==(not cleared)
+        if cleared:
+            skipped_entry(rows)
+        shot(ui,rec,'home','本餐条件',budget)
+
+    # Only the synthetic preset pills are used. No custom field or account tab.
+    def edit(rec):
+        old=identity(db,name)
+        tap(ui,'口味档案')
+        ui.wait('常去校区',15,True)
+        rows=view(ui,'常用预算','12 元','18 元')
+        assert option_active(rows,'12 元') and not option_active(rows,'18 元')
+        ui.tap('18 元',True)
+        rows=view(ui,'常用预算','12 元','18 元')
+        assert option_active(rows,'18 元') and not option_active(rows,'12 元')
+        shot(ui,rec,'draft','常用预算','18 元')
+        assert identity(db,name)==old
+        tap(ui,'保存档案')
+
+    with clip(ui,out,'profile-edit','本餐条件','12 元 · 常用预算') as rec:
+        shot(ui,rec,'before','本餐条件','12 元 · 常用预算')
+        verify('edit',2,lambda:edit(rec),'/v2/me/profile')
+        result_screen(rec)
+    with clip(ui,out,'profile-clear','本餐条件',edited) as rec:
+        old = identity(db,name)
+        before = len(requests)
+        shot(ui,rec,'before','本餐条件',edited)
+        tap(ui,'口味档案','清除自填档案')
+        find(ui,'取消')
+        view(ui,'确认清除','取消')
+        shot(ui,rec,'prompt','仅清除自填偏好和忌口，保留就餐记录及已确认的反馈。','取消')
+        tap(ui,'取消')
+        find(ui,'清除自填档案')
+        assert not any(r['text']=='确认清除' for r in view(ui,'清除自填档案'))
+        shot(ui,rec,'cancelled','长期忌口','清除自填档案')
+        assert not any(e['path'].startswith('/v2/me') and e['method']!='GET' for e in requests[before:])
+        assert old==identity(db,name)
+        verify('clear',3,lambda:tap(ui,'清除自填档案','确认清除'),'/v2/me/profile')
+        result_screen(rec,cleared=True)
+    with clip(ui,out,'profile-undo','本餐条件',default) as rec:
+        shot(ui,rec,'before','本餐条件',default)
+        verify('undo',4,lambda:tap(ui,'撤销修改'),'/v2/me/undo')
+        result_screen(rec)
+    restored=identity(db,name)
+    # Login, credential prompts, account tab and logout always stay off tape.
     sign_out(ui)
     verify('login',4,lambda:login(ui,name),None)
     assert results['undo']==results['login']
+    with clip(ui,out,'profile-login','本餐条件',edited) as rec:
+        result_screen(rec)
+        revisit_reason(ui,rec,18)
+    assert identity(db,name)==restored
     return dict(states=results,cancelWrites=0)
 
 
@@ -443,6 +512,7 @@ def exercise(ui,out,db,trace,report):
     page = trace.latest(index)
     with clip(ui,out,'returning',SECOND,'本餐条件') as rec:
         report['returning'] = home(ui,rec,page,True,start)
+        revisit_reason(ui,rec,12)
     assert not any(e['path'].startswith('/v2/me') and e['method']!='GET' for e in requests[start:])
     assert identity(db,first)==saved
     other = identity(db,second)

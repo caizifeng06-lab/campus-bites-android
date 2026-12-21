@@ -227,6 +227,17 @@ def peer_progress(ui,status):
         peer_view(ui.nodes())
 
 
+def refresh_pending(ui,rec):
+    # The peer has stayed in the group since joining. Capture the actual
+    # change from an empty list to a pending report without revisiting My.
+    see(ui,GROUP,'2 人 · 已加入','暂时没有关联申请')
+    peer_view(ui.nodes())
+    rec.shot('before-refresh')
+    tap(ui,'刷新')
+    peer_progress(ui,'待审核')
+    rec.shot('pending')
+
+
 def exercise(a,b,out,db,clock,watch,api,result):
     def stage(name):
         result['stage'] = name
@@ -276,10 +287,8 @@ def exercise(a,b,out,db,clock,watch,api,result):
     api.activity(B,gid,key,'待审核')
     api.protected(key)
     stage('peer-pending')
-    enter(b)
     with Recording(b.serial,out,'group-peer',ui=b) as rec:
-        peer_progress(b,'待审核')
-        rec.shot('pending')
+        refresh_pending(b,rec)
     stage('withdraw')
     enter(a)
     with Recording(a.serial,out,'group-withdraw',ui=a) as rec:
