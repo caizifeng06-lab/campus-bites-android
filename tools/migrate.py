@@ -193,6 +193,7 @@ def _apply(db, out, preview):
     server.initialize(db)
     with closing(server.connect(db)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
+        store.migrate_epochs(conn)
         stats = load(conn, source)
         policy.install(conn)
         stats.update(preview=preview, media=import_media.load(conn, source))

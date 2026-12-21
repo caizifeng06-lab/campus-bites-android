@@ -142,6 +142,7 @@
       "pinned": 1
     },
     "recentDays": 3,
+    "feedbackThreshold": 2,
     "topN": 3,
     "pins": [],
     "replacementOrder": [

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+from collections import OrderedDict, deque
+import threading
 import getpass
 import gzip
 import hashlib
@@ -17,9 +19,9 @@ from pathlib import Path
 from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 if __package__:
-    from . import catalog_store, import_schema, media, policy, public_api, venue
+    from . import catalog_store, import_schema, media, policy, public_api, venue, ledger, legacy, ranking
 else:
-    import catalog_store, import_schema, media, policy, public_api, venue
+    import catalog_store, import_schema, media, policy, public_api, venue, ledger, legacy, ranking
 
 Problem = catalog_store.Problem
 
@@ -59,7 +61,7 @@ def initialize(path):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with closing(connect(path)) as conn, conn:
         conn.executescript("BEGIN IMMEDIATE;\n" + "\n".join((
-            SCHEMA, catalog_store.SCHEMA, import_schema.SCHEMA, media.SCHEMA, policy.SCHEMA, venue.SCHEMA)))
+            SCHEMA, catalog_store.SCHEMA, import_schema.SCHEMA, media.SCHEMA, policy.SCHEMA, venue.SCHEMA, ledger.SCHEMA, legacy.SCHEMA)))
 
 
 def credentials(name, password):
@@ -97,13 +99,13 @@ def login(conn, name, password):
     actual = derive(password, row["salt"] if row else bytes(16))
     if not row or not secrets.compare_digest(row["password_hash"], actual):
         raise Problem(401, "login_failed")
+    ready(conn,row)
     secret = secrets.token_urlsafe(32)
     expires = int(time.time()) + SESSION_SECONDS
     conn.execute("DELETE FROM sessions WHERE expires <= ?", (int(time.time()),))
     conn.execute("INSERT INTO sessions VALUES(?,?,?)",
                  (hashlib.sha256(secret.encode()).digest(), name, expires))
-    return dict(user=name, uid=row["uid"], role=row["role"], token=secret,
-                expires=expires, revision=row["revision"], hasData=row["snapshot"] is not None)
+    return dict(identity(conn,row),token=secret,expires=expires)
 
 
 def require_fields(body, *names):
@@ -111,39 +113,46 @@ def require_fields(body, *names):
         raise Problem(400, "bad_fields")
 
 
-def modify(conn, user, method, body):
-    fields = ["requestId", "base"]
-    if method == "PUT":
-        fields.append("data")
-    require_fields(body, *fields)
-    key, base, data = body["requestId"], body["base"], body.get("data")
-    if type(key) is not str or not re.fullmatch(r"[a-zA-Z0-9_-]{16,64}", key):
-        raise Problem(400, "bad_request_id")
-    if type(base) is not int or base < 0:
-        raise Problem(400, "bad_base")
-    if method == "PUT" and (type(data) is not str or type(json.loads(data)) is not dict):
-        raise Problem(400, "bad_snapshot")
-
-    owner, head = user["name"], user["revision"]
-    fingerprint = hashlib.sha256(json.dumps([method, base, data]).encode()).digest()
-    receipt = conn.execute("SELECT * FROM receipts WHERE owner=? AND request_id=?",
-                           (owner, key)).fetchone()
-    if receipt:
-        if not secrets.compare_digest(receipt["digest"], fingerprint):
-            raise Problem(409, "request_id_reused", revision=head)
-        # A lost reply can be replayed. Never replay an obsolete body after a deletion.
-        if receipt["revision"] == head:
-            return dict(revision=head, replay=True)
-        raise Problem(409, "changed", revision=head)
-    if base != head:
-        raise Problem(409, "changed", revision=head)
-    # DELETE leaves a revision tombstone. Receipts never store personal records.
-    conn.execute("UPDATE users SET snapshot=?, revision=revision+1 WHERE name=?", (data, owner))
-    conn.execute("INSERT INTO receipts VALUES(?,?,?,?)", (owner, key, fingerprint, head + 1))
-    return dict(revision=head + 1, replay=False)
+def ready(conn,user):
+    if (user["snapshot"] is not None or user["revision"]>0) and not legacy.migrated(conn,user["uid"]):
+        raise Problem(503,"migration_required")
 
 
-def route(conn, method, path, auth, body):
+def identity(conn,user):
+    scopes = []
+    if user["role"]=="maintainer":
+        scopes = [r[0] for r in conn.execute("SELECT campus FROM menu_scopes WHERE owner=? ORDER BY campus",
+                                            (user["name"],))]
+    return dict(uid=user["uid"], user=user["name"], role=user["role"], scopes=scopes,
+                revision=ledger.revision(conn,user["uid"]))
+
+
+class LoginLimit:
+    """Per-worker burst guard. Deploy behind the administrator's shared rate limits."""
+    def __init__(self):
+        self.buckets = OrderedDict()
+        self.lock = threading.Lock()
+
+    def check(self,address,name):
+        now=time.monotonic()
+        with self.lock:
+            for key,limit in (((address,None),80),((address,name),8)):
+                entries=self.buckets.setdefault(key,deque())
+                self.buckets.move_to_end(key)
+                while entries and entries[0]<=now-60:
+                    entries.popleft()
+                if len(entries)>=limit:
+                    raise Problem(429,"try_later",retryAfter=max(1,int(entries[0]+61-now)))
+                entries.append(now)
+            while len(self.buckets)>2048:
+                self.buckets.popitem(last=False)
+
+    def success(self,address,name):
+        with self.lock:
+            self.buckets.pop((address,name),None)
+
+
+def route(conn, method, path, auth, body, query=""):
     if method == "POST" and path in ("/v1/register", "/v1/login"):
         require_fields(body, "user", "password")
         name, password = body["user"], body["password"]
@@ -151,6 +160,8 @@ def route(conn, method, path, auth, body):
             create_user(conn, name, password)
         return login(conn, name, password)
 
+    if not auth and method=="POST" and path=="/v2/selection":
+        return ranking.select(conn,None,body)
     if not auth.startswith("Bearer "):
         raise Problem(401, "session_expired")
     digest = hashlib.sha256(auth[7:].encode()).digest()
@@ -158,25 +169,48 @@ def route(conn, method, path, auth, body):
                            WHERE digest=? AND expires>?""", (digest, int(time.time()))).fetchone()
     if user is None:
         raise Problem(401, "session_expired")
-    if path == "/v1/changes" or path.startswith("/v1/changes/"):
-        return catalog_store.changes(conn, method, path, user, body)
     if method == "POST" and path == "/v1/logout":
         require_fields(body)
         conn.execute("DELETE FROM sessions WHERE digest=?", (digest,))
         return {"ok": True}
-    match = re.fullmatch("/v1/data/(" + USER + ")", path)
-    if not match or method not in ("GET", "PUT", "DELETE"):
-        raise Problem(404, "unknown_endpoint")
-    if user["name"] != match.group(1):
-        raise Problem(403, "forbidden")
-    if method == "GET":
-        require_fields(body)
-        return dict(revision=user["revision"], data=user["snapshot"])
-    return modify(conn, user, method, body)
+    if path.startswith("/v1/data/"):
+        if path.removeprefix("/v1/data/")!=user["name"]:
+            raise Problem(403,"forbidden")
+        raise Problem(410,"upgrade_required")
+    ready(conn,user)
+    if path == "/v1/changes" or path.startswith("/v1/changes/"):
+        return catalog_store.changes(conn, method, path, user, body)
+    if path == "/v2/me" or path.startswith("/v2/me/"):
+        if public_api.params(query).keys() & {"user","uid","owner"} or body.keys() & {"uid","user","owner"}:
+            raise Problem(403,"forbidden")
+        data = ledger.handle(conn,user,method,path,body,query)
+        if path=="/v2/me":
+            data.update(identity(conn,user))
+        _,meta=public_api.context(conn,data.get("profile",{}).get("campus") or None)
+        return {**meta,**data}
+    if path in ("/v2/selection","/v2/preview") and method=="POST":
+        if body.keys() & {"uid","user","owner"}:
+            raise Problem(403,"forbidden")
+        state=ledger.state(conn,user["uid"])
+        fn=ranking.select if path=="/v2/selection" else ranking.preview
+        return fn(conn,state,body)
+    raise Problem(404, "unknown_endpoint")
+
+
+def strict_object(pairs):
+    obj=dict(pairs)
+    if len(obj)!=len(pairs):
+        raise Problem(400,"duplicate_keys")
+    return obj
+
+
+def reject_number(value):
+    raise Problem(400,"invalid_number")
 
 
 def application(db):
     initialize(db)
+    limits = LoginLimit()
 
     def handle(env, start_response):
         try:
@@ -186,9 +220,20 @@ def application(db):
                 raise Problem(413, "too_large")
             if length and env.get("CONTENT_TYPE", "").split(";")[0].strip().lower() != "application/json":
                 raise Problem(415, "json_required")
-            body = json.loads(env["wsgi.input"].read(length).decode()) if length else {}
+            raw = env["wsgi.input"].read(length) if length else b""
+            if len(raw)!=length:
+                raise Problem(400,"short_body")
+            body = json.loads(raw.decode(),object_pairs_hook=strict_object,parse_constant=reject_number) if raw else {}
+            if type(body) is not dict or (method=="GET" and body):
+                raise Problem(400,"bad_fields")
+            signing = method=="POST" and path in ("/v1/register","/v1/login")
+            if signing:
+                require_fields(body,"user","password")
+                credentials(body["user"],body["password"])
+                address=env.get("REMOTE_ADDR","")
+                limits.check(address,body["user"])
             with closing(connect(db)) as conn, conn:
-                conn.execute("BEGIN" if method == "GET" else "BEGIN IMMEDIATE")
+                conn.execute("BEGIN" if method=="GET" or path in ("/v2/selection","/v2/preview") else "BEGIN IMMEDIATE")
                 if method == "GET" and path == "/health":
                     result = {"status": "ok", "initialized": bool(catalog_store.current(conn))}
                 elif method == "GET" and path.startswith("/v2/media/"):
@@ -200,17 +245,24 @@ def application(db):
                                                     "/v2/compare") or path.startswith("/v2/offers/")):
                     result = public_api.read(conn,path,env.get("QUERY_STRING",""))
                 else:
-                    result = route(conn, method, path, env.get("HTTP_AUTHORIZATION",""), body)
+                    result = route(conn, method, path, env.get("HTTP_AUTHORIZATION",""), body,
+                                   env.get("QUERY_STRING",""))
+            if signing:
+                limits.success(address,body["user"])
             status = 200
         except Problem as err:
             status, result = err.status, err.body
-        except (ValueError, RecursionError):
+        except (ValueError, RecursionError, OverflowError):
             status, result = 400, {"error": "invalid_json"}
+        except PermissionError:
+            status, result = 403, {"error": "forbidden"}
         except sqlite3.Error:
             status, result = 503, {"error": "storage_unavailable"}
         payload = json.dumps(result, ensure_ascii=False).encode()
         headers = [("Content-Type", "application/json; charset=utf-8"), ("Cache-Control", "no-store")]
         # Only compress public responses. Android handles negotiated gzip transparently.
+        if status==429:
+            headers.append(("Retry-After",str(result["retryAfter"])))
         if method == "GET" and path in ("/v1/catalog", "/v1/menus") and status == 200:
             headers.append(("Vary", "Accept-Encoding"))
             encodings = [s.strip().lower() for s in env.get("HTTP_ACCEPT_ENCODING", "").split(",")]

@@ -27,7 +27,7 @@ class MediaTest(unittest.TestCase):
     def setUp(self):
         c = self.c = server.connect(":memory:")
         self.addCleanup(c.close)
-        c.executescript(server.SCHEMA + store.SCHEMA + import_schema.SCHEMA + media.SCHEMA)
+        c.executescript(server.SCHEMA + store.SCHEMA + import_schema.SCHEMA + media.SCHEMA + server.ledger.SCHEMA)
         c.execute("BEGIN IMMEDIATE")
         store.import_seeds(c, self.rows)
         self.stats = import_media.load(c, self.rows)

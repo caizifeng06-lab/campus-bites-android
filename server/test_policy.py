@@ -209,3 +209,11 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(policy.get(self.db, "测试校区")["pins"], [])
         with self.assertRaises(PermissionError):
             policy.history(self.db, "a", "测试校区")
+
+    def test_feedback_threshold_bounds(self):
+        self.assertEqual(policy.get(self.db)["feedbackThreshold"], 2)
+        for value in [1, 21, 3.0, True, "2", None]:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.propose({"feedbackThreshold": value})
+        self.release({"feedbackThreshold": 20})
+        self.assertEqual(policy.get(self.db)["feedbackThreshold"], 20)

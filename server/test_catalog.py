@@ -22,6 +22,22 @@ def uid():
 
 
 class ImportTest(unittest.TestCase):
+    def test_upgrade_keys_transactionally(self):
+        with closing(server.connect(":memory:")) as c:
+            c.executescript(server.SCHEMA+store.SCHEMA.replace(
+                "PRIMARY KEY(offer_id,day,period,epoch)","PRIMARY KEY(offer_id,day,period)"))
+            with self.assertRaises(RuntimeError), c:
+                c.execute("BEGIN IMMEDIATE")
+                store.migrate_epochs(c)
+                raise RuntimeError("simulate migration interruption")
+            pk=lambda:[row[1] for row in c.execute("PRAGMA table_info(menu_checks)") if row[5]]
+            self.assertEqual(pk(),["offer_id","day","period"])
+            with c:
+                c.execute("BEGIN IMMEDIATE")
+                store.migrate_epochs(c)
+                store.migrate_epochs(c)
+            self.assertEqual(pk(),["offer_id","day","period","epoch"])
+
     def test_idempotent_import_new_source_and_rollback(self):
         with tempfile.TemporaryDirectory() as folder:
             db = Path(folder) / "original.sqlite3"
@@ -131,6 +147,9 @@ class CatalogTest(unittest.TestCase):
         self.submit(proposal, actor="", expected=401)
         pending = self.submit(proposal)
         self.assertEqual(pending["author"], "学生")
+        self.assertTrue(self.send("changes","student")["items"][0]["mine"])
+        self.assertTrue(self.send("changes","manager")["items"][0]["canReview"])
+        self.assertFalse(self.send("changes","student")["items"][0]["canReview"])
         self.assertEqual(pending["result"], "待审核")
         self.assertEqual(self.submit(proposal), pending)
         self.submit(dict(proposal, proof="changed"), expected=409)
@@ -184,6 +203,9 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(self.item(second)["status"], "待核实")
         self.assertEqual(self.decide(pending)["result"], "版本冲突")
         self.assertEqual(self.accept("核实供应", self.item(second), price=8)["status"], "供应")
+        with closing(server.connect(self.db)) as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM menu_checks WHERE offer_id=?",
+                                       (second["id"],)).fetchone()[0],2)
 
     def test_concurrent_reviews_commit_only_once(self):
         offer = self.accept()
@@ -201,3 +223,32 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(self.page()["version"], before + 1)
         self.assertEqual(self.item(offer), next(r["item"] for r in results if r["result"] == "已采纳"))
         self.submit(self.proposal("价格变更", offer, price=9), expected=409)
+
+    def test_reference_is_independent_of_supply(self):
+        nearby=self.send("menus",query=urlencode(dict(kind="周边",campus="粤海",limit=1)))["items"][0]
+        req=self.proposal("周边纠错",nearby,price=17)
+        pending=self.submit(req)
+        self.assertEqual(self.submit(req),pending)
+        self.decide(pending,actor="outside",expected=403)
+        unchanged=self.send("menus",query=urlencode(dict(kind="周边",campus="粤海",limit=1)))["items"][0]
+        self.assertEqual(nearby,unchanged)
+        result=self.decide(pending)
+        changed=self.send("menus",query=urlencode(dict(kind="周边",campus="粤海",limit=1)))["items"][0]
+        self.assertEqual((changed["priceCents"],changed["id"],changed["status"]),(1700,nearby["id"],"待核实"))
+        self.assertEqual(result["old"],nearby)
+        self.assertEqual(self.decide(pending),result)
+        self.assertFalse(any(i["id"]==nearby["id"] for i in self.page()["items"]))
+        self.submit(self.proposal("周边纠错",nearby,price=18),expected=409)
+        self.submit(self.proposal("周边纠错",self.page()["items"][0]),expected=400)
+
+    def test_pending_review_after_meal_and_role_revocation(self):
+        pending=self.submit(self.proposal())
+        self.time.return_value+=6*3600
+        self.assertEqual(self.decide(pending)["result"],"版本冲突")
+        self.assertEqual(self.page()["version"],1)
+        self.time.return_value-=6*3600
+        pending=self.submit(self.proposal())
+        with closing(server.connect(self.db)) as c,c:
+            c.execute("DELETE FROM menu_scopes WHERE owner='manager'")
+        self.decide(pending,expected=403)
+        self.assertEqual(self.page()["version"],1)

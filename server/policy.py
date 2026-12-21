@@ -131,7 +131,7 @@ def _keys(d, keys):
 
 def _validate(conn, campus, cfg):
     for k, lo, hi in (("minimumClient", 5, 100000), ("utcOffset", -720, 840), ("dayStart", 0, 1439),
-                      ("ttlSeconds", 1, 86400), ("recentDays", 1, 90), ("topN", 1, 3),
+                      ("ttlSeconds", 1, 86400), ("recentDays", 1, 90), ("feedbackThreshold", 2, 20), ("topN", 1, 3),
                       ("defaultBudget", 1, 500)):
         _int(cfg[k], lo, hi)
     for k in ("periods", "tags", "allergens", "spice", "categories", "cuisines", "placeTypes", "hierarchy",

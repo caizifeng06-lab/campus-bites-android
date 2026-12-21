@@ -7,6 +7,7 @@ import time
 import unicodedata
 import uuid
 
+REFERENCE = "周边纠错"
 WINDOW = ("窗口关闭", "窗口暂停", "窗口复业")
 SUPPLY = ("新增", "核实供应", "价格变更", "重新供应")
 AMBIGUOUS = re.compile(r"^[一二三四五六0-9]+楼$|[、,，/]|[一二三四五六七八九十0-9]号?[-至~—和及][一二三四五六七八九十0-9]|教师窗口|花宝街|广式夜茶")
@@ -48,7 +49,7 @@ CREATE TABLE IF NOT EXISTS menu_checks (
   offer_id TEXT NOT NULL REFERENCES menu_offers, day TEXT NOT NULL, period TEXT NOT NULL,
   epoch INTEGER NOT NULL, status TEXT NOT NULL, cents INTEGER,
   tags TEXT NOT NULL, known_free TEXT NOT NULL, verified_at INTEGER NOT NULL,
-  evidence_id TEXT NOT NULL REFERENCES menu_changes, PRIMARY KEY(offer_id,day,period)
+  evidence_id TEXT NOT NULL REFERENCES menu_changes, PRIMARY KEY(offer_id,day,period,epoch)
 );
 """
 
@@ -64,6 +65,19 @@ if __package__:
     from . import policy, media, venue
 else:
     import policy, media, venue
+
+
+def migrate_epochs(conn):
+    """Under the migration transaction, retain every serving generation after a reopening."""
+    pk=[r[1] for r in conn.execute("PRAGMA table_info(menu_checks)") if r[5]]
+    if pk==["offer_id","day","period","epoch"]:
+        return
+    if pk!=["offer_id","day","period"]:
+        raise ValueError("Unexpected menu_checks schema")
+    conn.execute("ALTER TABLE menu_checks RENAME TO menu_checks_040")
+    conn.execute(SCHEMA[SCHEMA.index("CREATE TABLE IF NOT EXISTS menu_checks"):].strip())
+    conn.execute("INSERT INTO menu_checks SELECT * FROM menu_checks_040")
+    conn.execute("DROP TABLE menu_checks_040")
 
 
 def dump(value):
@@ -208,8 +222,8 @@ def labels(value, allowed):
 
 def from_request(conn, op, item):
     config = policy.get(conn)
-    if (op not in (*WINDOW, *SUPPLY, "暂停供应") or type(item) is not dict
-            or item.get("kind", "校内") != "校内" or item.get("campus") not in config["campuses"]
+    if (op not in (*WINDOW, *SUPPLY, "暂停供应", REFERENCE) or type(item) is not dict
+            or item.get("kind", "校内") != ("周边" if op==REFERENCE else "校内") or item.get("campus") not in config["campuses"]
             or type(item.get("revision")) is not int
             or not 0 <= item["revision"] <= 2**31-1 or type(item.get("checked")) is not str):
         raise Problem(400, "bad_change")
@@ -223,10 +237,15 @@ def from_request(conn, op, item):
                   tags=[], knownFree=[], status=op)
     if op in WINDOW and (not values["stall"] or AMBIGUOUS.search(values["stall"])):
         raise Problem(400, "ambiguous_window")
-    if op in SUPPLY:
+    if op in SUPPLY or op==REFERENCE:
         price = item.get("price")
         if type(price) not in (int, float) or not 0 <= price <= 999.99 or round(price, 2) != price:
             raise Problem(400, "bad_price")
+        if op==REFERENCE:
+            values.update(price=price,kind="周边",status="待核实")
+            return values
+        if isinstance(item.get("tags"),list) and "不辣" in item.get("tags",[]) and "香辣" in item.get("tags",[]):
+            raise Problem(400, "contradictory_spice")
         values.update(price=price, status="供应", tags=labels(item.get("tags", []), config["tags"]),
                       knownFree=labels(item.get("knownFree", []), config["allergens"]))
     return values
@@ -243,9 +262,10 @@ def window_state(conn, item):
 
 
 def target(conn, op, item):
-    if item["checked"] != policy.today(conn,item["campus"]) or item["period"] != policy.current_period(conn,item["campus"]):
+    if op!=REFERENCE and (item["checked"] != policy.today(conn,item["campus"]) or
+                         item["period"] != policy.current_period(conn,item["campus"])):
         raise Problem(409, "stale_day")
-    old = next(select_items(conn, item["campus"], item["checked"], item["period"], item["id"]), None)
+    old = next(select_items(conn, item["campus"], item["checked"], item["period"], item["id"],include_nearby=op==REFERENCE), None)
     if op == "新增":
         if old or item["revision"] != 0 or uuid.UUID(item["id"]).version != 4 or conn.execute(
                 "SELECT 1 FROM menu_ids WHERE legacy=?", (item["id"],)).fetchone():
@@ -256,6 +276,8 @@ def target(conn, op, item):
             raise Problem(409, "duplicate_offer")
     elif old is None or any(item[k] != old[k] for k in ("name", "place", "stall", "spec", "revision")):
         raise Problem(409, "changed")
+    if op==REFERENCE and old["kind"]!="周边":
+        raise Problem(400,"bad_change")
     state, epoch = window_state(conn, item)
     if state and op not in WINDOW:
         raise Problem(409, "window_closed")
@@ -292,7 +314,13 @@ def create(conn, user, body):
 
 def publish(conn, key, op, item, epoch):
     version = bump(conn)
-    if op in WINDOW:
+    if op==REFERENCE:
+        # Only the reference changes. Keep the historical source intact in menu_sources.
+        source = json.loads(conn.execute("SELECT seed FROM menu_offers WHERE id=?", (item["id"],)).fetchone()[0])
+        source.update(price=item["price"], source="审核更正 · "+source["source"].removeprefix("审核更正 · "),
+                      date=policy.today(conn,item["campus"]))
+        conn.execute("UPDATE menu_offers SET seed=?,revision=? WHERE id=?", (dump(source),version,item["id"]))
+    elif op in WINDOW:
         wid = window_id(conn,item)
         conn.execute("UPDATE menu_windows SET state=?,epoch=epoch+1 WHERE id=?",
                      ("" if op == "窗口复业" else op, wid))
@@ -342,7 +370,7 @@ def review(conn, user, key, body):
             version = publish(conn, key, op, item, epoch)
             result = "已采纳"
             record["old"] = previous
-            record["item"] = next(select_items(conn, item["campus"], item["checked"], item["period"], item["id"]))
+            record["item"] = next(select_items(conn, item["campus"], item["checked"], item["period"], item["id"],include_nearby=op==REFERENCE))
     record.update(result=result, reviewed=time.time_ns()//1_000_000, reviewer="维护者", explanation=reason)
     conn.execute("UPDATE menu_changes SET reviewer=?,record=?,version=? WHERE id=?",
                  (user["name"], dump(record), version, key))
@@ -353,10 +381,15 @@ def changes(conn, method, path, user, body):
     if path == "/v1/changes" and method == "POST":
         return create(conn, user, body)
     if path == "/v1/changes" and method == "GET":
-        records = conn.execute("""SELECT record FROM menu_changes
+        records = conn.execute("""SELECT owner,record FROM menu_changes
             WHERE owner=? OR (?='maintainer' AND campus IN (SELECT campus FROM menu_scopes WHERE owner=?))
             ORDER BY rowid DESC LIMIT 200""", (user["name"], user["role"], user["name"]))
-        return {"items": [json.loads(r["record"]) for r in records]}
+        items = []
+        for row in records:
+            item=json.loads(row["record"])
+            mine=row["owner"]==user["name"]
+            items.append(dict(item,mine=mine,canReview=not mine and item["result"]=="待审核"))
+        return {"items": items}
     match = re.fullmatch(r"/v1/changes/([0-9a-f-]{36})(/review)?", path)
     if match:
         key = identifier(match[1])
