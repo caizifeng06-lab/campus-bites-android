@@ -82,6 +82,7 @@ def read(path, expected=None):
 LEGACY_LABELS = frozenset("tests/legacy/artifacts/"+name for name in (
     "PRIVATE/result.json", "PRIVATE/tests.log", "PRIVATE/https.json",
     "NODISK/nodisk-after-process-death.png", "NODISK/nodisk-cloud-return.png",
+    "NODISK/nodisk-first-account.png", "NODISK/nodisk-second-account.png",
 ))
 
 

@@ -195,9 +195,11 @@ class PublicRound(unittest.TestCase):
             path.write_text("fixture",encoding="utf8")
             pub.validate_values([dict(证据路径=path.relative_to(self.folder).as_posix())],self.folder)
         for name in ("PRIVATE/result.json","PRIVATE/tests.log","PRIVATE/https.json",
-                     "NODISK/nodisk-after-process-death.png","NODISK/nodisk-cloud-return.png"):
+                     "NODISK/nodisk-after-process-death.png","NODISK/nodisk-cloud-return.png",
+                     "NODISK/nodisk-second-account.png","NODISK/nodisk-first-account.png"):
             validate(name)
-        for name in ("PRIVATE/other.json","other/PRIVATE/result.json","NODISK/sk-abcdefghijklmnop.log"):
+        for name in ("PRIVATE/other.json","other/PRIVATE/result.json","NODISK/sk-abcdefghijklmnop.log",
+                     "NODISK/nodisk-second-account-copy.png","other/NODISK/nodisk-first-account.png"):
             with self.assertRaises(ValueError):
                 validate(name)
 
