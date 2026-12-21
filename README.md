@@ -1,7 +1,7 @@
 # 食间 CampusBites
 
 <!-- CampusBites:delivery -->
-> [0.6.0 开发记录](docs/delivery/README.md) · D04 选餐首屏与尺寸 · P0 已记录 0 轮 · P1 已记录 0 轮 · P2 已记录 0 轮。下文 0.5.0 部分保留为历史基线。
+> [0.6.0 开发记录](docs/delivery/README.md) · D06 当餐状态与配料证据 · P0 已记录 0 轮 · P1 已记录 0 轮 · P2 已记录 0 轮。下文 0.5.0 部分保留为历史基线。
 <!-- /CampusBites:delivery -->
 
 [当前文档总目录](docs/README.md) · [下一版要求](docs/next/README.md) · [分级开发与自动合并](docs/next/执行规程.md) · [用户故事](docs/course/用户故事与验收.md)

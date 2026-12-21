@@ -4,9 +4,42 @@ P0 已记录 0 轮 · P1 已记录 0 轮 · P2 已记录 0 轮
 
 这里记录分支开发进展。已实现、单测通过、真机或模拟器实测和正式验收分别记录。历史 0.5.0 的结果只作对照。各批次所列提交为功能修订，实测包摘要以对应复核记录为准。
 
-[逐项索引与执行命令](trace.md) · [128 项条件](trace.csv) · [课程验收表](../course/forms/逐项验收.csv) · [轮次](../course/forms/分级迭代.csv) · [隔离演示](demo.md) · [接口变更](api.md)
+[逐项索引与执行命令](trace.md) · [128 项条件](trace.csv) · [课程验收表](../course/forms/逐项验收.csv) · [轮次](../course/forms/分级迭代.csv) · [隔离演示](demo.md) · [接口变更](api.md) · [跨端交接](web-api.md) · [逐项接口验收](web-api.csv) · [课程稿同步](课程稿同步.md)
 
 实地核价与真人部分保留 FIELD_PENDING。暂缓的外部调用保留 DEFERRED_EXTERNAL。生产未发布，管理网页由独立协作者开发。
+
+## D06　当餐状态与配料证据
+
+2026-12-22 · f8ae721 · US01、US05 · [#1](https://github.com/caizifeng06-lab/campus-bites-android/issues/1)、[#3](https://github.com/caizifeng06-lab/campus-bites-android/issues/3)、[#5](https://github.com/caizifeng06-lab/campus-bites-android/issues/5)、[#47](https://github.com/caizifeng06-lab/campus-bites-android/issues/47)、[#58](https://github.com/caizifeng06-lab/campus-bites-android/issues/58)
+
+申请售罄须同校异人审核。价格改动与配料证据分开，支持不提交、清空和重新核实。Android 表单见 fe6c13f。
+
+初次 6 项接口反例失败，补至 12 项。开发树复跑 155 项服务测试通过。Android 42 项通过后，追加审核展示测试，专项 5 项通过。
+
+US01-03 公开售罄后不允许旧快照记餐，重新供应要核实价格。
+US05-02 只改价不延长配料有效期，证据未知不能视作安全。
+US05-03 10.01 元改到 11.09 元后旧账保留 1001 分，供给、规格和图片未变。
+
+手机端新增表单须实装复测。浏览器同库 10 元到 11 元联调属于 US31。
+
+[详细记录与证据位置](../../docs/reviews/development-supply.md)
+
+## D05　按店发现与返回
+
+2026-12-22 · 47c444a · US28 · [#1](https://github.com/caizifeng06-lab/campus-bites-android/issues/1)、[#52](https://github.com/caizifeng06-lab/campus-bites-android/issues/52)、[#54](https://github.com/caizifeng06-lab/campus-bites-android/issues/54)
+
+按稳定门店聚合再分页。店内按窗口展示，保留搜索条件与列表位置。
+
+目录服务 7 项和 Android 4 项测试通过。stores01 记录 4 次点击与 2 次返回，固定菜单另测筛选、比较、撤图、改价。
+
+US28-01 南区二楼餐厅实见本餐 24 道，符合条件 19 道。
+US28-02 03 面档可见 9 元牛肉炒河粉，有图和缺图项共存。
+US28-03 从搜索结果直达详情，返回保留“牛肉炒河”。
+US28-04 同名异店与超大门店已做隔离服务测试。
+
+店分与菜分仍待接入。过期、停业和滚动位置还须累计复验。
+
+[详细记录与证据位置](../../docs/reviews/development-stores.md)
 
 ## D04　选餐首屏与尺寸
 
