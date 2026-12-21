@@ -1,0 +1,41 @@
+{
+  "base": "https://api.qianban.cloud/campus-bites/",
+  "at": "2026-12-21T20:39:41+08:00",
+  "checks": [
+    {
+      "method": "GET",
+      "path": "health",
+      "status": 200,
+      "result": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "v1/menus?limit=1",
+      "status": 200,
+      "result": {
+        "version": "8a510983f27bdccf",
+        "total": 545
+      },
+      "pageCounts": {
+        "待核实": 1
+      }
+    },
+    {
+      "method": "GET",
+      "path": "v2/bootstrap",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "path": "v1/catalog?campus=%E7%B2%A4%E6%B5%B7&day=2026-12-21&period=%E5%8D%88%E9%A4%90",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "path": "v1/catalog?campus=%E4%B8%BD%E6%B9%96&day=2026-12-21&period=%E5%8D%88%E9%A4%90",
+      "status": 401
+    }
+  ]
+}
