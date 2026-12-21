@@ -123,6 +123,7 @@ def fault(clients,db,proxy,clock):
             assert '番茄滑蛋饭' not in visible(a)
     proxy.inject=None
     findtap(a,'刷新')
+    a.field(0,'豉汁排骨')
     check(a,'豉汁排骨饭')
     report['FAULT-02']='mixed second page rejected, fresh snapshot restored'
     report['FAULT-03']='invalid offer rejected, legal empty list distinguished'

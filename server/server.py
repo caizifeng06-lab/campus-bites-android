@@ -20,10 +20,10 @@ from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 if __package__:
     from . import catalog_store, import_schema, media, policy, public_api, venue, ledger, legacy, ranking
-    from . import media_changes
+    from . import media_changes, directory
 else:
     import catalog_store, import_schema, media, policy, public_api, venue, ledger, legacy, ranking
-    import media_changes
+    import media_changes, directory
 
 Problem = catalog_store.Problem
 
@@ -167,6 +167,8 @@ def route(conn, method, path, auth, body, query=""):
 
     if not auth and method=="POST" and path=="/v2/selection":
         return ranking.select(conn,None,body)
+    if not auth and method=="POST" and path=="/v2/directory":
+        return directory.read(conn,None,body,query)
     if not auth.startswith("Bearer "):
         raise Problem(401, "session_expired")
     digest = hashlib.sha256(auth[7:].encode()).digest()
@@ -183,6 +185,8 @@ def route(conn, method, path, auth, body, query=""):
             raise Problem(403,"forbidden")
         raise Problem(410,"upgrade_required")
     ready(conn,user)
+    if method=="POST" and path=="/v2/directory":
+        return directory.read(conn,user,body,query)
     if path in ("/v2/media-missing","/v2/media-changes") or path.startswith("/v2/media-changes/"):
         return media_changes.handle(conn,user,method,path,body,query)
     if path == "/v1/changes" or path.startswith("/v1/changes/"):
@@ -244,7 +248,7 @@ def application(db):
                 address=env.get("REMOTE_ADDR","")
                 limits.check(address,body["user"])
             with closing(connect(db)) as conn, conn:
-                conn.execute("BEGIN" if method=="GET" or path in ("/v2/selection","/v2/preview") else "BEGIN IMMEDIATE")
+                conn.execute("BEGIN" if method=="GET" or path in ("/v2/selection","/v2/preview","/v2/directory") else "BEGIN IMMEDIATE")
                 if method == "GET" and path == "/health":
                     result = {"status": "ok", "initialized": bool(catalog_store.current(conn))}
                 elif method == "GET" and path.startswith("/v2/media/"):

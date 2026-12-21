@@ -191,6 +191,7 @@ def _detail(ui):
     while len([n for n in ui.nodes() if n["text"]=="发现"])<2:
         if time.monotonic()>deadline: raise AssertionError("Discover did not load")
         time.sleep(.1)
+    ui.field(0,"番茄滑蛋")
     name = _wait_dish(ui)
     ui.tap(name, exact=True)
     ui.wait("详情", exact=True)

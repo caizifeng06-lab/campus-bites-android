@@ -93,14 +93,30 @@ class Bites:ViewModel(){
                 if(ticket!=sequence)return@launch
                 busy=false
                 val e=ex as? CloudError?:CloudError(0,"invalid_response")
-                if(e.status==401 && session!=null){
-                    val resume=if(member) Resume(me.s("uid"),f,target,chosen,uncertain) else null
-                    reset()
-                    interrupted=resume
-                    gate=Gate.Login
-                    error="会话已过期，请重新登录"
-                }else fail(e)
+                if(e.status==401 && session!=null) expireSession() else fail(e)
             }
+        }
+    }
+
+    private fun expireSession(){
+        val resume=if(member) Resume(me.s("uid"),f,target,chosen,uncertain) else null
+        reset()
+        interrupted=resume
+        gate=Gate.Login
+        error="会话已过期，请重新登录"
+    }
+
+    internal suspend fun directory(body:J):J {
+        val key=session
+        val current=epoch
+        return try{
+            val reply=withContext(Dispatchers.IO){CloudApi.call("/v2/directory",body,key)}
+            if(current!=epoch || session!=key)throw CloudError(0,"superseded")
+            checkPins(cfg,reply)
+            reply
+        }catch(e:CloudError){
+            if(e.status==401 && key!=null && current==epoch && key==session)expireSession()
+            throw e
         }
     }
 

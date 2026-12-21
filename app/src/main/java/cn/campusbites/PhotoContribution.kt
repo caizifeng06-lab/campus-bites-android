@@ -4,7 +4,8 @@ import android.content.ActivityNotFoundException
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
-import android.media.ExifInterface
+import androidx.exifinterface.media.ExifInterface
+import androidx.core.graphics.scale
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -43,7 +44,7 @@ internal class CleanPhoto(val jpeg:ByteArray,val thumb:ByteArray?)
 
 private fun Bitmap.shrink(edge:Int):Bitmap {
     val ratio=edge.toDouble()/maxOf(width,height)
-    return if(ratio>=1) this else Bitmap.createScaledBitmap(this,
+    return if(ratio>=1) this else scale(
         (width*ratio).roundToInt().coerceAtLeast(1),(height*ratio).roundToInt().coerceAtLeast(1),true)
 }
 
