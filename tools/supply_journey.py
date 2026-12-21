@@ -272,7 +272,7 @@ def record_meal(ui, rec, db):
     tap(ui,'就吃这个')
     find(ui,'本餐已选')
     find(ui,NAME)
-    tap(ui,'确认吃过','预览就餐记录')
+    tap(ui,'记餐并反馈','预览就餐记录')
     ui.wait('核对这餐',15,True)
     find(ui,RECEIPT)
     assert not _state(db,A)['meals']
@@ -282,7 +282,11 @@ def record_meal(ui, rec, db):
     writes(start,'/v2/me/meals')
     meal, = _state(db,A)['meals']
     assert (meal['offer'],meal['priceCents'],meal['source'])==(TARGET,1000,'推荐')
+    find(ui,'已记录')
+    assert not any(n["text"]=="就吃这个" for n in ui.nodes())
     rec.shot('meal-saved')
+    tap(ui,'继续选餐')
+    find(ui,'本餐条件')
     return meal
 
 
@@ -416,10 +420,12 @@ def exercise(a,b,out,db,clock,watch,result):
         with Recording(a.serial,out,prefix+'-reread',ui=a) as rec:
             if op=='售罄':
                 start = len(requests)
-                tap(a,'确认吃过')
+                tap(a,'记餐并反馈')
                 a.wait('菜品已变更',20)
                 assert not any(r['path']=='/v2/me/meals' for r in requests[start:])
                 assert _state(db,A)['meals']==[meal]
+                find(a,'菜品已变更，售罄，请重新选择')
+                assert not any(n['text'] in ('本餐已选','吃过了，记一餐','记餐并反馈') for n in a.nodes())
                 rec.shot('stale-blocked')
             tap(a,'选餐','刷新')
             detail(a,rec,'after',after['offer'])

@@ -251,7 +251,7 @@ def both(clients,db,watch,label,status="供应",cents=1300,tags=("香辣","家�
 def confirm_stale(a,db,why):
     before=_state(db,"studenta")
     index=len(requests)
-    tap(a,"确认吃过")
+    tap(a,"记餐并反馈")
     a.wait("菜品已变更",20)
     assert before==_state(db,"studenta")
     assert not any(e["path"]=="/v2/me/meals" for e in requests[index:])
@@ -261,7 +261,7 @@ def confirm_stale(a,db,why):
 def choose(u):
     tap(u,"就吃这个")
     find(u,"本餐已选")
-    find(u,"确认吃过")
+    find(u,"吃过了，记一餐")
     find(u,NAME)
 
 
@@ -289,7 +289,7 @@ def student_and_reviewer(a,b,db,watch):
     tap(b,"结束对比")
     browse(b)
     choose(b)
-    tap(b,"确认吃过","预览就餐记录","确认保存")
+    tap(b,"记餐并反馈","预览就餐记录","确认保存")
     b.wait("已记入就餐记录",20)
     receipt=_state(db,"studentb")["meals"][0]
     assert receipt["priceCents"]==1200 and receipt["offer"]==TARGET
@@ -405,7 +405,7 @@ def shared(a,b,db,watch):
     tap(b,"刷新")
     find(b,"已收藏")
     b.shot("b-favorite")
-    tap(a,"就吃这个","确认吃过","喜欢","太油","以后少油","预览就餐记录","确认保存")
+    tap(a,"就吃这个","记餐并反馈","喜欢","太油","以后少油","预览就餐记录","确认保存")
     a.wait("已记入就餐记录",20)
     a.shot("a-meal")
     state=_state(db,"studenta")

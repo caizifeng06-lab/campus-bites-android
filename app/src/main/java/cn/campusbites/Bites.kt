@@ -64,6 +64,8 @@ class Bites:ViewModel(){
     var undoId by mutableStateOf("")
     var uncertain by mutableStateOf<Write?>(null)
     var discovery by mutableStateOf(DiscoveryState())
+    internal var completed by mutableStateOf<MealCompletion?>(null)
+        private set
     var chosen by mutableStateOf<J?>(null)
     var priorTrial by mutableStateOf<MealScope?>(null)
         private set
@@ -139,6 +141,7 @@ class Bites:ViewModel(){
     private fun reset(){
         sequence++
         priorTrial=null
+        completed=null
         busy=false
         session=null
         configRevisions.clear()
@@ -173,6 +176,27 @@ class Bites:ViewModel(){
             }
         }
     }
+    private fun changedOffer(old:J, fresh:J?):String{
+        val why=when {
+            fresh==null -> "该菜已不在本餐菜单"
+            fresh.s("status")!="供应" -> fresh.s("status").ifBlank{"暂不可选"}
+            old.money()!=fresh.money() -> old.money()+" → "+fresh.money()
+            else -> "供应或选择条件有更新"
+        }
+        return "菜品已变更，$why，请重新选择"
+    }
+    private fun recoverOffer(e:CloudError,old:J?){
+        if(e.status!=404 && e.status!=409){error=e.messageForUi();return}
+        val key=session
+        val want=f
+        stack=stack.take(1)
+        if(old?.id()==chosen?.id())clearChoice()
+        work({loadSnapshot(key,want,true)},::loadError){p->
+            accept(p)
+            error=if(old==null)"菜品已变更，请重新选择"
+                else changedOffer(old,p.menu.firstOrNull{it.id()==old.id()})
+        }
+    }
     internal fun accept(p:Snapshot){
         checkPins(p.cfg,p.cfg)
         val campus=p.scope.campus
@@ -187,15 +211,23 @@ class Bites:ViewModel(){
         if(p.scope.campus!=f.campus || p.scope.day!=f.day || p.scope.period!=f.period){
             positions.clear()
             priorTrial=null
+            completed=null
             clearChoice()
             discovery=DiscoveryState()
             comparison=J()
         }
         chosen?.let{old->
-            if(old.id() in p.me.strings("blocked") || p.rank.rows().none{
-                it.id()==old.id() && it.opt("revision")==old.opt("revision") && it.money()==old.money()
-            }) clearChoice()
+            val ranked=p.rank.rows().firstOrNull{it.id()==old.id()}
+            val fresh=ranked ?: p.checkedChoice ?: p.menu.firstOrNull{it.id()==old.id()}
+            if(fresh==null || fresh.id()!=old.id() || fresh.opt("revision")!=old.opt("revision") ||
+                fresh.money()!=old.money() || fresh.s("status")!="供应" ||
+                (fresh.has("expiresAt") && fresh.optLong("expiresAt")<=p.cfg.optLong("server_time")) ||
+                old.id() in p.me.strings("blocked") || (ranked==null && p.checkedChoice==null)){
+                clearChoice()
+                error=changedOffer(old,fresh)
+            }else chosen=fresh
         }
+        if(completed?.lookup(p.me)==null)completed=null
         cfg=p.cfg;me=p.me;rank=p.rank;f=p.scope;menu=p.menu
         failed=false
     }
@@ -271,14 +303,15 @@ class Bites:ViewModel(){
         val want=f
         val showMenu=tab==1 || route==Route.Marks || route==Route.History
         val dest=target
-        work({loadSnapshot(key,want,showMenu,autoPeriod)},::loadError){p->
+        val selected=chosen
+        work({loadSnapshot(key,want,showMenu,autoPeriod,selected=selected)},::loadError){p->
             // Invalidate bitmaps and replace the visible snapshot in one UI turn.
             // An earlier generation bump can refetch a just-revoked URL.
             CloudApi.clear()
             accept(p)
             if(dest.route.needsItem || dest.route==Route.Detail || dest.route==Route.Compare){
                 stack=stack.take(1)
-                if(dest.route!=Route.Compare)open(dest)
+                if(dest.route!=Route.Compare && error.isBlank())open(dest)
             }
         }
     }
@@ -289,6 +322,7 @@ class Bites:ViewModel(){
         val manual=want.period!=f.period && want.period.isNotEmpty()
         work({loadSnapshot(key,want,showMenu)},::loadError){p->
             if(manual)autoPeriod=false
+            completed=null
             clearChoice()
             accept(p)
             priorTrial=prior?.takeIf{it.campus==f.campus && it.period==f.period && it.day==f.day}
@@ -304,11 +338,26 @@ class Bites:ViewModel(){
         val key=session?:return
         work({CloudApi.call(path,body,key)},done=done)
     }
+    fun recordNow(item:J){
+        if(busy || completed!=null || chosen?.id()!=item.id())return
+        if(!member){go(Route.Eat,item);return}
+        val data=obj("offer" to item.id(),"context" to f.context(cfg,item))
+        val after=MealScope(campus=f.campus,period=f.period,day=f.day,exclude=f.exclude)
+        save("meals",data,"已记入就餐记录",Route.Home,after)
+    }
+    internal fun undoMeal(receipt:MealCompletion){
+        if(receipt==completed && receipt.canUndo(me))
+            save("undo",obj("target" to receipt.request),"已撤销记餐",Route.Home)
+    }
+    fun continueChoosing(){
+        if(completed!=null)change(f)
+    }
     fun choose(item:J){
         val c=cfg;val want=f;val key=session
         if(uncertain!=null){error="请先核对上次提交";return}
-        work({readRank(c,want,key,item).rows().single()}){confirmed->
+        work({readRank(c,want,key,item).rows().single()},{recoverOffer(it,item)}){confirmed->
             if(key==null){
+                completed=null
                 chosen=confirmed
                 show(Target(Route.Home))
             }else{
@@ -378,18 +427,7 @@ class Bites:ViewModel(){
                 if(r==Route.Eat)readRank(c,want,key,item)
                 if(r==Route.Detail)matchOffers(c,want,key,listOf(item))
                 item
-            },{e->
-                if(e.status==404 || e.status==409){
-                    stack=stack.take(1)
-                    val old=dest.item
-                    val fresh=menu.firstOrNull{it.id()==dest.id}
-                    error="菜品已变更，"+when{
-                        e.status==404->"该菜已下架"
-                        fresh!=null && old!=null && fresh.money()!=old.money()->old.money()+" → "+fresh.money()+"，请重新选择"
-                        else->"请刷新后重新选择"
-                    }
-                }else error=e.messageForUi()
-            }){item->show(Target(r,item))}
+            },{recoverOffer(it,dest.item)}){item->show(Target(r,item))}
         }else if(r==Route.Compare){
             val pair=rank.rows()
             if(pair.size>=2)compare(pair[0],pair[1]) else error="请选择两道菜"
@@ -423,6 +461,8 @@ class Bites:ViewModel(){
         val catalog=tab==1 || route==Route.Marks || route==Route.History
         val prior=me
         val verify=uncertain!=null
+        val finishing=task.resource=="meals" && task.afterMeal!=null
+        val selected=chosen
         work({
             fun receipt()=CloudApi.call("/v2/me/requests/"+id,null,key)
             val result=try{
@@ -434,14 +474,15 @@ class Bites:ViewModel(){
                 if(e.status!=0)throw e
                 try{receipt()}catch(v:CloudError){if(v.status==401)throw v else throw e}
             }
-            require(result.s("requestId")==id && result.i("revision")>task.payload.i("base"))
-            if(result.has("currentRevision") && result.i("currentRevision")!=result.i("revision"))
+            require(result.s("requestId")==id && result.s("resource")==task.resource &&
+                result.opt("revision") is Int && result.i("revision")>task.payload.i("base"))
+            if(!finishing && result.has("currentRevision") && result.i("currentRevision")!=result.i("revision"))
                 throw CloudError(409,"changed")
-            val p=try{loadSnapshot(key,want,catalog)}catch(e:CloudError){
+            val p=try{loadSnapshot(key,want,catalog,deferRank=finishing,selected=selected)}catch(e:CloudError){
                 if(e.status==401)throw e else throw CloudError(0,"uncertain")
             }
-            require(p.me.s("uid")==prior.s("uid") && p.me.i("revision")>=result.i("revision"))
-            p
+            require(p.me.s("uid")==prior.s("uid") && receiptIsCurrent(result,p.me))
+            p to result
         },{e->
             if(e.status==0){
                 uncertain=task
@@ -452,16 +493,23 @@ class Bites:ViewModel(){
                     uncertain=task
                     loadError(e)
                 }else if(e.status==409){
-                    work({loadSnapshot(key,before,catalog)},::loadError){p->
+                    val old=task.selection ?: selected?.takeIf{finishing}
+                    if(old!=null && e.code in setOf("changed","no_longer_eligible","offer_gone","stale_context","catalog_changed")){
+                        recoverOffer(e,old)
+                        return@work
+                    }
+                    work({loadSnapshot(key,before,catalog || old!=null,selected=selected)},::loadError){p->
                         accept(p)
                         stack=stack.take(1)
+                        if(error.isNotBlank())return@work
                         val changed=listOf("profile" to "口味档案","favorites" to "收藏","blocked" to "避雷",
                             "meals" to "记录","history" to "历史").filter{prior.opt(it.first)?.toString()!=me.opt(it.first)?.toString()}
                         error="内容已变更，未覆盖 · "+changed.joinToString("、"){it.second}.ifEmpty{e.messageForUi()}+"，请核对"
                     }
                 }else error=e.messageForUi()
             }
-        }){p->
+        }){(p,result)->
+            if(finishing)clearChoice()
             accept(p)
             uncertain=null
             if(onboarding && task.resource=="profile"){
@@ -471,9 +519,21 @@ class Bites:ViewModel(){
                 return@work
             }
             if(task.selection!=null){
+                completed=null
                 chosen=task.selection
             }else undoId=if(task.resource=="undo")"" else id
-            if(task.afterMeal!=null)clearChoice()
+            if(finishing){
+                clearChoice()
+                priorTrial=null
+                completed=MealCompletion.resolve(id,result,p.me)
+                if(completed==null){
+                    undoId=""
+                    show(Target(Route.Records))
+                    message="申请已处理，当前记录已变化，请核对记录。"
+                    return@work
+                }
+                if(completed?.canUndo(p.me)!=true)undoId=""
+            }
             if(task.next!=null){
                 if(route!=task.next)show(Target(task.next))
             }else if(stack.size>1) stack=stack.dropLast(1)

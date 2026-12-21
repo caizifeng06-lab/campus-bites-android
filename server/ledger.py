@@ -237,9 +237,10 @@ def meal_patch(conn, personal, data, cfg, today, now):
         if editing:
             need(not data.keys()-fields-manual-{"id"} and len(data)>1)
         else:
-            need(not data.keys()-fields-manual-{"source"} and data.get("source") in ("手填","手动录入"))
+            need(not data.keys()-fields-manual-{"source"} and data.get("source") in ("手填","手动录入","粘贴"))
             need({"name","day","period"} <= data.keys())
-        meal = prior.copy() if editing else dict(id=key,offer="",spec="",category="",location="",source="手填",at=now,priceCents=None)
+        source = "粘贴" if data.get("source") == "粘贴" else "手填"
+        meal = prior.copy() if editing else dict(id=key,offer="",spec="",category="",location="",source=source,at=now,priceCents=None)
         meal.update({k:data[k] for k in manual & data.keys()})
         meal["name"] = store.field(meal["name"],100)
         for k in ("spec","location"):
@@ -461,7 +462,17 @@ def handle(conn,user,method,path,body,query=""):
         row = conn.execute("SELECT * FROM ledger_requests WHERE uid=? AND request_id=?", (uid,key)).fetchone()
         if not row:
             raise Problem(404,"unknown_request")
-        return receipt(row,revision(conn,uid))
+        reply = receipt(row,revision(conn,uid))
+        if row["resource"] == "meals" and "result" not in reply:
+            # A later write cleared the original payload. Never infer the meal from
+            # its name or timestamp, or read a tombstone or another user's record.
+            live = conn.execute("""SELECT m.id FROM ledger_changes c
+                                   JOIN meals m ON m.uid=c.uid AND m.id=c.field
+                                   WHERE c.uid=? AND c.revision=? AND c.area='meals'""",
+                                (uid,row["revision"])).fetchone()
+            if live:
+                reply["liveMealId"] = live["id"]
+        return reply
     personal = personal_state(conn,uid)
     if not area:
         return personal

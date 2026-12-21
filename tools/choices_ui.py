@@ -237,7 +237,8 @@ def pref(clients, db, proxy, clock, *, capture=None):
                 assert (result["campus"], result["period"]) == ("粤海", "午餐")
         j.apply("撤销跳过", FIXTURE[0][0])
         j.edit("鸡蛋")
-        j.check("PREF-fixed-immediate", 12, "meal", [], avoids=["花生", "鸡蛋"], **strict)
+        j.check("PREF-fixed-immediate", 12, "meal", [], avoids=["花生", "鸡蛋"],
+                **(strict | dict(texts=("一食堂 · 清淡 · 长期避鸡蛋 · 本餐避花生",))))
         j.undo()
         j.check("PREF-fixed-undo", 12, "meal", [1], **strict)
 
@@ -290,7 +291,7 @@ def swap(clients, db, proxy, clock, *, capture=None):
         assert not j.state()["history"] and not j.state()["meals"]
         j.reset()
         j.apply("就吃这个", "本餐已选")
-        j.see("确认吃过")
+        j.see("吃过了，记一餐","记餐并反馈")
         assert not j.state()["meals"]
         j.tap("避雷")
         j.apply("确认避雷", "已避雷")
@@ -301,7 +302,7 @@ def swap(clients, db, proxy, clock, *, capture=None):
         j.undo()
         j.apply(skip, "已跳过 1 道")
         j.apply("就吃这个", "本餐已选")
-        j.see(FIXTURE[1][0], "确认吃过")
+        j.see(FIXTURE[1][0], "吃过了，记一餐","记餐并反馈")
         assert not j.state()["meals"]
         j.tap("取消选定")
         j.see("同窗口替换", "就吃这个")
@@ -381,7 +382,7 @@ def swap(clients, db, proxy, clock, *, capture=None):
         assert not j.state()["meals"]
         j.apply("就吃这个", "本餐已选")
         before = j.state()
-        j.tap("确认吃过", "喜欢", "太油", "以后少油", "预览就餐记录")
+        j.tap("记餐并反馈", "喜欢", "太油", "以后少油", "预览就餐记录")
         j.see("核对这餐", "云端试算 · 尚未保存")
         assert j.state()==before
         j.shot("SWAP-05-meal-trial")

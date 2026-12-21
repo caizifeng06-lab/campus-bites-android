@@ -12,6 +12,41 @@ class CloudStateTest {
     private fun version(n:Int=9)=obj("catalog_version" to n,"media_version" to n,
         "config_version" to n,"schema_version" to 2)
 
+    @Test fun refreshMakesOldSelectionUnwritableAndExplainsTheChange(){
+        val state=Bites()
+        val f=MealScope("甲","2026-12-21","午餐")
+        fun row(n:Int,cents:Int)=obj("id" to "old","revision" to n,"priceCents" to cents,
+            "status" to "供应","name" to "盖饭")
+        fun load(n:Int,dish:J)=state.accept(Snapshot(version(n),f,J(),obj("items" to listOf(dish)),listOf(dish)))
+        load(8,row(8,1000))
+        state.chosen=row(8,1000)
+        load(9,row(9,1100))
+        assertNull(state.chosen)
+        assertTrue(state.error.contains("¥10 → ¥11"))
+        state.chosen=row(9,1100)
+        load(10,row(10,1100).put("status","售罄"))
+        assertNull(state.chosen)
+        assertTrue(state.error.contains("售罄"))
+    }
+
+    @Test fun offPageChoiceRequiresIndependentEligibilityAndClock(){
+        val state=Bites()
+        val f=MealScope("甲","2026-12-21","午餐")
+        val dish=obj("id" to "off-page","revision" to 4,"priceCents" to 1000,
+            "status" to "供应","expiresAt" to 15)
+        fun load(now:Int,checked:J?)=state.accept(Snapshot(version().put("server_time",now),f,
+            J(),J(),listOf(dish),checked))
+        load(12,null)
+        state.chosen=dish
+        load(13,dish)
+        assertEquals(dish,state.chosen)
+        load(14,null)
+        assertNull(state.chosen)
+        state.chosen=dish
+        load(15,dish)
+        assertNull(state.chosen)
+    }
+
     @Test fun versionIsAnIntegerNotATruncatedNumber(){
         for(key in pins+"schema_version"){
             val value=version()

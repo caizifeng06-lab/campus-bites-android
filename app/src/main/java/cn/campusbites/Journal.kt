@@ -285,6 +285,7 @@ private fun Editor(b:Bites, offer:J?, previous:J?, scroll:ScrollState) {
     val focus = LocalFocusManager.current
     val old = previous ?: J()
     var name by remember { mutableStateOf(old.s("name")) }
+    var pasted by remember { mutableStateOf(false) }
     var price by remember { mutableStateOf(if(old.isNull("priceCents")) "" else old.money().removePrefix("¥")) }
     var day by remember { mutableStateOf(previous?.s("day") ?: b.f.day) }
     var period by remember { mutableStateOf(previous?.s("period") ?: b.f.period) }
@@ -306,7 +307,7 @@ private fun Editor(b:Bites, offer:J?, previous:J?, scroll:ScrollState) {
         data.put("name",name.trim()).put("day",day.trim()).put("period",period)
             .put("location",location.trim()).put("spec",spec.trim()).put("category",category)
             .put("priceCents",cents(price) ?: J.NULL)
-        if(!editing) data.put("source","手填")
+        if(!editing) data.put("source",if(pasted)"粘贴" else "手填")
     } else if (offer!=null) data.put("offer",offer.id()).put("context",context)
     fun preview(continueAvoiding:Boolean) {
         focus.clearFocus()
@@ -338,13 +339,14 @@ private fun Editor(b:Bites, offer:J?, previous:J?, scroll:ScrollState) {
     if(estimate==null) {
         Heading(when { editing -> "编辑记录";manual -> "手填记餐";else -> "确认吃过" })
         if(manual) {
-            JournalInput("菜名",name,enabled) { name=it }
+            JournalInput("菜名",name,enabled) { name=it;if(it.isEmpty())pasted=false }
             Secondary("粘贴菜名",enabled=enabled) {
                 val text=runCatching {
                     device.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip
                         ?.getItemAt(0)?.text?.toString()?.trim()
                 }.getOrNull().orEmpty()
-                if(text.isEmpty()) b.error="剪贴板暂无文字" else name=text
+                if(text.isEmpty()) b.error="剪贴板暂无文字" else if(text.length>100)b.error="菜名最多 100 字"
+                else {name=text;pasted=true;b.error=""}
             }
             JournalInput("日期 · 不确定可留空",day,enabled) { day=it }
             Options(b.cfg.strings("periods"),period,enabled) { period=it }
@@ -406,8 +408,12 @@ private fun Editor(b:Bites, offer:J?, previous:J?, scroll:ScrollState) {
 fun Journal(b:Bites) {
     val filter=remember(b.route){ReportFilter()}
     var date by remember(b.route,b.f.day){mutableStateOf("")}
-    var selected by remember(b.route,b.me.i("revision")) { mutableStateOf("") }
-    var editing by remember(b.route,selected) { mutableStateOf(false) }
+    val initial=remember(b.target){if(b.route==Route.Records)b.target.id else ""}
+    val initialRevision=remember(b.target){b.me.i("revision")}
+    var selected by remember(b.target) { mutableStateOf(initial) }
+    var editing by remember(b.target,selected,b.me.i("revision")) {
+        mutableStateOf(selected.isNotEmpty() && selected==initial && b.me.i("revision")==initialRevision)
+    }
     val row=b.me.rows("meals").firstOrNull{it.id()==selected}
     fun close(){ if(editing) editing=false else selected="" }
     BackHandler(enabled=row!=null && !b.busy){close()}

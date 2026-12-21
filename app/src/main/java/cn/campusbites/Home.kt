@@ -34,6 +34,12 @@ private enum class HomePanel { Results, Filters, Reset }
 
 @Composable
 fun Home(b: Bites) {
+    val saved=b.completed
+    val meal=saved?.lookup(b.me)
+    if(saved!=null && meal!=null){
+        MealResult(b,saved,meal)
+        return
+    }
     var panel by remember(b.rank) { mutableStateOf(HomePanel.Results) }
     val scroll = b.scroll()
     // Preserve the reading position when returning from a detail or cancelled sign-in.
@@ -199,9 +205,12 @@ private fun Featured(b:Bites,item:J,chosen:Boolean,height:androidx.compose.ui.un
         if(chosen){
             Text("本餐已选",style=MaterialTheme.typography.titleMedium)
             Text("尚未记餐，吃过后再确认。",color=Muted,style=MaterialTheme.typography.bodySmall)
-            HomeLink("调整条件",b,Icons.Outlined.Tune,action=adjust)
-            Secondary("卖完了，换一道",Modifier.fillMaxWidth(),!b.busy){b.skip(item)}
-            Primary("确认吃过",Modifier.fillMaxWidth(),!b.busy){b.go(Route.Eat,item)}
+            Primary("吃过了，记一餐",Modifier.fillMaxWidth(),!b.busy && b.uncertain==null){b.recordNow(item)}
+            ChoiceGroup{
+                HomeLink("记餐并反馈",b){b.go(Route.Eat,item)}
+                HomeLink("卖完了，换一道",b){b.skip(item)}
+                HomeLink("调整条件",b,Icons.Outlined.Tune,action=adjust)
+            }
         }else{
             if(replacement!=null)
                 Text(replacement,color=Jade,style=MaterialTheme.typography.titleSmall)

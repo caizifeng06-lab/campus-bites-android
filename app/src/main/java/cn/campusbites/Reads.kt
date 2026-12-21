@@ -1,6 +1,6 @@
 package cn.campusbites
 
-data class Snapshot(val cfg:J, val scope:MealScope, val me:J, val rank:J, val menu:List<J>)
+data class Snapshot(val cfg:J, val scope:MealScope, val me:J, val rank:J, val menu:List<J>, val checkedChoice:J?=null)
 
 private fun publicRead(path:String):J = try { CloudApi.call(path) }
 catch(e:CloudError){ if(e.status==401)throw CloudError(0,"anonymous") else throw e }
@@ -100,18 +100,27 @@ fun readRank(cfg:J,f:MealScope,session:String?,choice:J?=null):J{
     return p
 }
 fun readMe(session:String):J=CloudApi.call("/v2/me",null,session).also{
-    require(it.s("uid").isNotBlank() && it.s("user").isNotBlank() && it.getInt("revision")>=0)
+    require(it.s("uid").isNotBlank() && it.s("user").isNotBlank() && it.opt("revision") is Int && it.getInt("revision")>=0)
     require(it.s("role") in listOf("student","maintainer"))
     for(k in listOf("favorites","blocked","history","meals","scopes")) it.getJSONArray(k)
     it.getJSONObject("profile")
 }
 
-fun loadSnapshot(session:String?,want:MealScope,catalog:Boolean,followClock:Boolean=false,identity:J?=null):Snapshot {
+fun loadSnapshot(session:String?,want:MealScope,catalog:Boolean,followClock:Boolean=false,identity:J?=null,deferRank:Boolean=false,selected:J?=null):Snapshot {
     val me=identity?:session?.let(::readMe)?:J()
     val campus=want.campus.ifEmpty{me.o("profile").s("campus")}.ifEmpty{bootstrap("").strings("campuses").first()}
     val cfg=bootstrap(campus)
     val period=if(want.period.isEmpty() || followClock)cfg.s("currentPeriod").ifEmpty{cfg.strings("periods").first()} else want.period
     val f=want.enter(campus,cfg.s("day"),period)
-    val rank=readRank(cfg,f,session)
-    return Snapshot(cfg,f,me,rank,if(catalog)readMenu(cfg,f) else emptyList())
+    val rank=if(deferRank)J() else readRank(cfg,f,session)
+    // A dish picked in Discover need not be in the top three. Verify it separately.
+    val verify=!deferRank && selected!=null && want==f && rank.rows().none{it.id()==selected.id()}
+    val checked=if(verify)try{
+        readRank(cfg,f,session,selected).rows().single()
+    }catch(e:CloudError){
+        if(e.status!=404 && e.status!=409)throw e
+        null
+    }else null
+    val menu=if(catalog || (verify && checked==null))readMenu(cfg,f) else emptyList()
+    return Snapshot(cfg,f,me,rank,menu,checked)
 }

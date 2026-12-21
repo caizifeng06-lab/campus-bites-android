@@ -40,6 +40,12 @@ class MealLayoutTest {
         ui.onNodeWithText("调整条件").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         ui.onNodeWithText("就吃这个").performScrollTo().assertIsDisplayed()
     }
+    @Test fun ordinaryRecordIsVisibleBeforeOptionalFeedback(){
+        start(chosen=true)
+        ui.onNodeWithText("吃过了，记一餐").assertHasClickAction().assertIsDisplayed()
+        ui.onNodeWithText("记餐并反馈").assertHasClickAction()
+        ui.onNodeWithText("预览就餐记录").assertDoesNotExist()
+    }
     @Test fun changeMealWithoutCancellingFirst(){
         start(chosen=true)
         ui.onNodeWithText("调整条件").performScrollTo().performClick()
