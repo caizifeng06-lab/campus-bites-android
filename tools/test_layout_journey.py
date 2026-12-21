@@ -12,6 +12,22 @@ def node(i, text, box, parent=-1, desc="", click=False):
 
 
 class LayoutChecks(unittest.TestCase):
+    def test_failure_location_does_not_export_text_or_stack_paths(self):
+        import a11y_choice as choice
+        hidden="synthetic-sensitive-sample"
+        try:
+            choice.home([{"text":hidden}],["unavailable"])
+        except AssertionError as failure:
+            row=lj.failure_location(failure)
+        else:
+            self.fail("invalid guest home was accepted")
+        self.assertEqual([entry["module"] for entry in row],["a11y_choice"])
+        self.assertEqual(set(row[0]),{"module","line"})
+        self.assertGreater(row[0]["line"],0)
+        self.assertNotIn(hidden,str(row))
+        self.assertNotIn("a11y_choice.py",str(row))
+        self.assertEqual(lj.failure_location(AssertionError(hidden)),[])
+
     def setUp(self):
         self.serial="emulator-5582"
         self.owner="CB050_5582_1234abcd"

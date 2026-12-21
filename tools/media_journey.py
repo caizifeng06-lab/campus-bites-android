@@ -324,6 +324,20 @@ def review(ui,rec,action,report=False):
     rec.shot('result')
 
 
+def consent_visible(nodes,expected):
+    from device_ui import bounds
+    from layout_journey import parents
+    labels=[n for n in nodes if '我确认无私人信息' in n['text'] and '公开展示一年，可撤回' in n['text']]
+    buttons=[n for n in nodes if n['text']=='核对投稿']
+    assert len(labels)==len(buttons)==1, 'missing consent or review button'
+    hit=next((n for n in parents(nodes,labels[0]) if n['clickable']=='true'),None)
+    assert hit and hit['enabled']=='true' and hit['checked']==str(expected).lower()
+    left,top,right,bottom=bounds(hit)
+    assert min(right-left,bottom-top)>=48*PRIMARY.dpi/160-1, 'consent touch area clipped'
+    assert bottom<=bounds(buttons[0])[1], 'consent overlapped by review'
+    return True
+
+
 def submit(ui,rec,api,uploads,report=False):
     count=len(uploads)
     detail(ui,api)
@@ -351,7 +365,11 @@ def submit(ui,rec,api,uploads,report=False):
         assert not any('提交实拍审核？' in n['text'] for n in ui.nodes())
         assert len(uploads)==count
         rec.shot('consent-required')
+        consent_visible(ui.nodes(),False)
         findtap(ui,'我确认无私人信息',False)
+        settled(ui)
+        consent_visible(ui.nodes(),True)
+        rec.shot('consent-checked')
         findtap(ui,'核对投稿')
         ui.wait('提交实拍审核？')
         rec.shot('consent')

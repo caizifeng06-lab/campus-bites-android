@@ -198,7 +198,17 @@ private fun PhotoForm(b:Bites,item:J){
     val body=remember(request,consent){
         photoRequest(request,item,version,now,reason,report,image,author,date,consent)
     }
-    PhotoEditor(if(report)"核对举报" else "核对投稿",!busy && body!=null,!b.busy,{confirm=true},b::back){
+    val agreement:(@Composable ()->Unit)?=if(report)null else {
+        {
+            Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(consent,enabled=!busy && image!=null,
+                role=Role.Checkbox,onValueChange={consent=it}),verticalAlignment=Alignment.CenterVertically){
+                Checkbox(consent,null,enabled=!busy && image!=null)
+                Text("我确认无私人信息，同意将照片与署名交给食间审核，通过后公开展示一年，可撤回。",
+                    Modifier.padding(start=8.dp),style=MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+    PhotoEditor(if(report)"核对举报" else "核对投稿",!busy && body!=null,!b.busy,{confirm=true},b::back,agreement){
         Text(if(report)"举报错图" else "补充实拍",style=MaterialTheme.typography.headlineMedium)
         Text(item.photoTarget(),style=MaterialTheme.typography.titleMedium)
         if(reportable){
@@ -223,14 +233,6 @@ private fun PhotoForm(b:Bites,item:J){
             Caption("请填真实日期，不能晚于 "+stamp(now))
         }
         PhotoInput(reason,if(report)"举报理由" else "来源说明，例如午餐现场拍摄",busy){reason=it}
-        if(!report){
-            Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(consent,enabled=!busy && image!=null,
-                role=Role.Checkbox,onValueChange={consent=it}),verticalAlignment=Alignment.CenterVertically){
-                Checkbox(consent,null,enabled=!busy && image!=null)
-                Text("我确认无私人信息，同意将照片与署名交给食间审核，通过后公开展示一年，可撤回。",
-                    Modifier.padding(start=8.dp),style=MaterialTheme.typography.bodyMedium)
-            }
-        }
     }
     if(confirm && body!=null) AlertDialog(onDismissRequest={confirm=false},
         title={Text(if(report)"提交举报？" else "提交实拍审核？")},
@@ -250,19 +252,29 @@ private fun PhotoForm(b:Bites,item:J){
 
 @Composable
 internal fun PhotoEditor(label:String,ready:Boolean,cancellable:Boolean,review:()->Unit,
-                         cancel:()->Unit,fields:@Composable ColumnScope.()->Unit){
+                         cancel:()->Unit,agreement:(@Composable ()->Unit)?=null,
+                         fields:@Composable ColumnScope.()->Unit){
     BoxWithConstraints(Modifier.fillMaxSize().imePadding()){
         // With very little height left above the keyboard, keep all controls in one scroll.
-        val pinned=maxHeight>=240.dp
+        // The text authorizing publication and the submit action share one surface.
+        // Keep a usable form area above it or let both scroll with the form.
+        val pinned=if(agreement==null) maxHeight>=240.dp else
+            maxHeight>=420.dp && maxWidth>=320.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale<=1.3f
         Column(Modifier.fillMaxSize()){
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp),
                 verticalArrangement=Arrangement.spacedBy(10.dp)){
                 fields()
-                if(!pinned)Primary(label,Modifier.fillMaxWidth(),ready,review)
+                if(!pinned){
+                    agreement?.invoke()
+                    Primary(label,Modifier.fillMaxWidth(),ready,review)
+                }
                 TextButton(cancel,enabled=cancellable){Text("取消并返回")}
                 Caption("可在「我的」查看进度。网络中断时先核对进度，再重试同一申请。")
             }
-            if(pinned)Primary(label,Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=8.dp),ready,review)
+            if(pinned){
+                if(agreement!=null)Box(Modifier.fillMaxWidth().padding(horizontal=18.dp)){agreement()}
+                Primary(label,Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=8.dp),ready,review)
+            }
         }
     }
 }

@@ -12,6 +12,20 @@ import media_journey as m
 
 
 class MediaJourneyTests(unittest.TestCase):
+    def test_consent_cannot_be_clipped_hidden_or_prechecked(self):
+        label="我确认无私人信息，同意将照片与署名交给食间审核，通过后公开展示一年，可撤回。"
+        checkbox=dict(index=0,parent=-1,text=label,clickable='true',enabled='true',
+                      checked='false',bounds='[63,2415][1377,2632]')
+        review=dict(index=1,parent=-1,text='核对投稿',bounds='[607,2695][831,2770]')
+        self.assertTrue(m.consent_visible([checkbox,review],False))
+        for change in (dict(bounds='[63,2590][1377,2632]'),dict(checked='true'),dict(enabled='false'),
+                       dict(bounds='[63,2590][1377,2815]'),dict(text=label[:14])):
+            with self.assertRaises(AssertionError):
+                m.consent_visible([{**checkbox,**change},review],False)
+        with self.assertRaises(AssertionError):
+            m.consent_visible([checkbox,checkbox,review],False)
+        self.assertTrue(m.consent_visible([{**checkbox,'checked':'true'},review],True))
+
     def test_held_read_cannot_refresh_the_screen_or_leak_the_old_asset(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Event

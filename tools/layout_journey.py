@@ -269,6 +269,18 @@ def selected_header(ui,screen):
     return expected
 
 
+def failure_location(exc):
+    """Keep only trusted source coordinates. Never persist the message, locals or file paths."""
+    trace=exc.__traceback__
+    result=[]
+    while trace is not None:
+        source=Path(trace.tb_frame.f_code.co_filename)
+        if source.stem in {'layout_journey','a11y_choice','device_ui','client_lab','device_record'}:
+            result.append(dict(module=source.stem,line=trace.tb_lineno))
+        trace=trace.tb_next
+    return result
+
+
 def home(ui,rec,screen,mode,row):
     start=len(requests)
     row['step']='entry'
@@ -417,6 +429,7 @@ def layout(ids,out,expected_avd,*,install=True,screens=SCREENS,include_fixed=Tru
                                 home(ui,rec,screen,mode,row)
                             except (TimeoutError,AssertionError) as exc:
                                 row['findings'].append(type(exc).__name__+' at '+row['step'])
+                                row['failureLocation']=failure_location(exc)
                                 rec.shot('failure')
                             finally:
                                 checkpoint()
