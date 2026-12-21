@@ -24,3 +24,13 @@ US12-02 规格不同与缺价均不出差价。 ../../reviews/development-reason
 开发批次 D09（不计正式轮次）,2026-12-22,关联提交 f414f74,一键记餐与本人回执,US08、US09,"服务 182 项、Android 54 项与 Lint 通过。receipt01 开发包实装 29 张图、10 段录像。 US08-02 粘贴由本人主动触发，和手填区分来源。
 US08-03 已选一次点击，未请求试算或下一餐。
 US09-03 双击入一笔，断流先查原号，过期会话未写。 ../../reviews/development-receipts.md | https://github.com/caizifeng06-lab/campus-bites-android/issues/5 | https://github.com/caizifeng06-lab/campus-bites-android/issues/8 | https://github.com/caizifeng06-lab/campus-bites-android/issues/9 | https://github.com/caizifeng06-lab/campus-bites-android/issues/39",回执版本补丁后仍须多端故障验证，正式轮次未开始。,,,分开选定与记餐。新账单可补反馈、撤销。校验原请求号和读回版本。,按逐项验收表补证并累计复验。
+开发批次 D10（不计正式轮次）,2026-12-22,关联提交 6059b43,主动试算与自愿反馈,US04、US08,"服务 190 项、Android 60 项与 Lint 通过。另跑 RECORD、SUGGEST 和 SWAP 专项。 US04-01 太油可仅记录，主动避雷后不再误报公共变更。
+US04-02 主动试算四次，确认前未改原账。
+US04-03 确认和撤销各写一次，恢复原餐。
+US04-04 三次太油只产生待确认建议，另一账号不变。
+US08-04 同名 7.70 元餐未被旧 10 元回执替代。 ../../reviews/development-feedback.md | https://github.com/caizifeng06-lab/campus-bites-android/issues/4 | https://github.com/caizifeng06-lab/campus-bites-android/issues/8 | https://github.com/caizifeng06-lab/campus-bites-android/issues/55",各包分项核对，仍须同一候选累计复验。,,,普通记餐无需试算。建议独立确认和撤销，已有明确忌口优先。,按逐项验收表补证并累计复验。
+开发批次 D11（不计正式轮次）,2026-12-22,关联提交 7ae03c4,会话恢复与账本核查,US09、US08、US30,"服务 204 项、Android 64 项与 Lint 通过。recovery01 覆盖 12 种会话中断。 US09-01 本人可继续填写 8.75 元晚餐，仍需确认。
+US09-02 切换账号后无上次输入，第二人账本未变。
+US09-03 写后两处过期均查原编号，只有一餐。
+US09-04 原餐变化、删除或销售失效均不自动恢复。
+US30-03 双机撤图后原图与缩略图失效，刷新后无旧请求。 ../../reviews/development-recovery.md | https://github.com/caizifeng06-lab/campus-bites-android/issues/9 | https://github.com/caizifeng06-lab/campus-bites-android/issues/39 | https://github.com/caizifeng06-lab/campus-bites-android/issues/45",分项实装不作正式验收。整库一致回退另需备份记录。,,,重新登录后复核本人、版本、供给与原始回执。旧响应不得复活已删除记录或已撤照片。,按逐项验收表补证并累计复验。

@@ -4,9 +4,45 @@ P0 已记录 0 轮 · P1 已记录 0 轮 · P2 已记录 0 轮
 
 这里记录分支开发进展。已实现、单测通过、真机或模拟器实测和正式验收分别记录。历史 0.5.0 的结果只作对照。各批次所列提交为功能修订，实测包摘要以对应复核记录为准。
 
-[逐项索引与执行命令](trace.md) · [128 项条件](trace.csv) · [课程验收表](../course/forms/逐项验收.csv) · [轮次](../course/forms/分级迭代.csv) · [隔离演示](demo.md) · [接口变更](api.md) · [供给与配料](supply-contract.md) · [推荐重放](rank-replay.md) · [记餐回执](receipt-api.md) · [跨端交接](web-api.md) · [逐项接口验收](web-api.csv) · [课程稿同步](课程稿同步.md)
+[逐项索引与执行命令](trace.md) · [128 项条件](trace.csv) · [课程验收表](../course/forms/逐项验收.csv) · [轮次](../course/forms/分级迭代.csv) · [隔离演示](demo.md) · [接口变更](api.md) · [供给与配料](supply-contract.md) · [推荐重放](rank-replay.md) · [记餐回执](receipt-api.md) · [反馈](feedback-api.md) · [会话恢复](account-recovery.md) · [跨端交接](web-api.md) · [逐项接口验收](web-api.csv) · [课程稿同步](课程稿同步.md)
 
 实地核价与真人部分保留 FIELD_PENDING。暂缓的外部调用保留 DEFERRED_EXTERNAL。生产未发布，管理网页由独立协作者开发。
+
+## D11　会话恢复与账本核查
+
+2026-12-22 · 7ae03c4 · US09、US08、US30 · [#9](https://github.com/caizifeng06-lab/campus-bites-android/issues/9)、[#39](https://github.com/caizifeng06-lab/campus-bites-android/issues/39)、[#45](https://github.com/caizifeng06-lab/campus-bites-android/issues/45)
+
+重新登录后复核本人、版本、供给与原始回执。旧响应不得复活已删除记录或已撤照片。
+
+服务 204 项、Android 64 项与 Lint 通过。recovery01 覆盖 12 种会话中断。
+
+US09-01 本人可继续填写 8.75 元晚餐，仍需确认。
+US09-02 切换账号后无上次输入，第二人账本未变。
+US09-03 写后两处过期均查原编号，只有一餐。
+US09-04 原餐变化、删除或销售失效均不自动恢复。
+US30-03 双机撤图后原图与缩略图失效，刷新后无旧请求。
+
+分项实装不作正式验收。整库一致回退另需备份记录。
+
+[详细记录与证据位置](../../docs/reviews/development-recovery.md)
+
+## D10　主动试算与自愿反馈
+
+2026-12-22 · 6059b43 · US04、US08 · [#4](https://github.com/caizifeng06-lab/campus-bites-android/issues/4)、[#8](https://github.com/caizifeng06-lab/campus-bites-android/issues/8)、[#55](https://github.com/caizifeng06-lab/campus-bites-android/issues/55)
+
+普通记餐无需试算。建议独立确认和撤销，已有明确忌口优先。
+
+服务 190 项、Android 60 项与 Lint 通过。另跑 RECORD、SUGGEST 和 SWAP 专项。
+
+US04-01 太油可仅记录，主动避雷后不再误报公共变更。
+US04-02 主动试算四次，确认前未改原账。
+US04-03 确认和撤销各写一次，恢复原餐。
+US04-04 三次太油只产生待确认建议，另一账号不变。
+US08-04 同名 7.70 元餐未被旧 10 元回执替代。
+
+各包分项核对，仍须同一候选累计复验。
+
+[详细记录与证据位置](../../docs/reviews/development-feedback.md)
 
 ## D09　一键记餐与本人回执
 

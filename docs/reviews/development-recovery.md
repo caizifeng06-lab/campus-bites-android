@@ -8,7 +8,8 @@
 - 设计与实装：1440×3200、560 dpi、字号 1.0。recovery01/screens/recovery-manual-before-manual.png 与 recovery-manual-after-resume.png 对照 8.75 元小份晚餐，分类、日期、地点未丢失。本人重新确认后 recovery-manual-after-saved.png 只出现一餐。APK SHA256 为 f1828af0912aace1ca45f92276fa49340863789329f1539d595cd27d3e07cac1。
 - 图片与演示：手填不展示图片。另在 mealmedia01/tests/meal-media.json 用 5ee9b5e2a7b7 隔离包双机真实投稿合成色卡。注入两次 503，回执原图与列表缩略图分别取回一次。撤回后两地址均 404，旧页 409，注入旧账本后自动重读一次，客户端刷新后旧地址请求为零。原价 1500 分，重登仍一餐。图见 meal-media-reader-receipt.png、meal-media-removed-stale-then-current.png 和 meal-media-restart-unchanged-bill.png。
 - 推荐与反馈：恢复表单保留喜欢、太油与仅记录，自动写入零次。本批不改排序参数。过期供给与已删记录不得自动选中。
-- 留存风险：混合快照防护依赖保留回执，整库一致回退仍需外部备份记录。余下会话失效组合、旧 25 项及正式分级仍需实装。
+- 留存风险：混合快照防护依赖保留回执，整库一致回退仍需外部备份记录。旧 25 项及正式分级仍需实装。
+- 专项补测：recovery01/tests/recovery.json 的 12 种中断完成。手填、编辑、试算和保存四项均需主动确认。取消、换号、改餐、删餐、售罄和到期六项均无自动写入。保存后读快照或查回执返回 401 时，重登查原号，账上仅一餐。所有场景的第二账号均未变。对照 screens 下 recovery-edit-after-resume.png、recovery-trial-after-explicit-preview.png、recovery-switch-after-empty-form.png、recovery-sold-after-invalid.png、recovery-receipt401-after-uncertain.png 和 recovery-receipt401-after-verified.png，失败时保留核对入口，成功后显示 10 元回执。此为开发包专项，未计正式轮次。
 - 工程结论：通过
 - 体验结论：未验证
 - 真人试点：未验证
