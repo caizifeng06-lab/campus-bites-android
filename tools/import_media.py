@@ -12,7 +12,6 @@ import struct
 import subprocess
 import sys
 import time
-import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "server"))
@@ -46,49 +45,65 @@ def dimensions(data):
 
 @cache
 def source():
-    raw = subprocess.check_output(["git", "archive", "--format=zip", PIN, CATALOG, DRAWABLE, CREDITS],
-                                  cwd=ROOT)
+    # Read only migration blobs. git archive also inspects unrelated paths in sparse checkouts.
+    entries = subprocess.check_output(["git","ls-tree","-r","-z",PIN,"--",CATALOG,DRAWABLE,CREDITS],
+                                      cwd=ROOT).split(b"\0")
+    objects = {}
+    for entry in entries:
+        if entry:
+            info,name=entry.split(b"\t",1)
+            objects[name.decode("utf-8")]=info.split()[2]
+    packet = subprocess.check_output(["git","cat-file","--batch"],cwd=ROOT,
+                                     input=b"".join(key+b"\n" for key in objects.values()))
+    data_by_name = {}
+    with io.BytesIO(packet) as stream:
+        for name,key in objects.items():
+            oid,kind,length=stream.readline().split()
+            if oid!=key or kind!=b"blob":
+                raise ValueError("Unexpected migration input")
+            data_by_name[name]=stream.read(int(length))
+            if stream.read(1)!=b"\n":
+                raise ValueError("Incomplete migration blob")
     assets, bindings, blobs = {}, {}, {}
-    with zipfile.ZipFile(io.BytesIO(raw)) as z:
-        catalog = z.read(CATALOG).decode("utf-8")
-        credit_rows = re.findall(r"\(<(https://[^>]+)>\) \| (ref_\w+) \| ([^|]+) \| \[([^\]]+)\]\(<(https://[^>]+)>\)",
-                                 z.read(CREDITS).decode("utf-8"))
-        credits = {key: [author, url, label, terms] for url, key, author, label, terms in credit_rows}
+    catalog = data_by_name[CATALOG].decode("utf-8")
+    credit_rows = re.findall(r"\(<(https://[^>]+)>\) \| (ref_\w+) \| ([^|]+) \| \[([^\]]+)\]\(<(https://[^>]+)>\)",
+                             data_by_name[CREDITS].decode("utf-8"))
+    credits = {key: [author, url, label, terms] for url, key, author, label, terms in credit_rows}
 
-        def blob(path):
-            data = z.read(DRAWABLE + path)
-            digest = hashlib.sha256(data).hexdigest()
-            blobs[digest] = (*dimensions(data), data)
-            return digest
+    def blob(path):
+        data = data_by_name[DRAWABLE + path]
+        digest = hashlib.sha256(data).hexdigest()
+        blobs[digest] = (*dimensions(data), data)
+        return digest
 
-        for key, record in re.findall(r"val (ref_\w+)=Visual.Reference\(Credit\(R.drawable.\1, (.+)\)\)", catalog):
-            metadata = json.loads("[" + record + "]")
-            if key in assets or credits.get(key) != metadata:
-                raise ValueError("Photo credit mismatch: " + key)
-            author, url, label, terms = metadata
-            item = dict(kind="同款参考", author=author, source=url, license=label, terms=terms)
-            if not media.licensed(item):
-                raise ValueError("Unrecognized license: " + key)
-            assets[key] = (blob(key + ".jpg"), "同款参考", *metadata, "approved")
-        if len(assets) != 90 or len(blobs) != 90 or len(credit_rows) != 90:
-            raise ValueError("Expected 90 distinct reference photos and credits")
+    for key, record in re.findall(r"val (ref_\w+)=Visual.Reference\(Credit\(R.drawable.\1, (.+)\)\)", catalog):
+        metadata = json.loads("[" + record + "]")
+        if key in assets or credits.get(key) != metadata:
+            raise ValueError("Photo credit mismatch: " + key)
+        author, url, label, terms = metadata
+        item = dict(kind="同款参考", author=author, source=url, license=label, terms=terms)
+        if not media.licensed(item):
+            raise ValueError("Unrecognized license: " + key)
+        assets[key] = (blob(key + ".jpg"), "同款参考", *metadata, "approved")
+    if len(assets) != 90 or len(blobs) != 90 or len(credit_rows) != 90:
+        raise ValueError("Expected 90 distinct reference photos and credits")
 
-        for fields, target in re.findall(r"put\(PhotoKey\((.+)\), (.+)\)", catalog):
-            key = tuple(json.loads("[" + fields + "]"))
-            if key in bindings or len(key) != len(FIELDS):
-                raise ValueError("Duplicate or invalid media key")
-            illustration = re.fullmatch(r"Visual\.Illustration\((\d+)\)", target)
-            if illustration:
-                tile = int(illustration[1])
-                if not 0 <= tile <= 33:
-                    raise ValueError("Unknown tile")
-                sheet = "food_extra.png" if tile >= 18 else ("food_more.png" if tile >= 9 else "food_sheet.png")
-                target = f"illustration_{tile}"
-                # Preserve the historical sheet and exact tile number privately, never serve the sheet.
-                url = f"git:{PIN}:{DRAWABLE}{sheet}#tile={tile}"
-                if target not in assets:
-                    assets[target] = (blob(sheet), "AI 示意", "未核实", url, "未核实", "", "quarantine")
-            bindings[key] = target
+    for fields, target in re.findall(r"put\(PhotoKey\((.+)\), (.+)\)", catalog):
+        key = tuple(json.loads("[" + fields + "]"))
+        if key in bindings or len(key) != len(FIELDS):
+            raise ValueError("Duplicate or invalid media key")
+        illustration = re.fullmatch(r"Visual\.Illustration\((\d+)\)", target)
+        if illustration:
+            tile = int(illustration[1])
+            if not 0 <= tile <= 33:
+                raise ValueError("Unknown tile")
+            sheet = "food_extra.png" if tile >= 18 else ("food_more.png" if tile >= 9 else "food_sheet.png")
+            target = f"illustration_{tile}"
+            # Preserve the historical sheet and exact tile number privately, never serve the sheet.
+            url = f"git:{PIN}:{DRAWABLE}{sheet}#tile={tile}"
+            if target not in assets:
+                assets[target] = (blob(sheet), "AI 示意", "未核实", url, "未核实", "", "quarantine")
+        bindings[key] = target
     if set(bindings.values()) != set(assets):
         raise ValueError("Dangling photo bindings")
     return assets, bindings, blobs
