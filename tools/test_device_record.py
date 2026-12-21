@@ -46,6 +46,17 @@ class ScreenTests(unittest.TestCase):
         with self.assertRaises(lab.Blocked):
             dr.content_rect('missing insets',1080,2400)
 
+    def test_api35_keyboard_visible_frame_precedes_visible_flag(self):
+        display = """
+  InsetsSource id=d type=statusBars frame=[0,0][780,48] visible=true
+  InsetsSource id=f type=navigationBars frame=[0,1592][780,1688] visible=true
+  InsetsSource id=3 type=ime frame=[0,1108][780,1688] visibleFrame=[0,1108][780,1688] visible=true flags="""
+        self.assertEqual(dr.content_rect(display,780,1688),[0,48,780,1108])
+        hidden=display.replace('visible=true flags=', 'visible=false flags=')
+        self.assertEqual(dr.content_rect(hidden,780,1688),[0,48,780,1592])
+        split=display.replace('visibleFrame=[0,1108]', 'visibleFrame=[0,1090]')
+        self.assertEqual(dr.content_rect(split,780,1688),[0,48,780,1090])
+
     def test_effective_config(self):
         with patch('lab.adb', side_effect=['Physical size: 1440x3200\nOverride size: 1080x2400',
                                            'Physical density: 560\nOverride density: 480','1.3']):

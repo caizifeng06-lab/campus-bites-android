@@ -194,7 +194,10 @@ private fun ConfirmMark(b:Bites){
         Text(listOf(item.money(),item.s("spec"),item.s("status")).filter(String::isNotBlank).joinToString(" · "),color=Jade)
         Text(if(favorite)"收藏只改变个人列表与推荐排序，不会增加就餐次数。" else
             if(enable)"以后推荐时会跳过这道菜。可在“我的”里解除。" else "解除后，仍会按本人的预算与忌口筛选。",color=Muted)
-        Primary("确认"+(if(enable)"" else "取消")+b.route.title,Modifier.fillMaxWidth(),!b.busy){b.mark(item,favorite,enable)}
-        Secondary("取消",Modifier.fillMaxWidth(),!b.busy){b.back()}
+        val pending=b.uncertain!=null
+        Primary("确认"+(if(enable)"" else "取消")+b.route.title,Modifier.fillMaxWidth(),!b.busy && !pending){
+            b.mark(item,favorite,enable)
+        }
+        Secondary(if(pending)"返回" else "取消",Modifier.fillMaxWidth(),!b.busy){b.back()}
     }
 }

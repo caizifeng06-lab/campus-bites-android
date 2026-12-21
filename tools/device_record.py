@@ -34,14 +34,22 @@ from verify import ROOT, environment
 def content_rect(display,width,height):
     """Unobscured area [left, top, right, bottom] in portrait display pixels."""
     bars = re.findall(r'InsetsSource .*?type=(statusBars|navigationBars|ime) '
-                      r'frame=\[(-?\d+),(-?\d+)]\[(-?\d+),(-?\d+)] visible=(true|false)',display)
+                      r'frame=\[(-?\d+),(-?\d+)]\[(-?\d+),(-?\d+)] '
+                      r'(?:visibleFrame=\[(-?\d+),(-?\d+)]\[(-?\d+),(-?\d+)] )?'
+                      r'visible=(true|false)',display)
     if not {'statusBars','navigationBars'} <= {item[0] for item in bars}:
         raise Blocked('missing system bar evidence')
     top, bottom = 0, height
-    for kind,x,y,right,edge,shown in bars:
+    for kind,x,y,right,edge,vx,vy,vr,ve,shown in bars:
         if shown == 'true':
             if int(x)>0 or int(right)<width:
                 raise Blocked('expected portrait insets')
+            # Android 15 may report visibleFrame before the visibility flag. Keep
+            # the stricter boundary if the rendered and layout frames differ.
+            if vx and int(vr)>int(vx) and int(ve)>int(vy):
+                if int(vx)>0 or int(vr)<width:
+                    raise Blocked('expected full-width visible insets')
+                y,edge = min(int(y),int(vy)),max(int(edge),int(ve))
             if kind=='statusBars':
                 top = max(top,int(edge))
             else:

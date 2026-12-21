@@ -131,7 +131,9 @@ fun AppRoot(b:Bites){
                     .padding(horizontal=18.dp,vertical=10.dp)){
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         if(b.error.isNotBlank())Icon(Icons.Outlined.WarningAmber,null,tint=MaterialTheme.colorScheme.error)
-                        Text(b.error.ifBlank{b.message},Modifier.semantics{liveRegion=LiveRegionMode.Polite},
+                        Text(b.error.ifBlank{
+                            if(b.uncertain!=null)"未确认保存结果，请核对后再操作" else b.message
+                        },Modifier.semantics{liveRegion=LiveRegionMode.Polite},
                             style=MaterialTheme.typography.bodySmall)
                     }
                     val retry=b.uncertain
