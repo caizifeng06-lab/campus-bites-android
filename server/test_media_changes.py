@@ -154,6 +154,8 @@ class MediaChanges(unittest.TestCase):
             media.change(self.c, "editor", self.covered["id"], photo["asset"], media.version(self.c), "错店")
         self.send("other", path+"/withdraw", self.pull, 403)
         done = self.send("author", path+"/withdraw", self.pull)
+        self.assertEqual((done["withdrawal"], done["state"]), (self.pull["reason"], "withdrawn"))
+        self.assertEqual(self.send("author", path)["withdrawal"], self.pull["reason"])
         self.assertEqual(self.send("author", path+"/withdraw", self.pull), done)
         self.assertIsNone(media.lookup(self.c, self.item["id"]))
         self.send("", photo["url"], status=404)

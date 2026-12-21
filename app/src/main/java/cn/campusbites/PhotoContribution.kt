@@ -234,6 +234,10 @@ private fun PhotoForm(b:Bites,item:J){
         },enabled=!busy){Text(if(report)"确认举报" else "确认上传")}})
 }
 
+internal fun J.photoDecisionNote()=if(s("state")=="withdrawn"){
+    s("withdrawal").takeIf{it.isNotBlank()}?.let{"撤回理由 · $it"}?:"已停止展示"
+}else s("explanation")
+
 private fun J.photoState()=when(s("state")){
     "pending"->"待审核"
     "approved"->"已采纳"
@@ -289,7 +293,7 @@ private fun PhotoQueue(b:Bites){
                     val active=detail?.takeIf{it.id()==r.id()}
                     Caption(listOf(if(r.optBoolean("mine"))"我的" else "待我复核",
                         if(r.s("operation")=="submit")"补图" else "举报",r.photoState(),stamp(r.optLong("at"))).joinToString(" · "))
-                    if(r.s("explanation").isNotBlank()) Text(r.s("explanation"))
+                    if(r.photoDecisionNote().isNotBlank()) Text(r.photoDecisionNote())
                     TextButton({
                         detail=null
                         if(active==null)b.fetch(REQUESTS+"/"+r.id()){reply->
@@ -359,6 +363,8 @@ private fun PhotoDecision(b:Bites,row:J,done:(J)->Unit){
     var loading by remember(row,epoch){mutableStateOf(row.s("state")=="pending")}
     val pending=row.s("state")=="pending"
     Text(row.s("reason"),style=MaterialTheme.typography.bodyMedium)
+    if(row.s("state")=="withdrawn" && row.s("explanation").isNotBlank())
+        Caption("撤回前的审核意见 · "+row.s("explanation"))
     if(pending){
         val now=b.cfg.optLong("server_time")
         LaunchedEffect(row,epoch){

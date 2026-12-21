@@ -17,6 +17,17 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[35])
 class PhotoContributionTest {
+    @Test fun withdrawnPhotoShowsCurrentReasonInsteadOfOldApproval(){
+        val row=obj("explanation" to "同意发布","state" to "approved")
+        assertEquals("同意发布",row.photoDecisionNote())
+        row.put("state","withdrawn").put("withdrawal","作者收回授权")
+        assertEquals("撤回理由 · 作者收回授权",row.photoDecisionNote())
+        row.remove("withdrawal")
+        assertFalse(row.photoDecisionNote().contains("同意发布"))
+        row.put("state","rejected").put("explanation","无法核实")
+        assertEquals("无法核实",row.photoDecisionNote())
+    }
+
     private val request=UUID.randomUUID().toString()
     private val item=obj("id" to UUID.randomUUID().toString(),"revision" to 4,"campus" to "甲")
     private val day="2026-12-21"
