@@ -15,7 +15,7 @@ COLUMNS="""编号 级别 故事 Issue 任务 来源 旧约定 方法 路径 参�
 提交号 接口状态 测试命令 测试覆盖 负责端 依赖 Web接入 待接字段与操作 成功 空数据 拒绝 冲突 超时 限流 服务异常
 服务实测 Web模拟 跨端实测 实测证据""".split()
 STAGES={
-    'P0':"""HEALTH LOGIN LOGOUT BOOT CATALOG MENUS OFFER COMPARE DIRECTORY SELECT TRIAL INSPECT MEALS HISTORY
+    'P0':"""HEALTH LOGIN LOGOUT BOOT CATALOG MENUS OFFER COMPARE DIRECTORY SELECT TRIAL INSPECT PREVIEW FEEDBACK MEALS HISTORY
     RECEIPT CHANGES DETAIL PRICE WINDOW SOLD DECIDE MEDIA GAPS SUBMIT REPORT PHOTOS PRIVATE-PHOTO
     PHOTO-REVIEW WITHDRAW""",
     'P1':"""SESSION USERS ACCESS SUMMARY HEAT QUEUE QUEUE-ONE VENUES VENUE-PREVIEW VENUE-CHANGE
@@ -31,7 +31,11 @@ SCENARIOS='成功 空数据 拒绝 冲突 超时 限流 服务异常'.split()
 EXCERPTS={
     'PRICE':('POST','/v1/changes','item.price item.priceCents ingredients.mode'),
     'WITHDRAW':('POST','/v2/media-changes/{id}/withdraw','state withdrawal withdrawn explanation'),
-    'SELECT':('POST','/v2/selection','items.shortReason items.budgetGapCents items.factors requestVersion explanationVersion'),
+    'SELECT':('POST','/v2/selection','items.shortReason items.budgetGapCents items.factors requestVersion explanationVersion '
+              'feedbackSuggestion.action feedbackSuggestion.mealId feedbackSuggestion.sources feedbackSuggestion.threshold '
+              'feedbackSuggestion.config_version feedbackSuggestion.campus effective.lessOilSources effective.avoidedMealSources'),
+    'PREVIEW':('POST','/v2/preview','base before after next message'),
+    'FEEDBACK':('POST','/v2/me/feedback','resource requestId revision replay result.mealId result.action result.rating result.note'),
     'TRIAL':('POST','/v2/selection','trials.addedCount trials.deltaCents suggestion.priceOverCents'),
     'INSPECT':('POST','/v2/selection/inspect','items.matches items.matchReason items.budgetGapCents'),
     'MEALS':('POST','/v2/me/meals','result.id revision replay'),
@@ -51,6 +55,51 @@ def read():
         return list(reader)
 
 
+def version(value):
+    return type(value) is int and value>=0
+
+
+def validate_feedback_example(key,sample):
+    # The table illustrates a *pending* suggestion, a read-only trial and an
+    # explicitly confirmed single-meal change. Other legal replies are in the API guide.
+    if key=='SELECT':
+        suggestion=sample['feedbackSuggestion']
+        effective=sample['effective']
+        require(isinstance(suggestion,dict) and isinstance(effective,dict),'SELECT 建议与有效条件必须是对象')
+        sources=suggestion['sources']
+        require(isinstance(sources,list) and all(isinstance(i,str) and i for i in sources)
+                and len(set(sources))==len(sources) and suggestion['mealId'] in sources
+                and version(suggestion['threshold']) and 2<=suggestion['threshold']<=len(sources)
+                and suggestion['action']=='以后少油' and effective['lessOilSources']==[],
+                'SELECT 须示范不同来源产生待确认建议，不能提前生效')
+        require(version(suggestion['config_version']) and suggestion['config_version']==sample.get('config_version')
+                and version(sample.get('config_version')) and isinstance(suggestion['campus'],str) and suggestion['campus']
+                and suggestion['campus']==sample.get('campus'),'SELECT 建议与当前校区配置不符')
+        avoided=effective['avoidedMealSources']
+        require(isinstance(avoided,list) and all(isinstance(r,dict) and r.get('offer') and r.get('mealId')
+                and r['mealId']!=suggestion['mealId'] for r in avoided),'SELECT 不得覆盖只避开一道的来源')
+    elif key=='PREVIEW':
+        pins=('schema_version','catalog_version','media_version','config_version')
+        scope=('campus','day','period')
+        require(version(sample['base']) and all(version(sample.get(k)) for k in pins)
+                and all(isinstance(sample.get(k),str) and sample[k] for k in scope),
+                'PREVIEW 缺个人版本、餐境或版本')
+        blocks=[sample['before'],sample['after']]
+        if sample['next'] is not None:
+            blocks.append(sample['next'])
+        for block in blocks:
+            require(isinstance(block,dict) and all(version(block.get(k)) for k in pins)
+                    and all(block.get(k)==sample[k] for k in pins+scope),
+                    'PREVIEW 不可混用餐次、校区或版本')
+    elif key=='FEEDBACK':
+        result=sample['result']
+        require(isinstance(result,dict) and sample['resource']=='feedback' and type(sample['replay']) is bool
+                and version(sample['revision']) and sample['revision']>0
+                and isinstance(sample['requestId'],str) and re.fullmatch('[A-Za-z0-9_-]{16,64}',sample['requestId'])
+                and isinstance(result['mealId'],str) and result['mealId'] and result['action']=='以后少油',
+                'FEEDBACK 需本人单餐确认回执示例')
+
+
 def validate_excerpt(row,sample):
     key=row['编号']
     method,path,fields=EXCERPTS[key]
@@ -62,6 +111,13 @@ def validate_excerpt(row,sample):
                 value=value[0]
             require(isinstance(value,dict) and part in value,f'{key} 样例缺少 {field}')
             value=value[part]
+    if key in ('SELECT','FEEDBACK','PREVIEW'):
+        require('US04' in row['故事'].split() and any(url.endswith('/4') for url in row['Issue'].split()),
+                f'{key} 缺 US04 或原反馈 Issue')
+        require('test_feedback_scope.py' in row['测试命令'] and
+                (row['服务实测']!='PASS' or 'feedback-api.md' in row['实测证据']),f'{key} 缺反馈专项或独立证据')
+        require(row['Web接入']=='禁止代理',f'{key} 本人反馈和建议不开放管理代理')
+        validate_feedback_example(key,sample)
     if key=='RECEIPT':
         require('result' not in sample and type(sample['currentRevision']) is int and
                 type(sample['revision']) is int and sample['currentRevision']>sample['revision'],
@@ -105,7 +161,7 @@ def validate(rows):
         if row['测试命令'].startswith('python tools/web_contract_table.py'):
             require(row['测试命令']==f'python tools/web_contract_table.py --id {key}' and
                     row['服务实测']!='PASS',f'{key} 表格核对不得算服务实测')
-        if row['路径']=='/v2/me' or row['路径'].startswith('/v2/me/'):
+        if row['路径'] in ('/v2/me','/v2/preview') or row['路径'].startswith('/v2/me/'):
             require(row['Web接入']=='禁止代理',f'{key} 管理端不得访问私人资源')
         for lane in ('服务实测','Web模拟','跨端实测'):
             require(row[lane] in ('PASS','FAIL','BLOCKED','NOT_RUN'),f'{key} {lane} 不得以外部暂缓跳过本期')
@@ -115,6 +171,9 @@ def validate(rows):
             require(row['服务实测']=='PASS',f'{key} 缺服务证据')
             require(not any(re.search('待测|未测|待验|未验|NOT_RUN|BLOCKED|FAIL',row[s]) for s in SCENARIOS),
                     f'{key} 七类条件仍有未验证项')
+            require(all(re.search('已测|已复测|已通过|实测通过|PASS',row[s])
+                        and not re.search('待联调|待复测|未覆盖|未执行|需复验|未通过',row[s]) for s in SCENARIOS),
+                    f'{key} 七类条件须分别明确实测结论')
             if row['级别']=='P1':
                 require(row['跨端实测']=='PASS',f'{key} 缺真联调证据')
         if row['接口状态']=='待实现':

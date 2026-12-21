@@ -74,6 +74,13 @@ class CloudStateTest {
         assertThrows(CloudError::class.java){accept(version().put("campus","甲").put("config_version",2),9)}
     }
 
+    @Test fun blankProfileUsesTheDefaultCampusPolicy(){
+        val cfg=version().put("campus","甲").put("campuses",A(listOf("甲","乙")))
+        val old=version().put("campus","").put("config_version",8).put("meals",A())
+        assertThrows(CloudError::class.java){checkReceiptMedia(cfg,old)}
+        checkReceiptMedia(cfg,old.put("config_version",9))
+    }
+
     @Test fun versionIsAnIntegerNotATruncatedNumber(){
         for(key in pins+"schema_version"){
             val value=version()

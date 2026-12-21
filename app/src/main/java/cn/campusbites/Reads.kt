@@ -111,9 +111,10 @@ internal fun checkReceiptMedia(cfg:J,me:J){
     if(!me.has("meals"))return
     fun sameVersion(a:Any?,b:Any?)=(a is Int || a is Long) && (b is Int || b is Long) &&
         (a as Number).toLong()==(b as Number).toLong()
+    val home=me.s("campus").ifBlank{cfg.strings("campuses").firstOrNull().orEmpty()}
     if(me.optJSONArray("meals")==null || !sameVersion(me.opt("media_version"),cfg.opt("media_version")) ||
         !sameVersion(me.opt("catalog_version"),cfg.opt("catalog_version")) ||
-        (me.s("campus")==cfg.s("campus") && !sameVersion(me.opt("config_version"),cfg.opt("config_version"))) ||
+        (home==cfg.s("campus") && !sameVersion(me.opt("config_version"),cfg.opt("config_version"))) ||
         me.rows("meals").any{row->
             val offer=row.s("offer")
             if(offer.isBlank()) !row.isNull("media")

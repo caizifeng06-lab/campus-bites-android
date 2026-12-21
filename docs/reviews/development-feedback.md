@@ -19,3 +19,10 @@
 1. f414f74 干净构建运行 choice02。PREF 的 23 处界面与 28 次选择结果完成，含长期避鸡蛋与本餐避花生。SWAP 录像 swap-1-001.mp4 第 33 秒显示主动避雷后误报公共菜品变化。intentional-block-red.log 复现，区分主动避雷后 intentional-block-green.log 通过，仍须重跑设备组。
 2. 使用 tools/late_receipt_journey.py。late01/tests/late-receipts.json、15 张 PNG 分别核对迟到、过旧、已删、售罄、精确到期。原餐 10 元与后加同名 7.70 元独立，旧回执无撤销，删除不复活。旧版个人快照只显示未确认，按原号复查。售罄与精确到期均未写账，原按钮消失。证据为 late-receipt-stale-stale-snapshot.png、late-receipt-deleted-other-row-only.png 及两张 unavailable.png。
 3. 反馈试算拒绝非整数个人版本，trial-base-red.log 留存反例。媒体首轮测试曾把 Kotlin 列表传给 JSONObject.put，导致测试对象并非 JSON 数组，保留原失败且补查数组长度与非法结构。
+
+## D10 追加实装
+
+- feedback01/tests/feedback.json 的 RECORD-01 至 08 跑完，101 次点击、6 次滑动，包含四次主动试算。SUGGEST 第一次在撤销后查找本餐条件中断。最后一帧仍在最近一餐的账单，符合不自动推下一餐的要求。
+- 开发包 5ee9b5e2a7b7344720b152792f8dc958a70eb589ce860049b9aa6fd0f397cc52 运行 feedback02 单项。三次太油只记录，取消零写，确认仅一次，撤销一次，还原原餐和建议，另一个账号不变。24 次点击，见 suggest-decision-undone-receipt.png 和 suggest-restored-pending-again.png。恢复推荐必须主动点继续选餐。
+- 同一开发包的 choice03 单项跑完 SWAP，82 次点击、8 次滑动。核对 swap-1-SWAP-09-blocked.png 顶部准确提示已避雷，未自动选中替代菜。核对 swap-1-SWAP-05-meal-trial.png 和 swap-2-SWAP-05-record-reopen.png，重登仍为 14 元香菇滑鸡饭。分组诊断不能合算成完整轮次。
+- 空校区使用首校区策略。media-default-red.log 复现未建档用户配置检查遗漏，media-default-green.log 的 Android 61 项、Lint 与构建通过。原有图片测试仅调整注解顺序，断言不变。独立设备防误用测试 8 项、反馈工具 4 项和图片账单工具 3 项通过。仍须复验旧版 PAIR、完整套件和双机撤图。

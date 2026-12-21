@@ -22,11 +22,16 @@
 | POST /v2/selection · `e10bec2` | 过滤后空结果附 trials。按预算、地点或清淡逐次只变一项。addedCount 为可新增总数，added 至多三项。原上限 12 元遇 12.01 元菜品，suggestion.priceOverCents 为 1，整元预算升至 13 元时 deltaCents 为 100 | 用户主动接受后重查。试算不放松忌口、不改档案。与本人反馈试算 /v2/preview 分开 |
 | POST /v2/selection/inspect · `e10bec2` | context 传校区、业务日、餐次和三版本，可带本餐筛选。offers 是 1–2 个互异的供给 id 与 revision 对象。按原顺序返回 matches、matchReason 和 budgetGapCents，不分页、不记餐 | 供给失效时差额为 null，超预算时为负。重复 ID 400、游客查昨天 401、供给消失 404、旧修订 409。GET /v2/compare 的 differenceCents 仍表示同规格左价减右价 |
 | POST /v2/me/meals 和 GET /v2/me/requests/{requestId} · `f414f74` | 普通记餐只传 requestId、个人 base、data.offer 与 data.context。主动粘贴新建传 source=粘贴，手填仍传手填，编辑不改来源。当前成功用 result.id 定位餐次 | 断流先查[私密回执](receipt-api.md)。旧回执不返正文，仅本人现存对应记录可附 liveMealId。刷新本人列表核对后再打开，缺定位不可猜测或重复补记 |
+| POST /v2/selection · `6059b43` | 兼容原解释字段。feedbackSuggestion 为 null 或含 action、mealId、sources、threshold、campus、config_version 的待确认建议。effective.lessOilSources 列出生效餐次号，effective.avoidedMealSources 列出 mealId 与 offer 对 | 同一餐重复编辑只算一次。多条少油作用只加一次分。建议不改口味或忌口。游客与无关账户看不到他人的建议和来源 |
+| POST /v2/preview · `6059b43` | 本人主动展开才调用。context 带餐境和三版本，建议带当前个人 base。旧餐传 mealId，省略 action 保留原范围。未记餐传 offer 与 context.revision。before、after 和非空 next 均须与外层同一快照 | 旧餐 next 为 null。未记餐的 keep=false 只去掉下一餐预测中的临时忌口。试算不落账。缺版本 400、会话无效 401、他人餐次 404、版本变化 409，重读后再决定 |
+| GET、POST /v2/me/feedback · `6059b43` | GET 读取本人已有反馈。POST 传 requestId、base 和 data.mealId。采纳时只传目标餐次、action=以后少油 和 confirmSuggestion，带完整 sources、campus 与 config_version。服务在同一事务核对后只改变目标餐作用 | 退回仅记录保留评分与原因，delete=true 清除该餐反馈。/v2/me/undo 指向原请求号。冲突重读，不自动应用旧建议。断流先查本人回执。详见[三种作用范围与撤销](feedback-api.md) |
 
 ## 迁移与隔离核对
 
 旧库升级前核实一致副本，旧删除回执优先，残缺账本返回 503。见 [US32 恢复测试](us32-server.md)。新档案字段在原分项表保存。媒体申请及变体通过增量表安装。只在临时库重演，历史隐私、个人反馈不得直接公开。回退前保留撤权与审核事件，无法核对时关闭相关展示，先在一致副本上复验旧读者。
 
 上述追加沿用现有表与请求路径，新增只读 inspect。旧端缺少配料时效、试算、回执定位或撤回提示时，客户端应重读并保守展示。旧服务不支持粘贴来源时保留草稿，不改成手填。回退前检查已撤图片仍不可访问、历史价格不变、私人记录不经管理代理。
+
+US04 沿用原餐次、反馈、请求回执和撤销记录，无新增表。旧服务缺少建议目标、来源或校区配置时，不显示直接采纳按钮。管理端不得代理私人试算、反馈、推荐来源或回执。[临时库专项](../../server/test_feedback_scope.py)覆盖三种作用、同菜单试算、授权、来源和撤销。超时、限流及服务异常待独立验证，详见[交接表](web-api.md)。
 
 [建档及来源](us06server.md) · [目录、照片与实测](catalog-server.md) · [控制台协作边界](../console/README.md)

@@ -83,6 +83,55 @@ class TableTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             table.validate(self.rows)
 
+    def test_us04_contracts_require_private_boundaries_and_independent_evidence(self):
+        rows={r["编号"]:r for r in self.rows}
+        for key in ("SELECT","PREVIEW","FEEDBACK"):
+            self.assertIn(key,rows)
+            self.assertIn("US04",rows[key]["故事"].split())
+            self.assertIn("test_feedback_scope.py",rows[key]["测试命令"])
+            issue55="https://github.com/caizifeng06-lab/campus-bites-android/issues/55"
+            for field,value in [("Web接入","lab 已放行"),("故事","US02"),("Issue",issue55),
+                                ("测试命令","python -m unittest -v"),("实测证据","服务实测=其他专项")]:
+                revised=deepcopy(self.rows)
+                next(r for r in revised if r["编号"]==key)[field]=value
+                with self.subTest(key=key,field=field),self.assertRaises(ValueError):
+                    table.validate(revised)
+        for key in ("PREVIEW","FEEDBACK"):
+            with self.assertRaises(ValueError):
+                table.validate([r for r in self.rows if r["编号"]!=key])
+        for status in ("待联调","未覆盖","需复验","未执行","稍后确认","仅定义预期"):
+            revised=deepcopy(self.rows)
+            target=next(r for r in revised if r["编号"]=="FEEDBACK")
+            target.update({k:"已测，符合预期" for k in table.SCENARIOS})
+            target.update(接口状态="已验证",限流=status)
+            with self.subTest(status=status),self.assertRaises(ValueError):
+                table.validate(revised)
+
+    def test_us04_samples_cannot_mix_versions_or_apply_an_unconfirmed_action(self):
+        for key,field,value in [
+            ("FEEDBACK","result.mealId",""),("FEEDBACK","resource","meals"),
+            ("FEEDBACK","replay",1),("FEEDBACK","result.action","未确认"),
+            ("PREVIEW","base",True),("PREVIEW","before.day","2027-06-01"),
+            ("PREVIEW","after.media_version",9999),("PREVIEW","next",{}),
+            ("SELECT","feedbackSuggestion.sources",["same","same"]),
+            ("SELECT","feedbackSuggestion.mealId","not-a-source"),
+            ("SELECT","feedbackSuggestion.threshold",True),
+            ("SELECT","feedbackSuggestion.config_version",False),
+            ("SELECT","effective.lessOilSources",["premature"]),
+            ("SELECT","effective.avoidedMealSources",["wrong-format"]),
+        ]:
+            rows=deepcopy(self.rows)
+            row=next(r for r in rows if r["编号"]==key)
+            sample=json.loads(row["返回样例"])
+            target=sample
+            parts=field.split(".")
+            for part in parts[:-1]:
+                target=target[part]
+            target[parts[-1]]=value
+            row["返回样例"]=json.dumps(sample,ensure_ascii=False)
+            with self.subTest(key=key,field=field),self.assertRaises(ValueError):
+                table.validate(rows)
+
 
 if __name__=="__main__":
     unittest.main()

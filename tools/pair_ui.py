@@ -424,6 +424,10 @@ def shared(a,b,db,watch):
     a.wait("已撤回反馈",20)
     start=len(watch.events)
     tap(b,"刷新")
+    find(b,"记录详情")
+    assert "喜欢 · 太油 · 以后少油" not in _visible(b)
+    assert "撤回反馈" not in _visible(b)
+    tap(b,"返回列表")
     find(b,"就餐记录")
     after_retraction=watch.last(start)["ids"]
     assert after_retraction[0]==uid(1)
@@ -434,7 +438,7 @@ def shared(a,b,db,watch):
     updated=_state(db,"studenta")["meals"][0]
     assert updated["id"]==meal["id"] and not any(updated[k] for k in ("action","note","rating"))
     b.shot("b-retracted")
-    tap(a,"番茄滑蛋饭","删除记录","确认删除")
+    tap(a,"返回列表","番茄滑蛋饭","删除记录","确认删除")
     a.wait("已删除记录",20)
     tap(b,"刷新")
     find(b,"还没有符合条件的就餐记录。")
