@@ -3,6 +3,8 @@ package cn.campusbites
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -19,6 +21,7 @@ import java.util.UUID
 @Composable fun Explore(s:AppState) {
     var campus by remember { mutableStateOf(s.filters.campus) }
     var kind by remember {mutableStateOf("校内")}
+    var photosOnly by remember { mutableStateOf(false) }
     var query by remember {mutableStateOf("")}
     var place by remember {mutableStateOf("全部地点")}
     var category by remember {mutableStateOf("全部分类")}
@@ -26,8 +29,9 @@ import java.util.UUID
     var price by remember {mutableStateOf("价格")}
     var chooser by remember {mutableStateOf("")}
     val main = remember(s.menu,campus,kind) {s.menu.filter {it.kind==kind && (it.campus==campus || campus=="全部")}}
-    val data=remember(main,query,place,category,sort,price) {
+    val data=remember(main,query,place,category,sort,price,photosOnly) {
         val rows=main.filter {
+            (!photosOnly || it.visual() is Visual.Reference) &&
             (place=="全部地点"||place==it.place) && (category=="全部分类"||category==it.category) &&
             (price=="价格" || (it.price?:Double.MAX_VALUE)<=price.substringBefore("元").toDouble()) &&
             (it.name+it.place+it.stall+it.category+it.tags.joinToString()).contains(query.trim(),true) &&
@@ -38,7 +42,7 @@ import java.util.UUID
             "资料日期"->rows.sortedByDescending {it.date}
             else-> {
                 val highlights=listOf("牛肉炒河粉","咖喱鸡盖浇饭","烧鸭套餐","葡挞","麻婆豆腐","白切鸡套餐","宫保鸡丁",
-                    "芒果豆花奶冻芋圆","棒棒鸡","香料辣鸡咖喱饭","煎饺","钵钵鸡","杂粮煎饼","杨枝甘露","胡椒猪肚鸡")
+                    "棒棒鸡","杨枝甘露","煎饺","芒果豆花奶冻芋圆","锅包肉","担担面","鳗鱼饭","冰粉","双皮奶","钵钵鸡","胡椒猪肚鸡")
                 rows.groupBy{it.place}.values.flatMap { it.withIndex() }.sortedWith(
                     compareBy<IndexedValue<Offer>> { if(it.value.stall.contains("教师"))2 else if(it.value.name in highlights)0 else 1 }
                         .thenBy{highlights.indexOf(it.value.name)}.thenBy{it.index}).map{it.value}
@@ -54,13 +58,22 @@ import java.util.UUID
             Glyph(Icons.Outlined.Info,"资料说明"){s.modal="资料说明"}
         }
         SmallField(query,"搜索菜品、食堂、窗口或商家"){query=it}
-        Row(horizontalArrangement=Arrangement.spacedBy(22.dp)) {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             for((code,text) in listOf("校内" to "校内食堂","周边" to "周边商家")){
+                if(code=="周边") Space(22)
                 val sel=kind==code
                 Column(Modifier.clickable {kind=code;place="全部地点";sort="综合";query="";category="全部分类";price="价格"}) {
                     Label(text,14,if(sel)Ink else Grey,sel,Modifier.padding(vertical=12.dp,horizontal=5.dp))
                     Box(Modifier.width(68.dp).height(2.dp).background(if(sel) Jade else White))
                 }
+            }
+            Spacer(Modifier.weight(1f))
+            Row(Modifier.clip(R8).toggleable(photosOnly,role=Role.Checkbox) { photosOnly=it }.padding(vertical=10.dp,horizontal=4.dp),
+                verticalAlignment=Alignment.CenterVertically) {
+                Icon(if(photosOnly) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,null,
+                    Modifier.size(16.dp),tint=if(photosOnly) Jade else Grey)
+                Space(4)
+                Label("只看照片",12,if(photosOnly) Jade else Grey,photosOnly)
             }
         }
         HorizontalDivider(color=Line)
@@ -70,7 +83,23 @@ import java.util.UUID
             Chip(price,chosen=price!="价格",arrow=true){chooser="价格"}
             Chip(sort,chosen=sort!="综合",arrow=true){chooser="排序"}
         }
-        Label(if(s.loading)"读取本机目录…" else "${data.size} 条 · ${data.distinctBy{it.place}.size} 处 · 价格与供应待核实 · AI 配图",11,Grey,max=1)
+        val timestamp=remember(s.menuUpdated) {
+            Instant.ofEpochMilli(s.menuUpdated).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
+        }
+        val origin=when {
+            s.menuUpdated==0L -> "内置目录"
+            s.refreshFailed || s.fromCache -> "缓存 $timestamp"
+            else -> "云端 $timestamp"
+        }
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Label(if(s.loading)"读取本机目录…" else "${data.size} 条 · ${data.distinctBy{it.place}.size} 处 · $origin · 供应待核实",11,Grey,modifier=Modifier.weight(1f))
+            if(!s.loading) Label(when {
+                s.refreshing -> "更新中…"
+                s.refreshFailed -> "重试"
+                else -> "刷新"
+            },12,Jade,true,Modifier.clickable(enabled=!s.refreshing){s.refreshMenu()}.padding(6.dp))
+        }
+        if(s.refreshFailed && !s.refreshing) Label("更新失败，继续使用离线目录。请检查网络后重试。",11,Orange)
         s.menu.firstOrNull{it.id==s.comparison}?.let { pinned ->
             Row(verticalAlignment=Alignment.CenterVertically){
                 Label("对比中 · "+pinned.name+"　再选一道查看",12,Jade,modifier=Modifier.weight(1f),max=1)
@@ -80,7 +109,7 @@ import java.util.UUID
         Space(8)
         if(data.isEmpty()&&!s.loading){
             Space(30);Label("没有匹配项，请尝试切换校区或清空条件。",13,Grey)
-            Space(10);Chip("清空条件"){query="";place="全部地点";sort="综合";price="价格";category="全部分类";campus="全部"}
+            Space(10);Chip("清空条件"){query="";place="全部地点";sort="综合";price="价格";category="全部分类";campus="全部";photosOnly=false}
         }
         LazyVerticalGrid(GridCells.Fixed(2),Modifier.weight(1f),state=scroll,
             horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(17.dp),
@@ -154,9 +183,9 @@ import java.util.UUID
         }
         "资料说明" -> {
             val uri=LocalUriHandler.current
-            Label("离线资料包　2026-12-21",14,strong=true)
+            Label("内置资料包　2026-12-21",14,strong=true)
             Space()
-            Label("校内和周边信息来自公开资料。发布日期与现场核实时间分别记录。历史价格仅供参考，供应、营业及是否可送达以当日核实为准。示例菜单用于体验流程。图片为 AI 品类示意，非门店实拍。")
+            Label("校内和周边信息来自公开资料。发布日期与现场核实时间分别记录。历史价格仅供参考，供应、营业及是否可送达以当日核实为准。示例菜单用于体验流程。同款参考来自 Wikimedia Commons，点开菜品可查看作者及许可。AI 示意和同款参考均非门店实拍。“只看照片”会隐藏示意图和无图记录。点击刷新只下载公开菜单，搜索和筛选在本机进行。")
             Space()
             Label("南区二楼部分数据由 ljunnan24-hash 整理，按 CC BY 4.0 许可改编，已调整分类并精简字段。",12,Grey)
             Space()
@@ -172,7 +201,18 @@ import java.util.UUID
             FoodImage(o,Modifier.fillMaxWidth().aspectRatio(2.25f));Space()
             Row { Label(o.name,16,strong=true,modifier=Modifier.weight(1f));Label(money(o.price),15,Orange,true) }
             Space(5);Label(o.campus+" · "+o.location,13)
-            Label(o.category+" · "+o.spec.ifBlank{"规格未注明"}+" · AI 示意图",12,Grey)
+            Label(o.category+" · "+o.spec.ifBlank{"规格未注明"},12,Grey)
+            (o.visual() as? Visual.Reference)?.credit?.let { photo ->
+                fun open(link:String) {
+                    runCatching { uri.openUri(link) }.onFailure { copy(link);s.modal="";s.banner="图片来源地址已复制" }
+                }
+                Label("同款参考 · 非本店实拍",11,Grey)
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Label("摄影　"+photo.author+" ↗",11,Jade,modifier=Modifier.weight(1f)
+                        .clickable { open(photo.source) }.padding(vertical=7.dp))
+                    Label(photo.license+" ↗",11,Jade,modifier=Modifier.clickable { open(photo.terms) }.padding(7.dp))
+                }
+            }
             Space()
             Label(if(o.demo)"教学样例，非真实在售菜单" else if(o.valid(s.day.toString(),s.filters.period))"本餐已核实" else "本餐待核实 · 不作为当前在售推荐",13,Jade,true)
             Label("资料来源　"+o.source+"　"+o.date.ifBlank{"日期不详"},12,Grey)
@@ -181,7 +221,7 @@ import java.util.UUID
                 if(o.kind=="周边")Label("外卖线索　"+o.delivery.ifBlank{"暂无可核实信息"}+"。当前配送请自行确认。",12,Grey)
                 if(o.stall.contains("教师"))Label("教师窗口，学生购买资格待核实。",12,Orange)
                 if(o.source.contains("ljunnan24-hash"))Label("CC BY 4.0 · 已整理字段和分类",11,Grey)
-                if(o.url.startsWith("https://") || o.url.startsWith("http://")) Label("查看公开来源 ↗",13,Jade,true,Modifier.clickable {
+                if(o.url.startsWith("https://") || o.url.startsWith("http://")) Label(if(o.source=="大众点评 · 门店相册") "查看门店相册 ↗" else "查看公开来源 ↗",13,Jade,true,Modifier.clickable {
                     runCatching{uri.openUri(o.url)}.onFailure {copy(o.url);s.modal="";s.banner="来源地址已复制"}
                 }.padding(vertical=9.dp))
             }
@@ -235,10 +275,11 @@ import java.util.UUID
         Space();SmallField(name,"菜品名称"){name=it.take(60)}
     }else {
         Label(old.location+" · "+old.name,14,strong=true)
-        val actions=if(old.status in listOf("窗口关闭","窗口暂停")) windowActions
+        val actions=if(!old.specificWindow) listOf("核实供应","价格变更","暂停供应","重新供应")
+            else if(old.status in listOf("窗口关闭","窗口暂停")) windowActions
             else listOf("核实供应","价格变更","暂停供应","重新供应")+windowActions
         Space();Options(actions,setOf(op)){op=it}
-        if(op in windowActions) Label(if(!old.specificWindow)"窗口未知或不唯一，只影响此条目。" else "本次更新影响同一窗口的所有菜。复业后需逐道确认供应。",12,Orange)
+        if(op in windowActions) Label("本次更新影响同一窗口的所有菜。复业后需逐道确认供应。",12,Orange)
     }
     Section("核实餐次 · ${s.day}");Options(periods,setOf(period)){period=it}
     val active=op!="暂停供应" && op !in windowActions

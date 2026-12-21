@@ -1,6 +1,6 @@
 # 食间项目文档
 
-**当前应用 0.2.0** · 2026 年 12 月 21 日 · [项目首页](../README.md) · [首轮迭代 PDF](course/食间-首轮迭代记录.pdf) · [全部 Issues](https://github.com/caizifeng06-lab/campus-bites-android/issues)
+**当前应用 0.3.0** · [第二轮迭代](第二轮迭代.md) · [图片来源](图片来源.md) · [待补照片](待补照片.csv) · 2026 年 12 月 21 日 · [项目首页](../README.md) · [首轮迭代 PDF](course/食间-首轮迭代记录.pdf) · [全部 Issues](https://github.com/caizifeng06-lab/campus-bites-android/issues)
 
 准备提交课程资料时，先看[填写与提交清单](course/填写与提交清单.md)。接手开发时，从[24 条故事和 96 项验收条件](course/用户故事与验收.md)查编号，再看[当前设计与实现](course/当前设计与实现.md)及[逐项测试证据](course/测试证据.md)。
 
@@ -35,7 +35,7 @@
 |---|---|
 | [选题调研原稿](选题调研原稿.md) · [竞品证据](竞品证据.md) | 原始问题、校园方案、竞品、换口味、识别、分享、合餐、MCP 和跨平台比价的设想及来源 |
 | [产品与技术方案](产品与技术方案.md) · [课程验收与迭代计划](课程验收与迭代.md) | 立项阶段的选型和方案。原 B01 至 B07 为规划编号，现按 US01 至 US24 追踪。测试稿中的 B01 至 B06 是黑盒用例 |
-| [视觉方向](design/iteration-1.png) · [选餐](previews/home.png) · [发现](previews/campus.png) · [周边](previews/nearby.png) · [空结果](previews/empty.png) · [记录前](previews/journal.png) · [记录后](previews/journal-after.png) · [我的](previews/profile.png) | 区分 AI 设计参考和 Robolectric 实际代码渲染。食物图片为品类示意 |
+| [视觉方向](design/iteration-1.png) · [选餐](previews/home.png) · [发现](previews/campus.png) · [周边](previews/nearby.png) · [空结果](previews/empty.png) · [记录前](previews/journal.png) · [记录后](previews/journal-after.png) · [我的](previews/profile.png) | 区分 AI 设计参考和 Robolectric 实际代码渲染。此行保留 0.2.0 首轮截图 |
 | [校内来源](校内数据.md) · [校内 JSON](../app/src/main/assets/szu.json) · [周边来源](周边数据.md) · [周边 JSON](../app/src/main/assets/nearby.json) | 325 条校内记录、220 条周边记录。历史资料和教学样例分离，尚未现场核价 |
 | [Android 模块](../app/src/main/java/cn/campusbites/) · [本地服务](../server/README.md) · [测试源码](../app/src/test/java/cn/campusbites/) | 安装、账号演示、复测及问题定位 |
 

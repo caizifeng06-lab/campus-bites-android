@@ -2,9 +2,9 @@
 
 **[项目文档总目录](docs/README.md)** · [四份课程报告与填写清单](docs/course/填写与提交清单.md) · [24 条故事与 96 项验收条件](docs/course/用户故事与验收.md) · [答辩演示](docs/course/答辩与演示.md)
 
-面向深圳大学粤海、丽湖两校区的 Android 选餐应用。当前版本 **0.2.0**，可离线浏览、设置口味、按条件换菜、比较餐品及记录就餐。学生可以直接使用游客模式，账号和手动备份是可选功能。
+面向深圳大学粤海、丽湖两校区的 Android 选餐应用。当前版本 **0.3.0**，可离线浏览、设置口味、按条件换菜、比较餐品及记录就餐。学生可以直接使用游客模式，账号和手动备份是可选功能。
 
-![食间四个页面的 Android UI 本地渲染](docs/previews/overview.png)
+![食间四个页面的 Android UI 本地渲染](docs/previews/v03/overview.png)
 
 [首轮迭代验收](docs/首轮迭代.md) · [视觉设计参考](docs/design/iteration-1.png) · [试用计划](docs/首轮试用.md) · [本地服务说明](server/README.md)
 
@@ -16,7 +16,7 @@
 4. 点「就吃这个」只选定本餐。实际吃完再点「确认吃过」，可填写短评，预览后保存。试用「以后少油」，在「我的 → 反馈与偏好」可以单独撤回。
 5. 当前分支默认连接[课程 HTTPS 服务](https://api.qianban.cloud/campus-bites/health)，在「我的 → 账号与同步」用独立测试密码注册。仅手动备份，使用虚构资料。原本地账号与云端账号互不相通。需要切回模拟器本地服务时，先运行 [RunServer.cmd](RunServer.cmd)，再用 `gradlew.bat -PcampusLocal=true installDebug` 安装本地调试版。详见[接口和联调说明](server/README.md)。
 
-图片是 AI 生成的品类示意。公开资料附原始出处，价格、营业和配送范围需当日核实。应用无法判断实际配料和交叉接触，请向餐厅确认。没有接入下单、支付或实时库存。
+在「发现」点「刷新」可更新公开目录，断网时可用最近一次完整缓存。勾选「只看照片」可隐藏 AI 示意和缺图项。90 张[同款参考照片](docs/图片来源.md)来自开放图库，详情页可查看作者及许可。门店相册保留原链接。公开资料附原始出处，价格、营业和配送范围需当日核实。应用无法判断实际配料和交叉接触，请向餐厅确认。没有接入下单、支付或实时库存。
 
 ## 开发和复测
 
@@ -31,6 +31,8 @@ python study/analyze.py --self-test
 调试包在 app/build/outputs/apk/debug/app-debug.apk。单元测试报告在 app/build/reports/tests/testDebugUnitTest/index.html，静态检查报告在 app/build/reports/lint-results-debug.html。Robolectric 测试生成的预览在 app/build/previews，示例记录只用于测试。
 
 ## 项目资料
+
+- [0.3.0 图片、联网目录与选餐修复](docs/第二轮迭代.md)记录本轮测试与剩余范围。
 
 - [首轮迭代](docs/首轮迭代.md)列出 10 条 P0 故事、测试结果与未验证项。代码对应 8a51120。
 - [产品与技术方案](docs/产品与技术方案.md)、[竞品证据](docs/竞品证据.md)和[课程验收计划](docs/课程验收与迭代.md)保留立项阶段的判断及规划。

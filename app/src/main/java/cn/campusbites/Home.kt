@@ -15,6 +15,7 @@ import kotlin.math.ceil
     val result=s.ranking
     val top=result.top
     val first=top.firstOrNull()
+    val selected=first!=null && f.chosen.isNotEmpty() && first.item.id==f.chosen
     val scroll=rememberScrollState()
     LaunchedEffect(top.map{it.item.id},f.chosen,f.period,s.day){s.rememberHistory()}
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal=18.dp).padding(top=9.dp,bottom=40.dp)) {
@@ -38,7 +39,7 @@ import kotlin.math.ceil
         }
         Space(10)
         Row(verticalAlignment=Alignment.CenterVertically) {
-            Label(if(f.chosen!="")"本餐选择" else "本餐推荐",15,strong=true)
+            Label(if(selected)"本餐选择" else "本餐推荐",15,strong=true)
             Space(9)
             Label(if(f.demo)"示例菜单" else "核实菜单",11,Jade,modifier=Modifier.clickable{s.modal="选择校区与食堂"}.padding(3.dp))
             Spacer(Modifier.weight(1f))
@@ -69,14 +70,14 @@ import kotlin.math.ceil
             Label(o.location+"　"+first.reasons.joinToString(" · "),12,Grey,max=2)
             Space(13)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                Action(if(f.chosen=="")"卖完了，换一道" else "取消选择",Modifier.weight(1f),false) {
-                    if(f.chosen=="")s.skip(o.id) else s.feature(o.id)
+                Action(if(!selected)"卖完了，换一道" else "取消选择",Modifier.weight(1f),false) {
+                    if(!selected)s.skip(o.id) else s.feature(o.id)
                 }
-                Action(if(f.chosen=="")"就吃这个" else "确认吃过",Modifier.weight(1f)) {
-                    if(f.chosen=="")s.feature(o.id,true) else s.record(o)
+                Action(if(!selected)"就吃这个" else "确认吃过",Modifier.weight(1f)) {
+                    if(!selected)s.feature(o.id,true) else s.confirmMeal(o)
                 }
             }
-            if(f.chosen!="")Label("已选定，吃完后再确认记入个人记录。",12,Grey,modifier=Modifier.padding(top=10.dp))
+            if(selected)Label("已选定，吃完后再确认记入个人记录。",12,Grey,modifier=Modifier.padding(top=10.dp))
             Space(13)
             if(top.size>1) {
                 Section("其他选择")
@@ -125,7 +126,7 @@ import kotlin.math.ceil
             fav.take(2).forEach{DishRow(it){s.detail(it)}}
         }
         Row(verticalAlignment=Alignment.CenterVertically) {
-            Label(if(f.demo)"教学样例 · AI 配图" else "本餐核实 · AI 示意图",11,Grey,modifier=Modifier.weight(1f))
+            Label(if(f.demo)"教学样例" else "本餐核实",11,Grey,modifier=Modifier.weight(1f))
             Label("深大菜单",12,Jade,true,Modifier.clickable{s.tab=1}.padding(10.dp))
             Label("重置本餐",12,Grey,modifier=Modifier.clickable{s.reset()}.padding(vertical=10.dp))
         }
@@ -172,7 +173,7 @@ import kotlin.math.ceil
             Space();Action("应用本餐条件",Modifier.fillMaxWidth()){apply(f.copy(light=light,exclude=avoid))}
         }
         "不重复" -> {
-            Label("只排除你昨天确认吃过的菜，不影响收藏和长期偏好。",13,Grey)
+            Label("只看昨天确认吃过的记录。同名、同类、同规格的菜跨窗口排除。手填只写菜名会排除全部同名菜，也可以写成「菜名（规格）」。",13,Grey)
             Space();Options(listOf("不限","排除昨天"),setOf(if(f.yesterday)"排除昨天" else "不限")) { apply(f.copy(yesterday=it=="排除昨天")) }
         }
     }

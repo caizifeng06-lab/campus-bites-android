@@ -39,6 +39,19 @@ class IterationTest {
         assertFalse(sampleRank(q,person.put(eaten.copy(offer=""))).results.any{it.item.id=="01"})
         assertEquals("01",sampleRank(q,person.copy(history=listOf(History(eaten.day,"午餐",listOf("01"),"01")))).top[0].item.id)
     }
+    @Test fun yesterdayMatchesAcrossWindowsButRespectsSpecifications() {
+        val lunch=first.copy(day=date.minusDays(1).toString())
+        val a=demoMenu.first().copy(spec="大份")
+        val b=a.copy(id="b",stall="另一个窗口",price=11.0)
+        val c=b.copy(id="c",spec="小份")
+        val d=b.copy(id="d",category="甜品")
+        fun remaining(p:Personal)=rank(listOf(a,b,c,d),f.copy(yesterday=true),p,date).results.map{it.item.id}.toSet()
+        assertEquals(setOf("c","d"),remaining(person.put(lunch)))
+        assertEquals(setOf("c"),remaining(person.put(lunch.copy(offer="",name=a.name+"（大份）"))))
+        assertTrue(remaining(person.put(lunch.copy(offer=""))).isEmpty())
+        assertEquals(4,remaining(person.put(lunch.copy(day=date.minusDays(2).toString()))).size)
+        assertEquals(4,remaining(person.put(lunch).copy(meals=emptyList())).size)
+    }
     @Test fun hardRulesBeforePreference() {
         val p=person.copy(profile=Profile(avoids=setOf("花生"),likes=setOf("香辣")),favorites=setOf("03","04"))
         assertEquals(listOf("01","02","05"),sampleRank(f,p).top.map{it.item.id})

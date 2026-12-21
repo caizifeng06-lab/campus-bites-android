@@ -62,7 +62,7 @@ private val shortDay=DateTimeFormatter.ofPattern("M月d日")
             Label(LocalDate.parse(date).format(shortDay)+"　·　${list.size} 餐",12,Grey,
                 modifier=Modifier.fillMaxWidth().clip(R8).background(Tint).padding(horizontal=10.dp,vertical=5.dp))
             for(m in list){
-                val o=s.menu.find{it.id==m.offer}
+                val o=s.menu.find{it.id==m.offer && it.name==m.name}
                 Row(Modifier.fillMaxWidth().clickable {s.record(o,m)}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
                     if(o!=null)FoodImage(o,Modifier.size(68.dp,62.dp),8)
                     else Box(Modifier.size(68.dp,62.dp).background(Mint,R8),Alignment.Center){Icon(Icons.Outlined.Restaurant,null,tint=Jade)}
@@ -222,7 +222,7 @@ private val shortDay=DateTimeFormatter.ofPattern("M月d日")
             Action("回去修改",Modifier.weight(1f),false){confirm=false}
             Action("确认保存",Modifier.weight(1f)){
                 s.update(s.me.put(m),"已保存就餐记录")
-                if(old==null && m.offer==s.filters.chosen) s.reset()
+                if(old==null && m.offer.isNotEmpty() && m.offer==s.filters.chosen) s.reset()
                 s.modal=""
             }
         }

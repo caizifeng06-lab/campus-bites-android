@@ -46,6 +46,53 @@ class DeviceTest {
         click("我的");shot("profile")
     }
 
+    @Test fun photoCoverageAndFallbacks() {
+        val s=ui.runOnIdle { ViewModelProvider(ui.activity)[AppState::class.java] }
+        ui.waitUntil(20000){ !s.loading }
+        val rows=s.menu.filterNot { it.demo }
+        val refs=rows.mapNotNull { (it.visual() as? Visual.Reference)?.credit }
+        Assert.assertEquals(116,refs.size)
+        Assert.assertEquals(90,refs.distinctBy { it.res }.size)
+        Assert.assertEquals(7,rows.count { it.visual() is Visual.Illustration })
+        Assert.assertEquals(422,rows.count { it.visual()==null })
+        Assert.assertTrue(demoMenu.all { it.visual() is Visual.Illustration })
+        val resources=ui.activity.resources
+        for(visual in s.menu.mapNotNull { it.visual() }.distinct()) {
+            Assert.assertNotNull(loadPhoto(resources,visual))
+        }
+        for(ref in refs) {
+            check(ref.source.startsWith("https://commons.wikimedia.org/") && ref.terms.startsWith("https://"))
+            check(ref.author.isNotBlank() && ref.license.isNotBlank())
+        }
+        fun dish(name:String)=rows.first { it.name==name }
+        val egg=dish("煮鸡蛋")
+        check(egg.visual() is Visual.Reference && egg.visual()!=dish("煎蛋").visual())
+        check(egg.copy(price=2.5).visual()==egg.visual())
+        for(item in listOf(egg.copy(place="新店"),egg.copy(stall="新窗口"),egg.copy(spec="双份"),
+            egg.copy(url="",art=3),dish("番茄鸡蛋粿条"),demoMenu.first().copy(name="同名误用"))) {
+            Assert.assertNull(item.visual())
+        }
+        Assert.assertNull(loadPhoto(resources,Visual.Illustration(34)))
+        Assert.assertNull(loadPhoto(resources,Visual.Reference(refs.first().copy(res=0))))
+        click("发现")
+        click("牛肉炒河粉")
+        ui.onNodeWithText("同款参考 · 非本店实拍").assertExists()
+        ui.onNodeWithText("摄影　Andy Li ↗").assertExists()
+        ui.onNodeWithText("CC0 ↗").assertExists()
+        ui.onNodeWithContentDescription("关闭").performClick()
+        ui.onNode(hasSetTextAction()).performTextInput("番茄鸡蛋粿条")
+        ui.onNodeWithText("暂无照片").assertIsDisplayed()
+        shot("missing")
+        click("只看照片")
+        ui.onNodeWithText("暂无照片").assertDoesNotExist()
+        click("清空条件")
+        click("只看照片")
+        ui.onNodeWithText("牛肉炒河粉").assertIsDisplayed()
+        ui.onNodeWithText("AI 示意").assertDoesNotExist()
+        click("周边商家")
+        ui.onNodeWithText("棒棒鸡").assertIsDisplayed()
+    }
+
     @Test fun fourTabOverview() {
         val s=ui.runOnIdle { ViewModelProvider(ui.activity)[AppState::class.java] }
         ui.waitUntil(20000){ !s.loading }

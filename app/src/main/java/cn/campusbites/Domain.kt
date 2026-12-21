@@ -24,15 +24,15 @@ data class Offer(
     val revision:Int=0, val status:String="待核实", val art:Int = -1
 ) {
     val demo get() = kind=="示例"
-    val window get() = "$campus/$place/$stall"
-    val specificWindow get() = stall.isNotBlank() && !ambiguousStall.containsMatchIn(stall)
+    val window get() = listOf(campus.trim(),place.trim(),stall.trim())
+    val specificWindow get() = stall.isNotBlank() && !ambiguousStall.containsMatchIn(stall.trim())
     fun sameWindow(other:Offer) = specificWindow && window==other.window
     val location get() = listOf(place,stall).filter { it.isNotBlank() }.joinToString(" · ")
     fun valid(day:String, meal:String) = if(demo) status=="供应" && (period.isEmpty() || (period==meal && day==checked))
         else status=="供应" && day==checked && period==meal
 }
 
-private val ambiguousStall = Regex("^[一二三四五六0-9]+楼$|、|[0-9][-至~][0-9]|教师窗口|花宝街|广式夜茶")
+private val ambiguousStall = Regex("^[一二三四五六0-9]+楼$|[、,，/]|[一二三四五六七八九十0-9]号?[-至~—和及][一二三四五六七八九十0-9]|教师窗口|花宝街|广式夜茶")
 
 fun decodeMenu(raw:String, kind:String):List<Offer> =
     codec.decodeFromString<List<Offer>>(raw).map { item ->
@@ -87,8 +87,12 @@ fun rank(menu:List<Offer>, f:Filters, p:Personal, day:LocalDate):Ranking {
     val avoid=p.profile.avoids+f.exclude
     val priorDay=day.minusDays(1).toString()
     val latest=p.meals.filter { it.day in day.minusDays(3).toString()..day.toString() }
-    val prior=latest.filter { it.day==priorDay }.map{it.offer}.toSet()
-    val typedYesterday=latest.filter { it.day==priorDay && it.offer=="" }.map { it.name.trim() }.toSet()
+    // A menu ID includes the window and price. The same dish can appear at other windows.
+    fun Offer.dishKey()=Triple(name.trim(),category.trim(),spec.trim())
+    val yesterday=if(f.yesterday) latest.filter { it.day==priorDay } else emptyList()
+    val priorIds=yesterday.map { it.offer }.filter { it.isNotBlank() }.toSet()
+    val priorDishes=menu.filter { it.id in priorIds }.map { it.dishKey() }.toSet()
+    val typedYesterday=yesterday.filter { it.offer.isBlank() }.map { it.name.trim() }.toSet()
     val recent=latest.map{it.offer}.toSet()
     val last=menu.find { it.id==f.skipped.lastOrNull() }
     val errors=mutableMapOf<String,Int>()
@@ -103,7 +107,8 @@ fun rank(menu:List<Offer>, f:Filters, p:Personal, day:LocalDate):Ranking {
             o.id in p.hidden -> "已避雷"
             !o.knownFree.containsAll(avoid) -> "忌口冲突或配料未知"
             f.light && "清淡" !in o.tags -> "不符合清淡要求"
-            f.yesterday && (o.id in prior || o.name in typedYesterday) -> "昨天已吃过"
+            f.yesterday && (o.id in priorIds || o.dishKey() in priorDishes || o.name.trim() in typedYesterday ||
+                (o.spec.isNotBlank() && "${o.name}（${o.spec}）" in typedYesterday)) -> "昨天已吃过"
             o.id in f.seen -> "本轮已看过"
             cents(price)>f.budget*100 -> {
                 if (alternative==null || price<alternative!!.price!!) alternative=o
@@ -150,15 +155,24 @@ data class Change(val item:Offer,val operation:String,val proof:String,val autho
 data class Directory(val changes:List<Change> = emptyList(),val members:Set<String> = emptySet()) {
     fun entries(base:List<Offer>):List<Offer> {
         val items=base.associateBy{it.id}.toMutableMap()
+        val suspended=mutableMapOf<List<String>,String>()
         changes.asReversed().filter{it.result=="已采纳"}.forEach { change ->
             val o=change.item
             if(change.operation in windowActions) {
+                if (o.specificWindow) {
+                    if (change.operation=="窗口复业") suspended.remove(o.window)
+                    else suspended[o.window]=change.operation
+                }
                 items.replaceAll { _,row ->
                     if(row.sameWindow(o) || row.id==o.id) row.copy(
                         status=if(change.operation=="窗口复业")"待核实" else change.operation,
                         checked=o.checked,period=o.period,revision=row.revision+1) else row
                 }
-            } else items[o.id]=o
+            } else {
+                // Old installations may have accepted an insertion during a closure.
+                val status=suspended[o.window]
+                items[o.id]=if(status!=null) o.copy(status=status) else o
+            }
         }
         return items.values.toList()
     }
@@ -167,8 +181,15 @@ data class Directory(val changes:List<Change> = emptyList(),val members:Set<Stri
         val c=changes.first{it.id==id}
         require(c.result=="待审核")
         val old=entries(base).find{it.id==c.item.id}
+        val windowState=changes.firstOrNull {
+            it.result=="已采纳" && it.operation in windowActions && it.item.sameWindow(c.item)
+        }
+        val closed=windowState!=null && windowState.operation!="窗口复业"
+        val staleNewDish=old==null && windowState!=null && c.at<=windowState.reviewed
         val conflict=(old?.revision?:0)!=c.item.revision ||
-            (old?.status in setOf("窗口暂停","窗口关闭") && c.operation !in windowActions)
+            (c.operation in windowActions && (old==null || !old.specificWindow)) ||
+            (old!=null && old.window!=c.item.window) ||
+            (c.operation !in windowActions && (closed || staleNewDish || old?.status in setOf("窗口暂停","窗口关闭")))
         val result=when { !ok -> "已驳回";conflict -> "版本冲突";else -> "已采纳" }
         val updated=c.copy(result=result,reviewer=by,explanation=reason,old=old,
             reviewed=System.currentTimeMillis(),item=c.item.copy(revision=c.item.revision+1))
