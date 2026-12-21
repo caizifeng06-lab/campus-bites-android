@@ -21,7 +21,7 @@ data class Offer(
     val url:String="", val category:String="其他", val delivery:String="",
     val id:String="", val kind:String="校内", val tags:Set<String> = emptySet(),
     val knownFree:Set<String> = emptySet(), val period:String="", val checked:String="",
-    val revision:Int=0, val status:String="待核实", val art:Int = -1
+    val revision:Int=0, val status:String="待核实", val art:Int = -1, val verifiedAt:Long=0L
 ) {
     val demo get() = kind=="示例"
     val window get() = listOf(campus.trim(),place.trim(),stall.trim())

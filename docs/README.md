@@ -1,8 +1,19 @@
 # 食间项目文档
 
-**当前应用 0.3.0** · [第二轮迭代](第二轮迭代.md) · [图片来源](图片来源.md) · [待补照片](待补照片.csv) · 2026 年 12 月 21 日 · [项目首页](../README.md) · [首轮迭代 PDF](course/食间-首轮迭代记录.pdf) · [全部 Issues](https://github.com/caizifeng06-lab/campus-bites-android/issues)
+**当前应用 0.4.0** · [第三轮迭代](第三轮迭代.md) · [第二轮迭代](第二轮迭代.md) · [图片来源](图片来源.md) · [待补照片](待补照片.csv) · 2026 年 12 月 21 日 · [项目首页](../README.md) · [首轮迭代 PDF](course/食间-首轮迭代记录.pdf) · [全部 Issues](https://github.com/caizifeng06-lab/campus-bites-android/issues)
 
 准备提交课程资料时，先看[填写与提交清单](course/填写与提交清单.md)。接手开发时，从[24 条故事和 96 项验收条件](course/用户故事与验收.md)查编号，再看[当前设计与实现](course/当前设计与实现.md)及[逐项测试证据](course/测试证据.md)。
+
+## 本轮交付与上轮补充
+
+[第二轮及第三轮迭代报告 Word](course/食间-第二轮及第三轮迭代报告.docx) · [打印版 PDF](course/食间-第二轮及第三轮迭代报告.pdf)
+
+| 版本 | 设计、实施与复测 | 证据 |
+| --- | --- | --- |
+| 0.3.0 | [图片匹配、公开菜单、撤销与窗口审核](第二轮迭代.md) | [实拍许可](图片来源.md)、[待补表](待补照片.csv)、[发现页](previews/v03/cloud_final.png) |
+| 0.4.0 | [账号与备份](账号与同步.md)、[餐次及报表](餐次与个人报表.md)、[目录与审核](../server/catalog.md) | [安装与测试](第三轮迭代.md)、[口味报表](previews/v04/report.png)、[核实推荐](previews/v04/confirmed.png)、[发布清单](../server/deploy/README.md) |
+
+以下四份课程稿保留首轮基线。最新产品、实现与验证结果按上表查阅。
 
 ## 一　课程交付物
 

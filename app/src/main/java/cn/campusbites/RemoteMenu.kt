@@ -126,7 +126,26 @@ private fun checkPublicRow(o: Offer) {
 }
 
 // A public GET has no session, bearer token or private backup attached.
-private fun getPublicPage(path: String): String {
+// The emulator's HTTP bridge can close early. Retry only complete, read-only requests.
+// Never append data to a partial response or retry an HTTP error returned by the server.
+internal fun retryPublicRead(read:()->String):String {
+    repeat(2) {
+        try {
+            return read()
+        } catch (_:java.net.ProtocolException) {
+            // A fixed-length stream ended before the declared number of bytes.
+        } catch (_:java.io.EOFException) {
+            // A truncated gzip member must be read from the beginning.
+        } catch (_:java.net.SocketException) {
+            // The emulator proxy reset an established stream.
+        }
+    }
+    return read()
+}
+
+internal fun getPublicPage(path:String)=retryPublicRead { readPublicPage(path) }
+
+private fun readPublicPage(path: String): String {
     val connection = URL(BuildConfig.SYNC_BASE + path).openConnection(Proxy.NO_PROXY) as HttpURLConnection
     try {
         connection.connectTimeout = 4000
@@ -134,8 +153,12 @@ private fun getPublicPage(path: String): String {
         connection.instanceFollowRedirects = false
         connection.useCaches = false
         connection.setRequestProperty("Accept", "application/json")
+        connection.setRequestProperty("Accept-Encoding","gzip")
+        if(connection.url.protocol=="http") connection.setRequestProperty("Connection","close")
         check(connection.responseCode == 200)
-        return connection.inputStream.use { input ->
+        val stream=if(connection.contentEncoding.equals("gzip",true))
+            java.util.zip.GZIPInputStream(connection.inputStream) else connection.inputStream
+        return stream.use { input ->
             val bytes = ByteArrayOutputStream()
             val buffer = ByteArray(8192)
             while (true) {

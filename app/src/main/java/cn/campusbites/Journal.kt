@@ -17,12 +17,18 @@ private val shortDay=DateTimeFormatter.ofPattern("M月d日")
 
 @Composable fun Journal(s:AppState) {
     var start by remember(s.day) {mutableStateOf(s.day.with(DayOfWeek.MONDAY))}
-    var selected by remember{ mutableStateOf<LocalDate?>(null) }
+    var selected by remember(s.day){ mutableStateOf<LocalDate?>(null) }
+    var report by remember { mutableStateOf(false) }
+    if(report) {
+        MealReportPage(s, selected) { report=false }
+        return
+    }
     val week=s.me.meals.filter { it.day in start.toString()..start.plusDays(6).toString() }
     val visible=week.filter { selected==null || it.day==selected.toString() }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=18.dp).padding(top=9.dp,bottom=70.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically){
             Label("记录",18,strong=true,modifier=Modifier.weight(1f))
+            Label("口味报表",12,Jade,true,Modifier.clickable { report=true }.padding(8.dp))
             Glyph(Icons.Outlined.History,"推荐历史"){s.modal="推荐历史"}
             Glyph(Icons.Outlined.Add,"新建记录"){s.record(null)}
         }
@@ -109,7 +115,8 @@ private val shortDay=DateTimeFormatter.ofPattern("M月d日")
             }
             Icon(Icons.Outlined.ChevronRight,"账号与同步",tint=Grey)
         }
-        Space(18)
+        AccountSummary(s)
+        Space(14)
         Section("口味档案","编辑"){s.modal="口味档案"}
         Setting("常用食堂",p.place.ifEmpty{"未设置"}){s.modal="口味档案"}
         Setting("常用预算",p.budget?.let{"$it 元"}?:"未设置"){s.modal="口味档案"}
@@ -194,7 +201,7 @@ private val shortDay=DateTimeFormatter.ofPattern("M月d日")
         Action("清空选项",Modifier.weight(1f),false){p=Profile();budget=""}
         Action("保存档案",Modifier.weight(1f),enabled=budget==""||budget.toIntOrNull() in 1..500){
             s.update(s.me.copy(profile=p.copy(budget=budget.toIntOrNull())),"已保存档案")
-            s.reset();s.modal=""
+            s.set(s.filters.forNextDay(p));s.modal=""
         }
     }
 }
@@ -206,6 +213,7 @@ private val shortDay=DateTimeFormatter.ofPattern("M月d日")
     var date by remember {mutableStateOf(m.day)}
     var confirm by remember {mutableStateOf(false)}
     var remove by remember {mutableStateOf(false)}
+    var keepExclusions by remember { mutableStateOf(true) }
     if(remove) {
         Label("删除后将重新计算相关偏好和统计。");Space()
         Action("确认删除",Modifier.fillMaxWidth()) {s.update(s.me.copy(meals=s.me.meals.filterNot{it.id==m.id}),"已删除记录");s.modal=""}
@@ -217,12 +225,41 @@ private val shortDay=DateTimeFormatter.ofPattern("M月d日")
         if(m.comment.isNotBlank()) Label(m.comment,13)
         Space()
         Label("确认实际吃过后，才会进入本人的就餐记录。",12,Grey)
+        val temporary=s.filters.exclude-s.me.profile.avoids
+        if(temporary.isNotEmpty() && s.filters.finishesMeal(m,old,s.day)) {
+            Space()
+            Label("本餐避开"+temporary.joinToString("、")+"，保存后是否继续避开？",12,Ink,true)
+            Space(6)
+            val choices=listOf("继续避开","仅本餐避开")
+            Options(choices,setOf(choices[if(keepExclusions)0 else 1])) {keepExclusions=it==choices[0]}
+        }
+        val preview=mealPreview(s.menu,s.filters,s.me,s.day,m,old,keepExclusions)
+        if(m.action.isNotEmpty() || !old?.action.isNullOrEmpty()) {
+            Space()
+            Label("本餐试算 · 不计跳过、已浏览和选定",12,Grey)
+            Label(preview.trial.description(s.me.profile),12,Grey)
+            Label((preview.before?.item?.name?:"无匹配")+" → "+(preview.after?.item?.name?:"无匹配"),14,Jade,true)
+            val after=preview.after
+            Label(if(after==null)"没有符合全部条件的菜" else
+                (if(preview.before?.item?.id==after.item.id)"首选未变 · " else "新首选 · ")+
+                after.reasons.joinToString("、"),12,Grey)
+        }
+        Space()
+        if(preview.savedFilters!=null) {
+            Label("保存后结束本餐，清空跳过和已选，恢复默认条件",12,Ink,true)
+            Label(preview.savedFilters.description(s.me.profile),12,Grey)
+            val top=preview.savedTop
+            Label(if(top==null)"当前目录下没有匹配项，更新供应后请重新查看。"
+                else "按当前目录预计首选 "+top.item.name+" · "+top.reasons.joinToString("、"),12,Jade)
+        } else {
+            Label("本次记餐保留当前筛选。若原选择不再符合条件，需重新选择。",12,Grey)
+        }
         Space()
         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
             Action("回去修改",Modifier.weight(1f),false){confirm=false}
             Action("确认保存",Modifier.weight(1f)){
+                preview.savedFilters?.let { s.set(it) }
                 s.update(s.me.put(m),"已保存就餐记录")
-                if(old==null && m.offer.isNotEmpty() && m.offer==s.filters.chosen) s.reset()
                 s.modal=""
             }
         }
@@ -243,16 +280,6 @@ private val shortDay=DateTimeFormatter.ofPattern("M月d日")
     Section("这条反馈如何使用？")
     Options(listOfNotNull("仅记录",if(m.offer!="")"只避开这道菜" else null,"以后少油"),setOf(m.action.ifBlank{"仅记录"})){
         m=m.copy(action=if(it=="仅记录")"" else it)
-    }
-    if(m.action!=""||!old?.action.isNullOrEmpty()){
-        val f=s.filters.copy(skipped=emptyList(),preferred="",seen=emptySet(),chosen="")
-        val before=rank(s.menu,f,s.me.put(m.copy(action=old?.action.orEmpty())),s.day).top.firstOrNull()
-        val after=rank(s.menu,f,s.me.put(m),s.day).top.firstOrNull()
-        Space();Label("同一菜单试算 · 不计临时跳过",12,Grey)
-        Label((before?.item?.name?:"无匹配")+" → "+(after?.item?.name?:"无匹配"),14,Jade,true)
-        Label(if(after==null)"没有符合全部条件的菜" else
-            (if(before?.item?.id==after.item.id)"首选未变，仍按已有条件排序 · " else "新首选 · ")+
-            after.reasons.joinToString("、"),12,Grey)
     }
     Space()
     Action("预览就餐记录",Modifier.fillMaxWidth(),enabled=m.name.isNotBlank()&&validDate) {

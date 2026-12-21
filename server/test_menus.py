@@ -1,3 +1,4 @@
+import gzip
 import json
 import unittest
 from urllib.parse import urlencode
@@ -22,6 +23,18 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(second["version"], first["version"])
         self.assertNotEqual(first["items"], second["items"])
         self.assertEqual(self.query("offset=545")["items"], [])
+
+    def test_public_gzip_is_negotiated_and_complete(self):
+        app = server.application(":memory:")
+        for accept, compressed in [("gzip", True), ("br, gzip", True), ("gzip;q=0", False), ("", False)]:
+            env = dict(PATH_INFO="/v1/menus", QUERY_STRING="limit=100", HTTP_ACCEPT_ENCODING=accept)
+            setup_testing_defaults(env)
+            headers = {}
+            payload = b"".join(app(env, lambda status, values: headers.update(values)))
+            self.assertEqual("Content-Encoding" in headers, compressed)
+            self.assertEqual(int(headers["Content-Length"]), len(payload))
+            data = gzip.decompress(payload) if compressed else payload
+            self.assertEqual(len(json.loads(data)["items"]), 100)
 
     def test_filters(self):
         self.assertEqual(self.query(urlencode(dict(kind="周边")))["total"], 220)

@@ -37,7 +37,16 @@ import kotlin.math.ceil
             Chip(if(f.light)"清淡" else "口味",Modifier.weight(.96f),f.light||f.exclude.isNotEmpty()||s.me.profile.avoids.isNotEmpty(),true){s.modal="口味"}
             Chip(if(f.yesterday)"避昨天" else "不重复",Modifier.weight(1.12f),f.yesterday,true){s.modal="不重复"}
         }
-        Space(10)
+        if(f.exclude.isNotEmpty() || s.me.profile.avoids.isNotEmpty()) {
+            val messages=listOfNotNull(
+                s.me.profile.avoids.takeIf { it.isNotEmpty() }?.let { "长期避开"+it.joinToString("、") },
+                (f.exclude-s.me.profile.avoids).takeIf { it.isNotEmpty() }?.let { "本餐避开"+it.joinToString("、") }
+            )
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Label(messages.joinToString(" · "),11,Jade,modifier=Modifier.weight(1f))
+                Label("调整",12,Grey,modifier=Modifier.clickable { s.modal="口味" }.padding(8.dp))
+            }
+        } else Space(10)
         Row(verticalAlignment=Alignment.CenterVertically) {
             Label(if(selected)"本餐选择" else "本餐推荐",15,strong=true)
             Space(9)
@@ -49,6 +58,7 @@ import kotlin.math.ceil
                 Label(if(f.seen.isNotEmpty() && result.results.size<=3)"重新浏览" else "换一批",12,Grey)
             }
         }
+        ServingStatus(s)
         if(f.skipped.isNotEmpty()) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Label("已跳过 "+s.menu.find{ it.id==f.skipped.last() }?.name.orEmpty(),12,Grey,modifier=Modifier.weight(1f))
@@ -68,6 +78,7 @@ import kotlin.math.ceil
             }
             Space(3)
             Label(o.location+"　"+first.reasons.joinToString(" · "),12,Grey,max=2)
+            if(!o.demo && s.published!=null) Label("窗口核实 · "+o.verification(),11,Grey)
             Space(13)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
                 Action(if(!selected)"卖完了，换一道" else "取消选择",Modifier.weight(1f),false) {
@@ -97,7 +108,7 @@ import kotlin.math.ceil
                     }
                 }
                 Space(12);Action(if(!f.demo)"查看公开资料" else "重新选择",Modifier.fillMaxWidth(),false) {
-                    if(!f.demo)s.tab=1 else s.reset()
+                    if(!f.demo)s.tab=1 else s.modal="重置本餐"
                 }
             }
         }
@@ -128,7 +139,7 @@ import kotlin.math.ceil
         Row(verticalAlignment=Alignment.CenterVertically) {
             Label(if(f.demo)"教学样例" else "本餐核实",11,Grey,modifier=Modifier.weight(1f))
             Label("深大菜单",12,Jade,true,Modifier.clickable{s.tab=1}.padding(10.dp))
-            Label("重置本餐",12,Grey,modifier=Modifier.clickable{s.reset()}.padding(vertical=10.dp))
+            Label("重置本餐",12,Grey,modifier=Modifier.clickable{s.modal="重置本餐"}.padding(vertical=10.dp))
         }
     }
 }
@@ -145,13 +156,52 @@ import kotlin.math.ceil
             Space()
             Action("使用教学样例 · 7 道菜",Modifier.fillMaxWidth(),false){apply(f.copy(campus=campus,demo=true,place="",skipped=emptyList()))}
             Space()
-            Action("全部核实菜单",Modifier.fillMaxWidth()){apply(f.copy(campus=campus,demo=false,place="",skipped=emptyList()))}
+            Action("读取云端当餐菜单",Modifier.fillMaxWidth()){
+                apply(f.copy(campus=campus,demo=false,place="",skipped=emptyList()))
+                s.refreshServing()
+            }
+            Space()
+            Action("全部核实菜单",Modifier.fillMaxWidth(),false){
+                s.useLocalServing()
+                apply(f.copy(campus=campus,demo=false,place="",skipped=emptyList()))
+            }
+            Label("按校区和餐次读取。下方可直接按食堂选择，沿用当前数据来源。",11,Grey)
             Space()
             Options(s.menu.filter{!it.demo && it.kind=="校内" && it.campus==campus}.map { it.place }.distinct(),setOf(f.place)) {
                 apply(f.copy(campus=campus,place=it,demo=false,skipped=emptyList()))
             }
         }
-        "餐次" -> Options(periods,setOf(f.period)){apply(f.copy(period=it,skipped=emptyList()))}
+        "餐次" -> {
+            Label("切换后保留下列地点、预算和筛选，清空跳过、已选和已浏览。",12,Grey)
+            Space(6)
+            Label(f.description(s.me.profile),13,Jade,true)
+            Space()
+            Options(periods,setOf(f.period)){
+                if(it==f.period) s.modal="" else apply(f.switchPeriod(it))
+            }
+            Space()
+            Label("跨日恢复档案默认值，保留本餐忌口。",12,Grey)
+            Section("重新设置","重置本餐条件"){s.modal="重置本餐"}
+        }
+        "重置本餐" -> {
+            val defaults=s.me.profile.mealDefaults()
+            Label("重置后使用",12,Grey)
+            Label(defaults.description(s.me.profile),13,Jade,true)
+            Space()
+            Label("临时预算、清淡、排除昨天、跳过和已选将清空，长期忌口始终保留。",12,Grey)
+            val temporary=f.exclude-s.me.profile.avoids
+            if(temporary.isNotEmpty()) {
+                Space()
+                Label("是否保留本餐避开的"+temporary.joinToString("、")+"？",13,Ink,true)
+                Space()
+                Action("保留本餐忌口并重置",Modifier.fillMaxWidth()){apply(f.forNextDay(s.me.profile))}
+                Space(8)
+                Action("移除本餐忌口并重置",Modifier.fillMaxWidth(),false){apply(defaults)}
+            } else {
+                Space()
+                Action("确认重置",Modifier.fillMaxWidth()){apply(defaults)}
+            }
+        }
         "预算" -> {
             var input by remember { mutableStateOf(f.budget.toString()) }
             Options(listOf(10,12,15,18,20,25,30,40).map{"${it}元"},setOf("${input}元")) {

@@ -39,7 +39,7 @@ sftp -o IdentitiesOnly=yes -i "$HOME\.ssh\campus_bites_CZF" CZF@129.204.130.104
 服务器使用 OpenCloudOS 9、Python 3.11、Gunicorn 27.0.1 和系统自带 SQLite。Nginx 的 HTTPS 虚拟主机只新增 /campus-bites/ 路由。campus-zones.conf 位于 http 层，campus-location.conf 由 api.qianban.cloud 的 HTTPS server 引入。通过 Unix 套接字转发，应用没有独立公网 TCP 端口。注册与登录合计每 IP 每分钟 12 次，允许短时突发。普通请求每 IP 每秒 6 次。Nginx 不缓存响应，也不向上游发送 Cookie。
 
 1. 管理员在可信工作副本审查待发布的修改，先运行 `python -m unittest discover -s server -v`。保留上一版程序，涉及变更数据库结构时用 SQLite 的 .backup 做一致性备份，限制备份文件权限。不要把开发区脚本作为 root 执行。
-2. 发布目录为 /opt/campus-bites，保留 venv。将审查通过的 server/server.py、server/wsgi.py 和 app/src/main/assets 下两份 JSON 按原层级放入，所有者 root，文件 0644，目录 0755。数据库独立放在 /var/lib/campus-bites/sync.sqlite3，目录 0700，文件 0600。禁止用开发库覆盖。
+2. 发布目录为 /opt/campus-bites，保留 venv。使用同一次提交中的 `server/server.py`、`server/catalog_store.py`、`server/wsgi.py`、`app/src/main/assets/szu.json` 和 `app/src/main/assets/nearby.json`，按原层级放入。所有者 root，文件 0644，目录 0755。0.4.0 启动时会导入 catalog_store 模块并在事务中初始化目录表，漏传模块会导致启动失败。数据库独立放在 /var/lib/campus-bites/sync.sqlite3，目录 0700，文件 0600。禁止用开发库覆盖。
 3. 只更新业务代码时执行以下命令。改动 systemd 单元才需要 daemon-reload。改动代理配置时先 `nginx -t` 并确认通过，再 `nginx -s reload`。宝塔重建站点配置后也要核对 include 是否保留。
 
 ~~~bash
@@ -47,9 +47,14 @@ systemctl restart campus-bites.service
 systemctl is-active campus-bites.socket campus-bites.service
 curl --fail --unix-socket /run/campus-bites.sock http://localhost/health
 curl --fail https://api.qianban.cloud/campus-bites/health
+curl --fail --silent --show-error -G https://api.qianban.cloud/campus-bites/v1/catalog \
+  --data-urlencode "day=$(TZ=Asia/Shanghai date +%F)" \
+  --data-urlencode "campus=粤海" --data-urlencode "period=午餐" \
+  --output /dev/null --write-out 'catalog HTTP %{http_code}\n'
 journalctl -u campus-bites.service -n 20 --no-pager
 ~~~
 
-4. 发布检查失败时恢复上一版程序并重启。若要停止服务，同时停止 socket 和 service，避免套接字触发重启。移除该路由时仅撤下本项目的 include 和限流配置，保留其他站点的后续改动。
+4. 复核旧版菜单入口继续可用，当餐目录返回 200。用 Android 在「校园维护」检查已授权校区与未授权校区。旧版维护者默认未分配共享审核范围，管理员应逐人核实后再授予对应校区。参见[目录授权、迁移数量与测试结果](../catalog.md)。
+5. 发布检查失败时恢复上一版程序及相应种子并重启。保留新增表及当前用户数据，恢复数据库备份前先核对备份后的用户变更。若要停止服务，同时停止 socket 和 service，避免套接字触发重启。移除该路由时仅撤下本项目的 include 和限流配置，保留其他站点的后续改动。
 
 当前供课程测试，数据没有额外的静态加密或定时异机备份。开放注册不代表已验证学生身份。

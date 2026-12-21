@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import gzip
 import hashlib
 import json
 import os
@@ -17,6 +18,13 @@ from http import HTTPStatus
 from pathlib import Path
 from urllib.parse import parse_qsl
 from wsgiref.simple_server import WSGIRequestHandler, make_server
+
+if __package__:
+    from . import catalog_store
+else:
+    import catalog_store
+
+Problem = catalog_store.Problem
 
 DEFAULT_DB = Path(os.getenv("LOCALAPPDATA", Path.home())) / "CampusBites" / "sync.sqlite3"
 SESSION_SECONDS = 8 * 3600
@@ -41,13 +49,6 @@ CREATE TABLE IF NOT EXISTS receipts (
 """
 
 
-class Problem(Exception):
-    def __init__(self, status, code, **extra):
-        self.status = status
-        self.body = dict(error=code, **extra)
-        super().__init__(code)
-
-
 def connect(path):
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
@@ -60,8 +61,10 @@ def connect(path):
 
 def initialize(path):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    with closing(connect(path)) as conn:
-        conn.executescript(SCHEMA)
+    with closing(connect(path)) as conn, conn:
+        conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + catalog_store.SCHEMA)
+        catalog_store.import_seeds(conn, catalog()[1])
+        return dict(conn.execute("SELECT legacy,offer_id FROM menu_ids"))
 
 
 def credentials(name, password):
@@ -76,12 +79,16 @@ def derive(password, salt):
                           maxmem=64 * 1024 * 1024, dklen=32)
 
 
-def create_user(conn, name, password, role="student"):
+def create_user(conn, name, password, role="student", campus="粤海"):
     credentials(name, password)
+    if role == "maintainer" and campus not in catalog_store.CAMPUSES:
+        raise Problem(400, "bad_campus")
     salt = secrets.token_bytes(16)
     try:
         conn.execute("INSERT INTO users(name,uid,salt,password_hash,role) VALUES(?,?,?,?,?)",
                      (name, secrets.token_hex(16), salt, derive(password, salt), role))
+        if role == "maintainer":
+            conn.execute("INSERT INTO menu_scopes VALUES(?,?)", (name, campus))
     except sqlite3.IntegrityError:
         raise Problem(409, "username_taken") from None
 
@@ -153,7 +160,17 @@ def catalog():
     return version, list(items.values())
 
 
-def menus(query):
+def stable_baseline(bindings, baseline):
+    """Use the same public IDs for discovery and meal confirmation after seed updates."""
+    rows = baseline[1]
+    if all(bindings[r["id"]] == r["id"] for r in rows):
+        return baseline
+    mapped = {bindings[r["id"]]: dict(r, id=bindings[r["id"]]) for r in rows}
+    version = hashlib.sha256(json.dumps(mapped, sort_keys=True).encode()).hexdigest()[:16]
+    return version, list(mapped.values())
+
+
+def menus(query, baseline=None):
     pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=True, max_num_fields=6, errors="strict")
     params = dict(pairs)
     if (len(params) != len(pairs) or set(params) - {"kind", "campus", "place", "q", "offset", "limit"}
@@ -165,7 +182,7 @@ def menus(query):
     if not offset.isdecimal() or not limit.isdecimal() or not 1 <= int(limit) <= 100:
         raise Problem(400, "bad_query")
     offset, limit = int(offset), int(limit)
-    version, rows = catalog()
+    version, rows = baseline or catalog()
     q = params.get("q", "").strip().casefold()
     matches = [r for r in rows if all(r[k] == params[k] for k in ("kind", "campus", "place") if k in params)
                and any(q in r[k].casefold() for k in ("name", "place", "stall", "category"))]
@@ -188,6 +205,8 @@ def route(conn, method, path, auth, body):
                            WHERE digest=? AND expires>?""", (digest, int(time.time()))).fetchone()
     if user is None:
         raise Problem(401, "session_expired")
+    if path == "/v1/changes" or path.startswith("/v1/changes/"):
+        return catalog_store.changes(conn, method, path, user, body)
     if method == "POST" and path == "/v1/logout":
         require_fields(body)
         conn.execute("DELETE FROM sessions WHERE digest=?", (digest,))
@@ -204,8 +223,7 @@ def route(conn, method, path, auth, body):
 
 
 def application(db):
-    initialize(db)
-    catalog()
+    baseline = stable_baseline(initialize(db), catalog())
 
     def handle(env, start_response):
         try:
@@ -216,7 +234,7 @@ def application(db):
             if length and env.get("CONTENT_TYPE", "").split(";")[0].strip().lower() != "application/json":
                 raise Problem(415, "json_required")
             if method == "GET" and path == "/v1/menus":
-                result = menus(env.get("QUERY_STRING", ""))
+                result = menus(env.get("QUERY_STRING", ""), baseline)
             else:
                 body = json.loads(env["wsgi.input"].read(length).decode()) if length else {}
                 with closing(connect(db)) as conn, conn:
@@ -225,7 +243,10 @@ def application(db):
                         result = {"status": "ok"}
                     else:
                         conn.execute("BEGIN" if method == "GET" else "BEGIN IMMEDIATE")
-                        result = route(conn, method, path, env.get("HTTP_AUTHORIZATION", ""), body)
+                        if method == "GET" and path == "/v1/catalog":
+                            result = catalog_store.public(conn, env.get("QUERY_STRING", ""))
+                        else:
+                            result = route(conn, method, path, env.get("HTTP_AUTHORIZATION", ""), body)
             status = 200
         except Problem as err:
             status, result = err.status, err.body
@@ -234,9 +255,16 @@ def application(db):
         except sqlite3.Error:
             status, result = 503, {"error": "storage_unavailable"}
         payload = json.dumps(result, ensure_ascii=False).encode()
-        start_response(f"{status} {HTTPStatus(status).phrase}", [
-            ("Content-Type", "application/json; charset=utf-8"),
-            ("Cache-Control", "no-store"), ("Content-Length", str(len(payload)))])
+        headers = [("Content-Type", "application/json; charset=utf-8"), ("Cache-Control", "no-store")]
+        # Only compress public responses. Android handles negotiated gzip transparently.
+        if method == "GET" and path in ("/v1/catalog", "/v1/menus") and status == 200:
+            headers.append(("Vary", "Accept-Encoding"))
+            encodings = [s.strip().lower() for s in env.get("HTTP_ACCEPT_ENCODING", "").split(",")]
+            if "gzip" in encodings and len(payload) >= 1024:
+                payload = gzip.compress(payload, compresslevel=4, mtime=0)
+                headers.append(("Content-Encoding", "gzip"))
+        headers.append(("Content-Length", str(len(payload))))
+        start_response(f"{status} {HTTPStatus(status).phrase}", headers)
         return [payload]
 
     return handle
@@ -258,7 +286,12 @@ def main():
     cli.add_argument("--db", type=Path, default=DEFAULT_DB)
     commands = cli.add_subparsers(required=True, dest="command")
     commands.add_parser("serve")
-    commands.add_parser("create-maintainer").add_argument("name")
+    create = commands.add_parser("create-maintainer")
+    create.add_argument("name")
+    create.add_argument("--campus", choices=catalog_store.CAMPUSES, default="粤海")
+    grant = commands.add_parser("grant-campus")
+    grant.add_argument("name")
+    grant.add_argument("--campus", choices=catalog_store.CAMPUSES, required=True)
     args = cli.parse_args()
     if args.command == "serve":
         with service(args.db) as httpd:
@@ -267,6 +300,12 @@ def main():
                 httpd.serve_forever()
             except KeyboardInterrupt:
                 pass
+    elif args.command == "grant-campus":
+        initialize(args.db)
+        with closing(connect(args.db)) as conn, conn:
+            if not conn.execute("SELECT 1 FROM users WHERE name=? AND role='maintainer'", (args.name,)).fetchone():
+                cli.error("Existing maintainer required")
+            conn.execute("INSERT OR IGNORE INTO menu_scopes VALUES(?,?)", (args.name, args.campus))
     else:
         password = getpass.getpass("New local development password: ")
         if password != getpass.getpass("Repeat password: "):
@@ -274,7 +313,7 @@ def main():
         initialize(args.db)
         with closing(connect(args.db)) as conn, conn:
             try:
-                create_user(conn, args.name, password, role="maintainer")
+                create_user(conn, args.name, password, role="maintainer", campus=args.campus)
             except Problem as err:
                 cli.error(str(err))
         print("Created maintainer", args.name)

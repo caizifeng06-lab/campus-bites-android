@@ -1,0 +1,201 @@
+"""Exercise the WSGI endpoints with separate identities and temporary SQLite files."""
+import io
+import json
+import tempfile
+import threading
+import unittest
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
+from urllib.parse import urlencode
+from wsgiref.util import setup_testing_defaults
+
+import server
+import catalog_store as store
+
+
+def uid():
+    return str(uuid.uuid4())
+
+
+class ImportTest(unittest.TestCase):
+    def test_idempotent_import_new_source_and_rollback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "original.sqlite3"
+            with closing(server.connect(db)) as c, c:
+                c.executescript(server.SCHEMA)
+                c.execute("""INSERT INTO users(name,uid,salt,password_hash,role,snapshot)
+                             VALUES('saved','uid',X'00',X'00','student','existing')""")
+            server.initialize(db)
+            server.initialize(db)
+            rows = server.catalog()[1]
+            first = rows[0]
+            changed = dict(first, price=11, url="https://example.org/updated", id=uid())
+            revised = [changed] + rows[1:]
+            with closing(server.connect(db)) as c:
+                count = lambda: c.execute("SELECT count(*) FROM menu_offers").fetchone()[0]
+                self.assertEqual(c.execute("SELECT snapshot FROM users").fetchone()[0], "existing")
+                self.assertEqual((count(), store.current(c)), (545, 1))
+                with self.assertRaises(RuntimeError), c:
+                    self.assertEqual(store.import_seeds(c, revised), 2)
+                    raise RuntimeError("simulated rollback")
+                self.assertEqual((count(), store.current(c)), (545, 1))
+                with c:
+                    self.assertEqual(store.import_seeds(c, revised), 2)
+                    self.assertEqual(store.import_seeds(c, revised), 2)
+                self.assertEqual(count(), 545)
+                aliases = c.execute("SELECT legacy FROM menu_ids WHERE offer_id=?", (first["id"],))
+                self.assertEqual({r[0] for r in aliases}, {changed["id"], first["id"]})
+                updated = next(store.select_items(c, first["campus"], store.today(), "午餐", first["id"]))
+                self.assertEqual((updated["price"], updated["url"]), (11, changed["url"]))
+                self.assertEqual(updated["id"], first["id"])
+                bindings = dict(c.execute("SELECT legacy,offer_id FROM menu_ids"))
+                baseline = server.stable_baseline(bindings, ("new", revised))
+                public = server.menus("limit=1", baseline)
+                self.assertEqual(public["total"], 545)
+                self.assertEqual(public["items"][0]["id"], updated["id"])
+
+
+class CatalogTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.db = Path(folder.name) / "campus.sqlite3"
+        self.app = server.application(self.db)
+        self.auth = {}
+        # These tests exercise token lookup. Registration and scrypt are covered in test_sync.
+        with closing(server.connect(self.db)) as c, c:
+            for name, campus in (("student", ""), ("peer", ""), ("manager", "粤海"), ("outside", "丽湖")):
+                token = uid()
+                self.auth[name] = "Bearer " + token
+                c.execute("""INSERT INTO users(name,uid,salt,password_hash,role) VALUES(?,?,X'00',X'00',?)""",
+                          (name, uid(), "maintainer" if campus else "student"))
+                if campus:
+                    c.execute("INSERT INTO menu_scopes VALUES (?,?)", (name, campus))
+                c.execute("INSERT INTO sessions VALUES (?,?,?)",
+                          (server.hashlib.sha256(token.encode()).digest(), name, 9_999_999_999))
+
+    def send(self, path, actor="", body=None, expected=200, query=""):
+        raw = b"" if body is None else json.dumps(body).encode()
+        env = {"REQUEST_METHOD": "GET" if body is None else "POST", "PATH_INFO": "/v1/" + path,
+               "CONTENT_LENGTH": str(len(raw)), "CONTENT_TYPE": "application/json",
+               "wsgi.input": io.BytesIO(raw), "QUERY_STRING": query,
+               "HTTP_AUTHORIZATION": self.auth[actor] if actor else ""}
+        setup_testing_defaults(env)
+        statuses = []
+        obj = json.loads(b"".join(self.app(env, lambda status, headers: statuses.append(int(status[:3])))))
+        self.assertEqual(statuses, [expected], obj.get("error"))
+        return obj
+
+    def page(self, period="午餐", day=None, campus="粤海"):
+        return self.send("catalog", query=urlencode(dict(period=period, day=day or store.today(), campus=campus)))
+
+    def item(self, row, **kwargs):
+        return next(i for i in self.page(**kwargs)["items"] if i["id"] == row["id"])
+
+    def proposal(self, op="新增", item=None, **updates):
+        values = dict(item or dict(id=uid(), name="蔬菜饭", campus="粤海", place="测试食堂", stall="01号",
+                                   price=12, kind="校内", revision=0))
+        values.update(checked=store.today(), period="午餐")
+        values.update(updates)
+        return dict(operation=op, item=values, id=uid(), proof="当日午餐窗口价目牌与配料表")
+
+    def submit(self, proposal, actor="student", expected=200):
+        return self.send("changes", actor, proposal, expected)
+
+    def decide(self, change, actor="manager", ok=True, expected=200):
+        return self.send("changes/" + change["id"] + "/review", actor,
+                         dict(ok=ok, reason="与现场记录核对"), expected)
+
+    def accept(self, *args, **kwargs):
+        result = self.decide(self.submit(self.proposal(*args, **kwargs)))
+        self.assertEqual(result["result"], "已采纳")
+        return result["item"]
+
+    def test_seed_counts_and_strict_validation(self):
+        self.assertEqual(len(self.page()["items"]), 270)
+        self.assertEqual(len(self.page(campus="丽湖")["items"]), 55)
+        self.send("catalog", query="day=today", expected=400)
+        for extra in (dict(price=None), dict(price=2.333), dict(kind="周边"),
+                      dict(knownFree=["随意"]), dict(tags=[{}]), dict(checked="1900-01-01")):
+            self.submit(self.proposal(**extra), expected=409 if "checked" in extra else 400)
+        self.submit(self.proposal("窗口关闭", stall="3-4窗口"), expected=400)
+        self.assertEqual(self.page()["version"], 1)
+
+    def test_authority_idempotency_and_rejection(self):
+        proposal = self.proposal()
+        proposal.update(author="manager", result="已采纳", reviewer="manager")
+        self.submit(proposal, actor="", expected=401)
+        pending = self.submit(proposal)
+        self.assertEqual(pending["author"], "学生")
+        self.assertEqual(pending["result"], "待审核")
+        self.assertEqual(self.submit(proposal), pending)
+        self.submit(dict(proposal, proof="changed"), expected=409)
+        for other in ("outside", "peer"):
+            self.assertEqual(self.send("changes", other)["items"], [])
+            self.send("changes/" + pending["id"], other, expected=404)
+        for other in ("student", "outside"):
+            self.decide(pending, actor=other, expected=403)
+        own = self.submit(self.proposal(), actor="manager")
+        self.decide(own, expected=403)
+        denied = self.decide(pending, ok=False)
+        self.assertEqual(denied["result"], "已驳回")
+        self.assertEqual(self.decide(pending, ok=False), denied)
+        self.decide(pending, expected=409)
+        self.assertEqual(self.send("changes/" + pending["id"], "student"), denied)
+        self.assertEqual(self.page()["version"], 1)
+
+    def test_food_evidence_is_meal_specific_and_not_reused(self):
+        seed = self.page()["items"][0]
+        self.assertEqual(seed["status"], "待核实")
+        request = self.proposal("核实供应", seed, price=13, tags=["清淡"], knownFree=["花生"])
+        pending = self.submit(request)
+        self.assertEqual(self.item(seed), seed)
+        accepted = self.decide(pending)
+        self.assertEqual(accepted["old"], seed)
+        self.assertEqual(self.decide(pending), accepted)
+        lunch = self.item(seed)
+        self.assertEqual(lunch, accepted["item"])
+        self.assertGreater(lunch["verifiedAt"], 0)
+        self.assertEqual(lunch["knownFree"], ["花生"])
+        for other in (self.item(seed, period="晚餐"), self.item(seed, day="2000-01-01")):
+            self.assertEqual((other["status"], other["knownFree"]), ("待核实", []))
+        updated = self.accept("价格变更", lunch, price=14, knownFree=[])
+        self.assertEqual((updated["id"], updated["price"], updated["knownFree"]), (seed["id"], 14, []))
+        paused = self.accept("暂停供应", updated)
+        self.assertEqual((paused["status"], paused["knownFree"]), ("暂停供应", []))
+        self.assertEqual(self.accept("重新供应", paused, price=12)["status"], "供应")
+
+    def test_window_closure_and_stale_new_submission(self):
+        offer = self.accept()
+        second = self.accept(name="汤面")
+        pending = self.submit(self.proposal(name="炒饭"))
+        paused = self.accept("窗口暂停", offer)
+        closed = self.accept("窗口关闭", paused)
+        self.assertEqual(self.item(second)["status"], "窗口关闭")
+        self.assertEqual(self.item(second, period="早餐")["status"], "窗口关闭")
+        failure = self.submit(self.proposal(name="米粉", stall=" ０１号 "), expected=409)
+        self.assertEqual(failure["error"], "window_closed")
+        self.assertEqual(self.accept(place="另一食堂")["status"], "供应")
+        self.assertEqual(self.accept("窗口复业", closed)["status"], "待核实")
+        self.assertEqual(self.item(second)["status"], "待核实")
+        self.assertEqual(self.decide(pending)["result"], "版本冲突")
+        self.assertEqual(self.accept("核实供应", self.item(second), price=8)["status"], "供应")
+
+    def test_concurrent_reviews_commit_only_once(self):
+        offer = self.accept()
+        pending = [self.submit(self.proposal("价格变更", offer, price=p)) for p in (10, 15)]
+        before = self.page()["version"]
+        barrier = threading.Barrier(2)
+
+        def decide(change):
+            barrier.wait(timeout=5)
+            return self.decide(change)
+
+        with ThreadPoolExecutor(2) as workers:
+            results = list(workers.map(decide, pending))
+        self.assertCountEqual([r["result"] for r in results], ["版本冲突", "已采纳"])
+        self.assertEqual(self.page()["version"], before + 1)
+        self.assertEqual(self.item(offer), next(r["item"] for r in results if r["result"] == "已采纳"))
+        self.submit(self.proposal("价格变更", offer, price=9), expected=409)

@@ -9,7 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
-import java.time.LocalDate
+import kotlinx.coroutines.Job
 
 class AppState(application: Application): AndroidViewModel(application), SyncBridge {
     private val local=application.getSharedPreferences("capsule-v2", Context.MODE_PRIVATE)
@@ -17,31 +17,78 @@ class AppState(application: Application): AndroidViewModel(application), SyncBri
         private set
     override var isMaintainer by mutableStateOf(false)
         private set
-    private val key get()="me:"+(currentUser ?: "@guest")
+    private val key get()=accountDataKey(currentUser)
     private fun readPersonal()=local.getString(key,null)?.let { codec.decodeFromString<Personal>(it) } ?: Personal()
     var me by mutableStateOf(readPersonal())
         private set
-    var directory by mutableStateOf(local.getString("directory",null)?.let{ codec.decodeFromString<Directory>(it) } ?: Directory())
+    val hasLegacyDirectory=local.contains("directory")
+    private val directoryKey="directory:"+digestText(BuildConfig.SYNC_BASE)
+    var directory by mutableStateOf(local.getString(directoryKey,null)?.let{ codec.decodeFromString<Directory>(it) } ?: Directory())
         private set
     var base by mutableStateOf(demoMenu)
         private set
-    val menu by derivedStateOf { directory.entries(base) }
+
     var loading by mutableStateOf(true)
     var tab by mutableIntStateOf(0)
     var modal by mutableStateOf("")
     var active by mutableStateOf<Offer?>(null)
     var edit by mutableStateOf<Meal?>(null)
     var comparison by mutableStateOf("")
-    var day by mutableStateOf(LocalDate.now())
+    var day by mutableStateOf(campusDay())
     private var undoHistory=false
     var previous by mutableStateOf<Personal?>(null)
     var banner by mutableStateOf("")
-    private fun defaults():Filters {
-        val profile=me.profile
-        return Filters(campus=profile.campus,place=profile.place,budget=profile.budget?:15,demo=profile.place.isEmpty())
-    }
+    private fun defaults()=me.profile.mealDefaults()
     var filters by mutableStateOf(defaults())
         private set
+    private val servingKey get()=ServingKey(filters.campus,day.toString(),filters.period)
+    private var lastServing by mutableStateOf<Serving?>(null)
+    private var servingRequest:Job?=null
+    var cloudMode by mutableStateOf(false)
+        private set
+    var updatingServing by mutableStateOf(false)
+        private set
+    internal val published get()=lastServing?.takeIf { cloudMode && it.key==servingKey }
+    val menu by derivedStateOf {
+        if(cloudMode) published?.merged(base) ?: base else directory.entries(base)
+    }
+    fun useLocalServing() {
+        servingRequest?.cancel()
+        cloudMode=false
+        lastServing=null
+        updatingServing=false
+        checkChoice()
+    }
+    fun refreshServing() {
+        val key=servingKey
+        servingRequest?.cancel()
+        cloudMode=true
+        updatingServing=true
+        servingRequest=viewModelScope.launch {
+            val snapshot=try {
+                fetchServing(key)
+            } catch(cancelled:kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch(e:Exception) {
+                if(BuildConfig.DEBUG) android.util.Log.w("MealCatalog",
+                    "read: "+e.javaClass.simpleName+" @ "+e.stackTrace.firstOrNull { it.className.startsWith("cn.campusbites") })
+                null
+            }
+            updatingServing=false
+            if(!cloudMode || key!=servingKey) return@launch
+            val previousVersion=published?.version ?: -1L
+            lastServing=snapshot?.takeIf { it.version>=previousVersion }
+            checkChoice()
+        }
+    }
+    private fun applyFilters(next:Filters) {
+        val oldKey=servingKey
+        filters=next
+        if(cloudMode && servingKey!=oldKey) {
+            lastServing=null
+            refreshServing()
+        }
+    }
     val ranking by derivedStateOf { rank(menu,filters,me,day) }
     private val publicMenus=RemoteMenu(application.filesDir)
     var menuUpdated by mutableLongStateOf(0L)
@@ -55,6 +102,7 @@ class AppState(application: Application): AndroidViewModel(application), SyncBri
 
     fun refreshMenu() {
         if(loading || refreshing) return
+        if(cloudMode) refreshServing()
         refreshing=true
         viewModelScope.launch {
             try {
@@ -96,11 +144,21 @@ class AppState(application: Application): AndroidViewModel(application), SyncBri
         if (me.history.firstOrNull()!=row) save(me.copy(history=(listOf(row)+me.history).take(60)),false)
     }
     fun set(f:Filters) {
-        filters=f.copy(chosen="",preferred="",seen=emptySet())
+        applyFilters(f.copy(chosen="",preferred="",seen=emptySet()))
     }
-    fun reset() { filters=defaults() }
+    fun reset() { applyFilters(defaults()) }
     fun refreshDay() {
-        if (day!=LocalDate.now()) {day=LocalDate.now();reset()}
+        if(SyncClient.expireIfNeeded(this)) {
+            modal="账号与同步"
+            banner="登录已过期，本机账号资料已保留"
+        }
+        val today=campusDay()
+        if(day!=today) {
+            day=today
+            lastServing=null
+            filters=filters.forNextDay(me.profile)
+            if(cloudMode) refreshServing()
+        }
     }
     fun skip(id:String) {
         filters=filters.copy(skipped=filters.skipped+id,chosen="",preferred="")
@@ -159,12 +217,11 @@ class AppState(application: Application): AndroidViewModel(application), SyncBri
     fun publish(d:Directory) {
         directory=d
         checkChoice()
-        local.edit().putString("directory",codec.encodeToString(d)).apply()
+        local.edit().putString(directoryKey,codec.encodeToString(d)).apply()
     }
     override fun exportPrivate()=codec.encodeToString(me)
     override fun importPrivate(json:String):Boolean=runCatching {
-        val data=codec.decodeFromString<Personal>(json)
-        require(data.valid() && json.contains("\"version\"") && json.contains("\"profile\""))
+        val data=parsePersonal(json)
         previous=null;save(data,false);reset();true
     }.getOrDefault(false)
     override fun switchAccount(user:String?,maintainer:Boolean) {

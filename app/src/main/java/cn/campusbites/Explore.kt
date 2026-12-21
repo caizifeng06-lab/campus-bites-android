@@ -86,18 +86,22 @@ import java.util.UUID
         val timestamp=remember(s.menuUpdated) {
             Instant.ofEpochMilli(s.menuUpdated).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
         }
+        val serving=s.published?.takeIf { kind=="校内" && (campus==it.campus || campus=="全部") }
         val origin=when {
+            serving!=null -> "${serving.campus}${serving.period} 第${serving.version}版"
             s.menuUpdated==0L -> "内置目录"
             s.refreshFailed || s.fromCache -> "缓存 $timestamp"
             else -> "云端 $timestamp"
         }
+        val checked=data.count { it.valid(s.day.toString(),s.filters.period) }
+        val supply=if(checked>0) "${checked} 道已核实" else "供应待核实"
         Row(verticalAlignment=Alignment.CenterVertically) {
-            Label(if(s.loading)"读取本机目录…" else "${data.size} 条 · ${data.distinctBy{it.place}.size} 处 · $origin · 供应待核实",11,Grey,modifier=Modifier.weight(1f))
+            Label(if(s.loading)"读取本机目录…" else "${data.size} 条 · ${data.distinctBy{it.place}.size} 处 · $origin · $supply",11,Grey,modifier=Modifier.weight(1f))
             if(!s.loading) Label(when {
-                s.refreshing -> "更新中…"
+                s.refreshing || s.updatingServing -> "更新中…"
                 s.refreshFailed -> "重试"
                 else -> "刷新"
-            },12,Jade,true,Modifier.clickable(enabled=!s.refreshing){s.refreshMenu()}.padding(6.dp))
+            },12,Jade,true,Modifier.clickable(enabled=!s.refreshing && !s.updatingServing){s.refreshMenu()}.padding(6.dp))
         }
         if(s.refreshFailed && !s.refreshing) Label("更新失败，继续使用离线目录。请检查网络后重试。",11,Orange)
         s.menu.firstOrNull{it.id==s.comparison}?.let { pinned ->
@@ -173,7 +177,7 @@ import java.util.UUID
                     Space(8);Label(row.campus+" · "+row.location,12)
                     Label(if(row.valid(s.day.toString(),s.filters.period)) "本餐已核实" else "本餐待核实",12,Jade)
                     Label("资料日期 "+row.date.ifBlank{"未知"},11,Grey)
-                    if(row.checked!="") Label("核对于 "+row.checked+" "+row.period,11,Grey)
+                    if(row.checked!="") Label(row.verification(),11,Grey)
                     Space();Action("查看详情",Modifier.fillMaxWidth(),false){s.detail(row)}
                 }
             }
@@ -217,7 +221,7 @@ import java.util.UUID
             Label(if(o.demo)"教学样例，非真实在售菜单" else if(o.valid(s.day.toString(),s.filters.period))"本餐已核实" else "本餐待核实 · 不作为当前在售推荐",13,Jade,true)
             Label("资料来源　"+o.source+"　"+o.date.ifBlank{"日期不详"},12,Grey)
             if(!o.demo) {
-                Label("核实记录　"+if(o.checked.isBlank())"未现场核实，历史价格仅供参考" else "${o.checked} ${o.period} · ${o.status} · 仅当餐有效",12,Grey)
+                Label("核实记录　"+if(o.checked.isBlank())"未现场核实，历史价格仅供参考" else o.verification()+" · 仅当餐有效",12,Grey)
                 if(o.kind=="周边")Label("外卖线索　"+o.delivery.ifBlank{"暂无可核实信息"}+"。当前配送请自行确认。",12,Grey)
                 if(o.stall.contains("教师"))Label("教师窗口，学生购买资格待核实。",12,Orange)
                 if(o.source.contains("ljunnan24-hash"))Label("CC BY 4.0 · 已整理字段和分类",11,Grey)
@@ -256,6 +260,31 @@ import java.util.UUID
 }
 
 @Composable private fun Propose(s:AppState,old:Offer?) {
+    val remote=s.cloudMode && (old==null || old.kind=="校内")
+    if(s.cloudMode && !remote) {
+        Label("校园维护只受理校内菜品。请先切换到本机维护，再提交周边资料纠错。",12,Grey)
+        Space()
+        Action("切换至本机维护"){s.useLocalServing();s.modal=""}
+        return
+    }
+    val actions=rememberReviewActions(s)
+    val snapshot=s.published
+    if(old==null && s.modal=="提交纠错") {
+        Label("目录更新后找不到这条记录，请返回列表重新核对。",12,Orange)
+        return
+    }
+    if(remote && (snapshot==null || old!=null && old.campus!=snapshot.campus)) {
+        Label("请先在选餐页读取对应校区的云端当餐菜单，再提交纠错。",13,Grey)
+        Space()
+        Action("选择校区"){ s.tab=0;s.modal="选择校区与食堂" }
+        return
+    }
+    if(remote && s.currentUser==null) {
+        Label("提交到校园维护组需登录。游客仍可切换至本机维护。",13,Grey)
+        Space()
+        Action("去登录"){s.modal="账号与同步"}
+        return
+    }
     var name by remember{mutableStateOf(old?.name.orEmpty())}
     var place by remember{mutableStateOf(old?.place.orEmpty())}
     var stall by remember{mutableStateOf(old?.stall.orEmpty())}
@@ -266,10 +295,11 @@ import java.util.UUID
     var op by remember{mutableStateOf(if(old==null)"新增" else "核实供应")}
     var period by remember{mutableStateOf(s.filters.period)}
     var campus by remember{mutableStateOf(old?.campus?:s.filters.campus)}
-    Label("提交到本机维护组。审核后才会改动目录，不要填写个人信息。",12,Grey)
+    val topic=if(remote)"校园维护组 · 云端第 "+snapshot?.version+" 版" else "本机维护组 · 仅此设备"
+    Label(topic+"。审核后才会改动目录，请勿填写个人信息。",12,Grey)
     Space()
     if(old==null){
-        Options(listOf("粤海","丽湖"),setOf(campus)){campus=it}
+        if(remote)Label(campus+"校区",12,Grey) else Options(listOf("粤海","丽湖"),setOf(campus)){campus=it}
         Space();SmallField(place,"食堂或餐厅名称"){place=it.take(50)}
         Space();SmallField(stall,"窗口"){stall=it.take(50)}
         Space();SmallField(name,"菜品名称"){name=it.take(60)}
@@ -281,7 +311,8 @@ import java.util.UUID
         Space();Options(actions,setOf(op)){op=it}
         if(op in windowActions) Label("本次更新影响同一窗口的所有菜。复业后需逐道确认供应。",12,Orange)
     }
-    Section("核实餐次 · ${s.day}");Options(periods,setOf(period)){period=it}
+    Section("核实餐次 · ${s.day}")
+    if(remote) Label(period+" · 按当前餐次提交",12,Grey) else Options(periods,setOf(period)){period=it}
     val active=op!="暂停供应" && op !in windowActions
     Space();if(active)SmallField(price,"现场核实的价格（元）"){price=it.take(7)}
     if(active) {
@@ -294,29 +325,76 @@ import java.util.UUID
     Space();SmallField(proof,"填写证据来源，如现场价牌、窗口及时间"){proof=it.take(120)}
     Space()
     val value=price.toDoubleOrNull()
-    Action("提交审核",Modifier.fillMaxWidth(),enabled=name.isNotBlank()&&place.isNotBlank()&&proof.isNotBlank()&&
+    val newId=remember { UUID.randomUUID().toString() }
+    val requestId=remember(old,name,place,stall,op,proof,tags,knownFree,price,period,campus,s.day){UUID.randomUUID().toString()}
+    val started=remember(requestId){System.currentTimeMillis()}
+    if(actions.notice.isNotBlank())Label(actions.notice,12,Orange)
+    Action(if(actions.busy)"正在提交…" else "提交审核",Modifier.fillMaxWidth(),enabled=!actions.busy && name.isNotBlank()&&place.isNotBlank()&&proof.isNotBlank()&&
         (old?.status !in setOf("窗口暂停","窗口关闭") || op in windowActions)&&
         (!active || (value!=null && value in 0.0..999.99 && Regex("[0-9]+(\\.[0-9]{1,2})?").matches(price)))) {
-        val item=(old?:Offer(name.trim(),place.trim(),stall.trim(),campus=campus,id=UUID.randomUUID().toString(),
-            source="本机维护组",date=s.day.toString())).copy(price=if(active)value else old?.price,
+        val item=(old?:Offer(name.trim(),place.trim(),stall.trim(),campus=campus,id=newId,
+            source=if(remote)"校园维护组" else "本机维护组",date=s.day.toString())).copy(price=if(active)value else old?.price,
             period=period,checked=s.day.toString(),status=if(active)"供应" else op, tags=tags, knownFree=knownFree)
-        val c=Change(item,op,proof,s.currentUser?:"游客")
-        s.publish(s.directory.copy(changes=listOf(c)+s.directory.changes))
-        s.modal="";s.banner="已提交，等待维护组审核"
+        val c=Change(item,op,proof.trim(),s.currentUser?:"游客",at=started,id=requestId)
+        if(remote) actions.run { auth ->
+            val result=CampusReview.propose(auth,c)
+            if(auth===SyncClient.session) {
+                s.modal=""
+                s.banner="云端申请 · "+result.result
+            }
+        } else {
+            s.publish(s.directory.copy(changes=listOf(c)+s.directory.changes))
+            s.modal="";s.banner="已提交，等待维护组审核"
+        }
     }
 }
 @Composable private fun Review(s:AppState) {
-    val d=s.directory
+    val actions=rememberReviewActions(s)
+    var cloudRows by remember(s.currentUser){ mutableStateOf<List<Change>?>(null) }
+    val remote=s.cloudMode
     val user=s.currentUser
-    val allowed=s.isMaintainer && user!=null && user in d.members
-    Label("本机共用目录 · ${d.members.size} 位维护者\n可在开发服务创建维护账号。普通学生可报错，审核权仅向维护者开放。",12,Grey)
+    val snapshot=s.published
+    fun reload()=actions.run { auth ->
+        val rows=CampusReview.list(auth)
+        if(SyncClient.session===auth) cloudRows=rows
+    }
+    Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+        Chip("本机维护",chosen=!remote){s.useLocalServing()}
+        Chip("校园维护",chosen=remote){s.refreshServing()}
+    }
     Space()
-    if(s.isMaintainer && user!=null && !allowed) {
-        Action("加入本机维护组") {s.publish(d.copy(members=d.members+user))}
+    if(remote) {
+        Label(s.filters.campus+"校区 · "+s.filters.period+" · 切换数据来源也会更新选餐页",12,Grey)
+        if(snapshot==null) {
+            Label(if(s.updatingServing)"读取云端当餐菜单…" else "云端当餐服务尚未发布或网络不可用。请重试或使用本机维护。",12,Orange)
+            return
+        }
+        if(user==null) {
+            Label("登录后可提交、查看自己的申请。维护者只能审核获授权校区。",12,Grey)
+            Space()
+            Action("去登录"){s.modal="账号与同步"}
+            return
+        }
+        LaunchedEffect(user,snapshot.version){ reload() }
+        Label("第 "+snapshot.version+" 版 · 最近 200 条可见申请，采纳后刷新对应校区。",12,Grey)
+        if(actions.notice.isNotBlank()) Label(actions.notice,12,Orange)
+        Space()
+        Action(if(actions.busy)"正在处理…" else "刷新申请",Modifier.fillMaxWidth(),false,!actions.busy){reload()}
         Space()
     }
+    val d=if(remote) Directory(changes=cloudRows.orEmpty()) else s.directory
+    val allowed=s.isMaintainer && user!=null && (remote || user in d.members)
+    if(!remote){
+        if(s.hasLegacyDirectory) Label("旧版本机目录未标记服务环境，已单独保留。请重新确认当餐信息。",12,Grey)
+        Label("本机共用目录 · ${d.members.size} 位维护者\n可在开发服务创建维护账号。普通学生可报错，审核权仅向维护者开放。",12,Grey)
+        Space()
+        if(s.isMaintainer && user!=null && !allowed) {
+            Action("加入本机维护组") {s.publish(d.copy(members=d.members+user))}
+            Space()
+        }
+    }
     Action("新增食堂或菜品",Modifier.fillMaxWidth(),false){s.modal="新增菜品"}
-    if(d.changes.isEmpty()){Space();Label("暂无变更申请",13,Grey)}
+    if(d.changes.isEmpty() && (!remote || cloudRows!=null)){Space();Label("暂无变更申请",13,Grey)}
     for(c in d.changes)key(c.id) {
         Space();HorizontalDivider(color=Line);Space()
         Label(c.item.name+" · "+c.operation+" · "+c.result,14,strong=true)
@@ -332,8 +410,15 @@ import java.util.UUID
             var why by remember{mutableStateOf("")};Space()
             SmallField(why,"审核依据与理由"){why=it.take(100)};Space()
             Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                for(ok in listOf(false,true)) Action(if(ok)"采纳" else "驳回",Modifier.weight(1f),ok,why.isNotBlank()){
-                    s.publish(d.review(c.id,ok,user!!,why,s.base))
+                for(ok in listOf(false,true)) Action(if(ok)"采纳" else "驳回",Modifier.weight(1f),ok,why.isNotBlank() && !actions.busy){
+                    if(remote) actions.run { auth ->
+                        val reviewed=CampusReview.review(auth,c,ok,why)
+                        if(auth===SyncClient.session) {
+                            cloudRows=d.changes.map { if(it.id==c.id) reviewed else it }
+                            if(reviewed.result=="已采纳") s.refreshServing()
+                            s.banner="云端审核 · "+reviewed.result
+                        }
+                    } else s.publish(d.review(c.id,ok,user!!,why,s.base))
                 }
             }
         }
