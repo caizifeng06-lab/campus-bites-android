@@ -1,6 +1,7 @@
 package cn.campusbites
 
-data class Snapshot(val cfg:J, val scope:MealScope, val me:J, val rank:J, val menu:List<J>, val checkedChoice:J?=null)
+data class Snapshot(val cfg:J, val scope:MealScope, val me:J, val rank:J, val menu:List<J>, val checkedChoice:J?=null,
+                    val clockStartMillis:Long = -1L)
 
 private fun publicRead(path:String):J = try { CloudApi.call(path) }
 catch(e:CloudError){ if(e.status==401)throw CloudError(0,"anonymous") else throw e }
@@ -138,6 +139,7 @@ internal fun checkReceiptMedia(cfg:J,me:J){
 fun loadSnapshot(session:String?,want:MealScope,catalog:Boolean,followClock:Boolean=false,identity:J?=null,deferRank:Boolean=false,selected:J?=null):Snapshot {
     var me=identity?:session?.let(::readMe)?:J()
     val campus=want.campus.ifEmpty{me.o("profile").s("campus")}.ifEmpty{bootstrap("").strings("campuses").first()}
+    val clockStartMillis=android.os.SystemClock.elapsedRealtime()
     val cfg=bootstrap(campus)
     if(session!=null){
         try{checkReceiptMedia(cfg,me)}catch(e:CloudError){
@@ -159,5 +161,5 @@ fun loadSnapshot(session:String?,want:MealScope,catalog:Boolean,followClock:Bool
         null
     }else null
     val menu=if(catalog || (verify && checked==null))readMenu(cfg,f) else emptyList()
-    return Snapshot(cfg,f,me,rank,menu,checked)
+    return Snapshot(cfg,f,me,rank,menu,checked,clockStartMillis)
 }

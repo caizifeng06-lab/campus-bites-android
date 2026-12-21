@@ -62,7 +62,7 @@ fun Discovery(b:Bites) {
 
 @Composable
 private fun OfferFacts(b:Bites,x:J,compact:Boolean){
-    val picture=x.authorizedPhoto(b.cfg.optLong("server_time"))
+    val picture=x.authorizedPhoto(photoTime(x.optJSONObject("media")))
     val ctx=LocalContext.current
     if(picture!=null) CloudPhoto(picture,Modifier.fillMaxWidth().aspectRatio(if(compact)1.3f else 2.15f))
     else Box(Modifier.fillMaxWidth().height(if(compact)46.dp else 72.dp)
@@ -155,7 +155,7 @@ private fun Details(b:Bites,x:J){
             }
         }
         PhotoContribution(b,x)
-        val picture=x.authorizedPhoto(b.cfg.optLong("server_time"))
+        val picture=x.authorizedPhoto(photoTime(x.optJSONObject("media")))
         if(picture!=null || x.s("url").startsWith("https://")){
             var expanded by remember { mutableStateOf(false) }
             TextButton({expanded=!expanded}){Text(if(expanded)"收起出处" else "查看出处与授权")}

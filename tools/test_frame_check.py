@@ -47,6 +47,21 @@ class RenderingChecks(unittest.TestCase):
                 rendered_shot(ui,'private',labels)
             self.assertEqual(list(Path(folder).iterdir()),[saved])
 
+    def test_registration_waits_for_home_not_the_previous_profile(self):
+        import entry_ui
+        labels=['本餐条件','选餐','我的']
+        boxes=['[12,8][106,35]','[14,60][43,95]','[65,60][105,95]']
+        with TemporaryDirectory() as folder, patch('frame_check.time.sleep'):
+            ui=Mock(out=Path(folder))
+            ui.nodes.return_value=[dict(password='false',text=t,bounds=b)
+                                   for t,b in zip(labels,boxes)]
+            loading,home=frame(False),frame(True)
+            ui._rpc.side_effect=[base64.b64encode(png) for png in (loading,loading,home,home)]
+            entry_ui.registered_home(ui)
+            ui.shot.assert_not_called()
+            self.assertEqual((ui.out/'entry-registered.png').read_bytes(),home)
+            self.assertEqual(ui._rpc.call_count,4)
+
     def test_controls_must_be_visible_in_both_frames(self):
         good,loading,moved=frame(True),frame(False),frame(True,3)
         regions=[(12,8,106,35),(14,60,105,95)]

@@ -177,9 +177,10 @@ def _ingredients(conn, row, item, day, period):
     tags, free = json.loads(row["tags"]), json.loads(row["known_free"])
     if not (tags or free) and evidence.get("state") != "expired":
         return
-    end = policy.expires(conn, row["campus"], stamp)
+    version = evidence.get("verifiedConfigVersion", 0) if evidence else row["verified_version"]
+    end = policy.expires(conn, row["campus"], stamp, verified_version=version)
     item.update(ingredientVerifiedAt=stamp, ingredientExpiresAt=end)
-    if not policy.active(conn, row["campus"], day, period, stamp):
+    if not policy.active(conn, row["campus"], day, period, stamp, verified_version=version):
         item["ingredientState"] = "expired"
     elif evidence.get("state") != "expired":
         item.update(ingredientState="verified", tags=tags, knownFree=free)
@@ -200,13 +201,15 @@ def _supply(conn, row, item, day, period):
         item.update(supplyState="conflict", supplyIssue="invalid_time")
         return
     sold = row["status"] == "售罄"
-    end = policy.expires(conn, row["campus"], verified, until_period_end=sold)
+    version = row["verified_version"]
+    end = policy.expires(conn, row["campus"], verified, until_period_end=sold, verified_version=version)
     item.update(lastVerifiedAt=verified, lastExpiresAt=end)
     if not row["proof_matches"] or item["kind"] != "校内":
         item.update(supplyState="conflict", supplyIssue="invalid_evidence")
         return
     item["supplySource"] = "维护者复核"
-    if not policy.active(conn, row["campus"], day, period, verified, until_period_end=sold):
+    if not policy.active(conn, row["campus"], day, period, verified,
+                         until_period_end=sold, verified_version=version):
         item["supplyState"] = "expired"
         _ingredients(conn, row, item, day, period)
         return
@@ -226,6 +229,8 @@ def select_items(conn, campus, day, period, uid=None, include_nearby=False):
     query = """SELECT o.id,o.seed,o.revision,o.spec,w.state,w.epoch,w.id AS wid,w.stall,
         p.id AS pid,p.name AS place,p.campus,d.name,d.category,c.status,c.cents,c.tags,c.known_free,c.verified_at,
         CASE WHEN json_valid(a.record) THEN json_extract(a.record,'$.ingredients') END AS ingredient_record,
+        CASE WHEN json_valid(a.record) THEN coalesce(json_extract(a.record,'$.verifiedConfigVersion'),0)
+            ELSE 0 END AS verified_version,
         CASE WHEN json_valid(a.request) THEN json_extract(a.request,'$[0]') END AS operation,
         CASE WHEN json_valid(a.request) THEN
              a.campus=p.campus AND a.epoch=w.epoch AND a.reviewer<>a.owner AND a.version IS NOT NULL
@@ -426,10 +431,13 @@ def _plan(conn, key, op, proof, values, old, *, approving=False):
                                    JOIN menu_changes a ON c.evidence_id=a.id
                                    WHERE c.offer_id=? AND c.day=? AND c.period=? AND c.epoch=?""",
                                 (old["id"],old["checked"],old["period"],old["epoch"])).fetchone()
-        source = json.loads(previous["record"]).get("ingredients")
+        approved = json.loads(previous["record"])
+        source = approved.get("ingredients")
         # Never copy a different author's proof into an applicant's readable record.
         if old["ingredientVerifiedAt"]:
             audit["origin"] = source["origin"] if source else previous["id"]
+            # A new price cannot move an older ingredient check across a policy change.
+            audit["verifiedConfigVersion"] = (source or approved).get("verifiedConfigVersion", 0)
         audit.update(state=old["ingredientState"], verifiedAt=old["ingredientVerifiedAt"])
     return audit, tags, free
 
@@ -566,6 +574,11 @@ def review(conn, user, key, body):
             result = "版本冲突"
         else:
             item.update(tags=tags, knownFree=free)
+            if op in SUPPLY or op in UNAVAILABLE:
+                verified_version = policy.get(conn, item["campus"])["config_version"]
+                record["verifiedConfigVersion"] = verified_version
+                if audit["mode"] == "verify":
+                    audit["verifiedConfigVersion"] = verified_version
             record["ingredients"] = audit
             version = publish(conn, key, op, item, epoch)
             result = "已采纳"

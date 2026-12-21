@@ -52,7 +52,7 @@ internal fun J.recallPhoto(offer: String, now: Long): J? {
 @Composable
 internal fun RecallThumbnail(row: J, offer: String, size: Dp = 76.dp) {
     if (offer.isBlank()) return
-    val photo = row.recallPhoto(offer, LocalServerTime.current)
+    val photo = row.recallPhoto(offer, photoTime(row.optJSONObject("media")))
     if (photo != null) {
         VisibleThumbnail(size) { CloudPhoto(photo, Modifier.fillMaxSize()) }
     } else MissingMealPhoto()

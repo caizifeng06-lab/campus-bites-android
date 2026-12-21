@@ -23,11 +23,20 @@ fun FirstProfile(cfg:J, busy:Boolean, error:String, verify:(()->Unit)?, submit:(
     var showAvoids by remember { mutableStateOf(false) }
     var editAmount by remember { mutableStateOf(false) }
     val enabled=!busy && verify==null
+    var confirmSkip by remember(enabled) { mutableStateOf(false) }
+    val skip = { submit(obj("onboardingState" to "skipped")) }
+    if (confirmSkip) AlertDialog(
+        onDismissRequest = { confirmSkip=false },
+        title = { Text("还没有填写口味") },
+        text = { Text("跳过后先按默认条件选餐，随时可以在首页补充口味。") },
+        confirmButton = { ProfileAction("确认跳过",enabled){confirmSkip=false;skip()} },
+        dismissButton = { ProfileAction("继续填写"){confirmSkip=false} }
+    )
     Column(Modifier.fillMaxSize().padding(horizontal=18.dp,vertical=8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically){
             Text("先认识一下你的口味", Modifier.weight(1f).semantics{heading()},
                 style=MaterialTheme.typography.headlineSmall)
-            TextButton({submit(obj("onboardingState" to "skipped"))},enabled=enabled){Text("跳过")}
+            ProfileAction("跳过",enabled,skip)
         }
         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Column(Modifier.weight(1f).verticalScroll(remember{ScrollState(0)})){
@@ -41,16 +50,16 @@ fun FirstProfile(cfg:J, busy:Boolean, error:String, verify:(()->Unit)?, submit:(
                     }
                 }
             }
-            if(campus.isNotBlank())ChoicePlace(cfg.o("placesByCampus").strings(campus),place,false){place=it.orEmpty()}
+            if(campus.isNotBlank())ChoicePlace(cfg.o("placesByCampus").strings(campus),place,false,enabled){place=it.orEmpty()}
             ChoiceLabel("每餐最多花多少")
-            if(editAmount) ChoiceBudget(cfg,amount,false){amount=it}
+            if(editAmount) ChoiceBudget(cfg,amount,false,enabled){amount=it}
             else ChoiceGroup {
                 val values=cfg.getJSONArray("budgets")
                 repeat(minOf(values.length(),4)){i->
                     val v=values.getInt(i).toString()
                     ChoicePill("$v 元",v==amount,enabled){amount=if(v==amount)"" else v}
                 }
-                TextButton({editAmount=true},enabled=enabled){Text("更多")}
+                ProfileAction("更多",enabled){editAmount=true}
             }
             ChoiceLabel("偏爱的口味","可多选，未选的口味保持未知。")
             ChoiceGroup {
@@ -74,7 +83,7 @@ fun FirstProfile(cfg:J, busy:Boolean, error:String, verify:(()->Unit)?, submit:(
             if(strict) Text("只推荐明确标注不辣的菜。",style=MaterialTheme.typography.bodySmall,color=Muted)
             Row(verticalAlignment=Alignment.CenterVertically){
                 Text("一定要避开的食材",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                TextButton({showAvoids=!showAvoids},enabled=enabled){Text(if(showAvoids)"收起" else "选择忌口")}
+                ProfileAction(if(showAvoids)"收起" else "选择忌口",enabled){showAvoids=!showAvoids}
             }
             if(showAvoids) ChoiceGroup{
                 cfg.strings("allergens").forEach{food->
@@ -90,9 +99,14 @@ fun FirstProfile(cfg:J, busy:Boolean, error:String, verify:(()->Unit)?, submit:(
                     .padding(14.dp),style=MaterialTheme.typography.bodySmall,color=Muted)
         }
         if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
-        if(verify!=null)Secondary("核对并重试",Modifier.fillMaxWidth(),!busy,verify)
-        else Primary("按我的口味选餐",Modifier.fillMaxWidth().padding(vertical=8.dp),enabled && validAmount(amount)){
-            submit(obj("onboardingState" to "completed","campus" to campus,"place" to place,
+        if(verify!=null){
+            ProfilePending()
+            Secondary("核对并重试",Modifier.fillMaxWidth(),!busy,verify)
+        }else Primary("按我的口味选餐",Modifier.fillMaxWidth().padding(vertical=8.dp),enabled && validAmount(amount)){
+            if (campus.isBlank() && place.isBlank() && amount.isEmpty() &&
+                likes.isEmpty() && avoids.isEmpty() && spice.isBlank() && !strict) {
+                confirmSkip=true
+            } else submit(obj("onboardingState" to "completed","campus" to campus,"place" to place,
                 "budget" to amount.toIntOrNull(),"likes" to likes,"avoids" to avoids,
                 "spice" to spice,"strictNoSpice" to strict))
         }

@@ -53,7 +53,8 @@ class MainActivity : ComponentActivity(){
                                 Gate.Welcome->Welcome({state.auth()},{state.auth(true)},state::guest,state.signout)
                                 Gate.Login,Gate.Register->AuthPage(state.gate==Gate.Register,state.pending?.route?.title.orEmpty(),
                                     state.busy,state.error,state::cancel,{state.auth(state.gate!=Gate.Register)},state::submit)
-                                Gate.App->CompositionLocalProvider(LocalServerTime provides state.cfg.optLong("server_time")){AppRoot(state)}
+                                Gate.App->CompositionLocalProvider(LocalServerTime provides state.cfg.optLong("server_time"),
+                                    LocalSnapshotStart provides state.clockStartMillis){AppRoot(state)}
                             }
                         }
                     }

@@ -1,6 +1,12 @@
 """US12 isolated service, UI oracle and read-only invariants. No AVD required."""
 from contextlib import closing
 from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import client_lab
+from lab import create_tls
 import unittest
 from urllib.parse import urlencode
 
@@ -32,7 +38,9 @@ class CompareJourneyTest(unittest.TestCase):
         self.assertTrue(j.pasted([dict(text='炸酱面',editable='true')],'炸酱面'))
 
     def test_demo_reasons_differences_and_isolation(self):
-        with j.sandbox([],catalog='demo') as (db,url,proxy,clock):
+        # No APK build or device certificate should be needed for this isolated test.
+        with TemporaryDirectory() as folder, patch.object(client_lab, 'CERT', create_tls(Path(folder))), \
+                j.sandbox([],catalog='demo') as (db,url,proxy,clock):
             j.setup_profile(db)
             initial=deepcopy(j.identity(db,j.USER))
             report=j.preflight(db)

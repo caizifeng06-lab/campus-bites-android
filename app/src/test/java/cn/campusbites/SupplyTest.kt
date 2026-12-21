@@ -20,6 +20,29 @@ class SupplyTest {
         put("terms","仅授权食间展示");put("validUntil",2000);put("capturedAt",100)
         put("variants",A(listOf(variant(320,"b"),variant(720,"c"),variant(1440,"a"))))
     }
+    @Test fun fractionalOrStringRevisionCannotSelectAnApprovedPhoto() {
+        for (revision in listOf(2.25, 2.0, "2", "2.1", true)) {
+            assertNull("revision=$revision", CloudApi.photoRef(image().put("revision",revision),200,1400))
+        }
+        assertNotNull(CloudApi.photoRef(image().put("revision",2L),200,1400))
+    }
+    @Test fun invalidGrantTimesNeverExtendPermission() {
+        for (key in listOf("validUntil","capturedAt")) {
+            for (value in listOf<Any>("1500",1500.75, J.NULL, true)) {
+                val now = if (key == "validUntil") 1400L else 1501L
+                assertNull(key,CloudApi.photoRef(image().put(key,value),200,now))
+            }
+        }
+        assertNotNull(CloudApi.photoRef(image(),200,1999))
+        assertNull(CloudApi.photoRef(image(),200,2000))
+    }
+    @Test fun badSizeRejectsTheOriginalAndSkipsOnlyDamagedVariants() {
+        for (key in listOf("width","height")) {
+            assertNull(CloudApi.photoRef(image().put(key,255.5),200,1400))
+            val mistyped=image().apply{getJSONArray("variants").getJSONObject(0).put(key,"320")}
+            assertEquals(720,CloudApi.photoRef(mistyped,200,1400)?.width)
+        }
+    }
     @Test fun supplyConflictsAndExpiryMustDisableSelection(){
         val f=MealScope("甲","2026-12-21","午餐")
         val item=obj("id" to id,"name" to "测试","place" to "档口","campus" to f.campus,

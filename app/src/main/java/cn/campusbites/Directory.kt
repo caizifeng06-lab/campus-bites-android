@@ -442,7 +442,7 @@ private fun StoreCard(b:Bites,place:J,filter:DirectoryFilter,compact:Boolean){
     val searching=filter.q.isNotBlank() || filter.narrowed
     val covers=place.rows("covers").mapNotNull{photo->
         val offer=b.menu.firstOrNull{it.id()==photo.s("offerId") && it.s("placeId")==id}
-        offer?.authorizedPhoto(b.cfg.optLong("server_time"))?.takeIf{it.s("url")==photo.s("url")}
+        offer?.authorizedPhoto(photoTime(offer.optJSONObject("media")))?.takeIf{it.s("url")==photo.s("url")}
     }.distinctBy{it.s("sha256")}.take(2)
     val focus=LocalFocusManager.current
     Column(Modifier.fillMaxWidth().padding(vertical=9.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
@@ -480,7 +480,7 @@ private fun StoreCard(b:Bites,place:J,filter:DirectoryFilter,compact:Boolean){
 
 @Composable
 private fun DirectoryDish(b:Bites,x:J,compact:Boolean){
-    val image=x.authorizedPhoto(b.cfg.optLong("server_time"))
+    val image=x.authorizedPhoto(photoTime(x.optJSONObject("media")))
     val focus=LocalFocusManager.current
     Row(Modifier.fillMaxWidth().heightIn(min=56.dp).clickable(enabled=!b.busy){
         focus.clearFocus()

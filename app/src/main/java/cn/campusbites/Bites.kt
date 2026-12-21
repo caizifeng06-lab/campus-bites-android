@@ -66,6 +66,8 @@ class Bites:ViewModel(){
     var message by mutableStateOf("")
     var signout by mutableStateOf("")
     var failed by mutableStateOf(false)
+    internal var clockStartMillis by mutableLongStateOf(-1L)
+        private set
     var cfg by mutableStateOf(J())
     var me by mutableStateOf(J())
     var f by mutableStateOf(MealScope())
@@ -277,6 +279,7 @@ class Bites:ViewModel(){
         if(failed || (route==Route.Profile && me.o("profile").toString()!=p.me.o("profile").toString())){
             positions.remove(Route.Home)
         }
+        clockStartMillis=p.clockStartMillis
         cfg=p.cfg;me=p.me;rank=p.rank;f=p.scope;menu=p.menu
         failed=false
     }

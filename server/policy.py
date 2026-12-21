@@ -91,9 +91,11 @@ def current_period(conn, campus=None):
     return _period(get(conn, campus), now())
 
 
-def expires(conn, campus, verified_at, *, until_period_end=False):
+def expires(conn, campus, verified_at, *, until_period_end=False, verified_version=0):
     """Earliest applicable expiry. Later edits cannot prolong an existing check."""
     cfg = get(conn, campus)
+    if type(verified_version) is not int or not 0 <= verified_version <= cfg["config_version"]:
+        return verified_at
     check_time = _local(cfg, verified_at)
     day = check_time.date().isoformat()
     period = _period(cfg, verified_at)
@@ -101,9 +103,16 @@ def expires(conn, campus, verified_at, *, until_period_end=False):
         return verified_at
     minutes = cfg["slots"][period][1] - check_time.hour * 60 - check_time.minute
     limit = verified_at + minutes * 60 - check_time.second
-    rows = conn.execute("""SELECT starts,payload FROM config_releases WHERE campus=? AND starts<?
-                           AND (ends IS NULL OR (ends>? AND ends>starts)) ORDER BY starts""",
-                        (campus, limit, verified_at))
+    # Releases and checks have second precision. Use the approval version to order
+    # ties, or the earliest possible version for legacy checks. An effective release
+    # replaced within its first second has a direct successor at that instant.
+    # Cancelled future intervals also have ends=starts, but no such successor.
+    rows = conn.execute("""SELECT r.starts,r.payload FROM config_releases r
+                           WHERE r.campus=? AND r.starts<? AND r.version>=?
+                           AND (r.ends IS NULL OR (r.ends>=? AND (r.ends>r.starts OR EXISTS(
+                               SELECT 1 FROM config_releases n WHERE n.campus=r.campus
+                               AND n.previous=r.version AND n.starts=r.ends))))
+                           ORDER BY r.starts,r.version""", (campus, limit, verified_version, verified_at))
     for starts, payload in rows:
         historical = json.loads(payload)
         if day in historical["holidays"] or any(
@@ -114,14 +123,15 @@ def expires(conn, campus, verified_at, *, until_period_end=False):
     return limit
 
 
-def active(conn, campus, day, period, verified_at, *, until_period_end=False):
+def active(conn, campus, day, period, verified_at, *, until_period_end=False, verified_version=0):
     stamp = now()
     if type(verified_at) is not int or not 0 < verified_at <= stamp:
         return False
     cfg = get(conn, campus)
     return (period in cfg["periods"] and _period(cfg, verified_at) == period and
             _local(cfg, verified_at).date().isoformat() == day and
-            stamp < expires(conn, campus, verified_at, until_period_end=until_period_end))
+            stamp < expires(conn, campus, verified_at, until_period_end=until_period_end,
+                            verified_version=verified_version))
 
 
 def _int(value, lo, hi):

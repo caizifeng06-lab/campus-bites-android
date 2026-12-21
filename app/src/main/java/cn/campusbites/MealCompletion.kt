@@ -48,7 +48,7 @@ internal fun MealResult(b:Bites,receipt:MealCompletion,row:J){
         Text(row.s("day")+" · "+row.s("period"),style=MaterialTheme.typography.bodySmall,color=Muted)
         val photo=row.optJSONObject("media")
         if(photo!=null && photo.s("offerId")==row.s("offer") &&
-            CloudApi.photoRef(photo,now=LocalServerTime.current)!=null){
+            CloudApi.photoRef(photo,now=photoTime(photo))!=null){
             CloudPhoto(photo,Modifier.fillMaxWidth().height(162.dp))
         }else if(row.s("offer").isNotBlank()){
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp),

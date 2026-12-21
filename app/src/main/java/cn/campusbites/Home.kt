@@ -203,7 +203,7 @@ private fun brief(b:Bites,item:J):String{
 @Composable
 private fun DishImage(item:J,modifier:Modifier,height:Dp,enabled:Boolean=true){
     val photo=if(enabled)item.optJSONObject("media") else null
-    if(CloudApi.photoRef(photo,now=LocalServerTime.current)!=null)CloudPhoto(photo,modifier.height(height))
+    if(CloudApi.photoRef(photo,now=photoTime(photo))!=null)CloudPhoto(photo,modifier.height(height))
     // Category text may wrap at larger font scales. The thumbnail height is a minimum only here.
     else Box(modifier.heightIn(min=height).background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(12.dp)),
         contentAlignment=Alignment.Center){
@@ -218,7 +218,7 @@ private fun DishImage(item:J,modifier:Modifier,height:Dp,enabled:Boolean=true){
 private fun Featured(b:Bites,item:J,chosen:Boolean,height:Dp,adjust:()->Unit){
     val flags=b.cfg.o("flags")
     val photo=flags.optBoolean("showImages") && b.cfg.s("imageMode")!="none" &&
-        CloudApi.photoRef(item.optJSONObject("media"),now=LocalServerTime.current)!=null
+        CloudApi.photoRef(item.optJSONObject("media"),now=photoTime(item.optJSONObject("media")))!=null
     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
         DishImage(item,Modifier.fillMaxWidth(),if(photo)height else 78.dp,photo)
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){

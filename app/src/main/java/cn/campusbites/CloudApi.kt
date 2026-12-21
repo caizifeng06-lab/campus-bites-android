@@ -219,28 +219,39 @@ object CloudApi {
         }
     }
 
+    // Never round a server revision, grant boundary or image size to another valid value.
+    private fun JSONObject.mediaNumber(key: String): Long? = when (val number = opt(key)) {
+        is Long -> number
+        is Int -> number.toLong()
+        else -> null
+    }
+
+    private fun JSONObject.dimension(key: String) =
+        mediaNumber(key)?.takeIf { it in 1L..4096L }?.toInt() ?: 0
+
     internal fun photoRef(media: JSONObject?, pixels:Int=0, now:Long=0): MediaRef? {
         if (media == null) return null
         val path = media.optString("url")
         val match = imagePath.matchEntire(path) ?: return null
         val offer=path.split('/')[3]
-        val expires=media.optLong("validUntil")
+        val expires=if (media.isNull("validUntil")) 0L else media.mediaNumber("validUntil") ?: return null
+        val captured=media.mediaNumber("capturedAt") ?: 0L
         if (media.has("offerId") && media.s("offerId")!=offer) return null
         if (!media.isNull("validUntil") && expires<=now) return null
         val permitted=when(media.s("kind")){
             "本店实拍"->media.s("status")=="approved" && media.s("offerId")==offer &&
                 media.s("source")=="用户自摄" && media.s("terms")=="仅授权食间展示" &&
-                media.s("license")=="作者授权" && media.optLong("capturedAt") in 1 until expires &&
-                (now==0L || media.optLong("capturedAt")<=now)
+                media.s("license")=="作者授权" && captured in 1 until expires &&
+                (now==0L || captured<=now)
             "同款参考"->listOf("source","terms").all{media.s(it).startsWith("https://")}
             else->false
         }
-        if (!permitted || media.optLong("revision",-1).toString()!=match.groupValues[1] ||
+        if (!permitted || media.mediaNumber("revision")?.toString()!=match.groupValues[1] ||
             media.optString("sha256")!=match.groupValues[2] ||
             media.optString("status","approved")!="approved" ||
             listOf("author","kind","license").any { media.isNull(it) || media.optString(it).isBlank() }) return null
-        val w = media.optInt("width")
-        val h = media.optInt("height")
+        val w = media.dimension("width")
+        val h = media.dimension("height")
         if (w !in 1..4096 || h !in 1..4096 || w.toLong()*h > 4_194_304L) return null
         val original=MediaRef(path,match.groupValues[2],w,h,media.optString("kind"),
             media.optString("author"),media.optString("license"))
@@ -250,9 +261,11 @@ object CloudApi {
             val row=options.optJSONObject(index)?:return@mapNotNull null
             val sha=row.s("sha256")
             val url=row.s("url")
-            if(row.i("width") !in pixels until w || row.i("height") !in 1..h ||
+            val width=row.dimension("width")
+            val height=row.dimension("height")
+            if(width !in pixels until w || height !in 1..h ||
                 url!=path.substringBeforeLast('/')+"/"+sha || !imagePath.matches(url)) null
-            else original.copy(url=url,hash=sha,width=row.i("width"),height=row.i("height"))
+            else original.copy(url=url,hash=sha,width=width,height=height)
         }.minByOrNull{it.width}?:original
     }
 
@@ -285,12 +298,33 @@ object CloudApi {
 }
 
 internal val LocalServerTime=staticCompositionLocalOf { 0L }
+internal val LocalSnapshotStart=staticCompositionLocalOf { -1L }
+
+/** One alarm per visible grant. Scrolling back to the row must not restart its lifetime.
+ * Anchor to the start of the bootstrap request, so time spent fetching is not added back. */
+@Composable
+internal fun photoTime(media: JSONObject?): Long {
+    val server = LocalServerTime.current
+    val end = media?.optLong("validUntil") ?: 0L
+    if (end <= server || end <= 0L) return server
+    if (server <= 0L || end > Long.MAX_VALUE / 1000L) return end
+    val origin = LocalSnapshotStart.current.takeIf { it >= 0L }
+        ?: remember(server) { android.os.SystemClock.elapsedRealtime() }
+    fun remaining() = (end - server) * 1000L -
+        (android.os.SystemClock.elapsedRealtime() - origin).coerceAtLeast(0L)
+    var expired by remember(server, origin, end) { mutableStateOf(remaining() <= 0L) }
+    LaunchedEffect(server, origin, end) {
+        kotlinx.coroutines.delay(remaining().coerceAtLeast(0L))
+        expired = true
+    }
+    return if (expired || remaining() <= 0L) end else server
+}
 
 @Composable
 fun CloudPhoto(media: JSONObject?, modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment=Alignment.Center) {
-    val now=LocalServerTime.current
+    val now=photoTime(media)
     val ref = CloudApi.photoRef(media,constraints.maxWidth,now)
     val epoch = CloudApi.generation
     var photo by remember(ref,epoch) { mutableStateOf<Bitmap?>(null) }

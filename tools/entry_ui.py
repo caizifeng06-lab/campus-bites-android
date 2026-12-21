@@ -76,6 +76,11 @@ def _restart(ui):
     _welcome(ui)
 
 
+def registered_home(ui):
+    # Accessibility can report the new home while the previous profile is still on screen.
+    return rendered_shot(ui,"entry-registered",("本餐条件","选餐","我的"))
+
+
 def entry(ui, db, apk, old):
     start = len(requests)
     launch(ui)
@@ -118,7 +123,7 @@ def entry(ui, db, apk, old):
     with closing(server.connect(db)) as conn:
         role = conn.execute("SELECT role FROM users WHERE name=?", (user,)).fetchone()[0]
     assert role == "student"
-    ui.shot("entry-registered")
+    registered_home(ui)
     _logout(ui, user)
     ui.shot("entry-logout")
     # Back from the root can exit the app, but must never reveal private screens.
