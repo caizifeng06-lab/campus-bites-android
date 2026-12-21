@@ -1,6 +1,41 @@
-# 食间的本地账号与手动备份服务
+# 食间后端与 Android 联调
 
-供 Android 模拟器上的开发版使用。服务只监听当前电脑的 127.0.0.1，模拟器使用 10.0.2.2 访问宿主机。使用 Python 3.11 及以上版本，需包含 SQLite 和 hashlib.scrypt。无需安装第三方 Python 包。
+[开发账号、服务配置和发布流程](deploy/README.md)
+
+## HTTPS 课程环境
+
+默认基址为 `https://api.qianban.cloud/campus-bites`。Android 在「我的 → 账号与同步」中使用下表的账号与备份接口。游客数据保留在设备上。价格和供应信息仍需核实，应用继续从安装包离线读取菜单。新菜单查询接口可独立联调，不会自动更新 Android 目录。
+
+| 方法 | 路径 | 输入 | 成功响应 |
+| --- | --- | --- | --- |
+| GET | [/health](https://api.qianban.cloud/campus-bites/health) | 无 | `{"status":"ok"}` |
+| GET | [/v1/menus](https://api.qianban.cloud/campus-bites/v1/menus?limit=3) | 可选 kind、campus、place、q、offset、limit | version、total、offset、limit、items |
+| POST | /v1/register | user、password | user、uid、role、token、expires、revision、hasData |
+| POST | /v1/login | user、password | 同注册。expires 为 Unix 秒 |
+| POST | /v1/logout | Bearer 和空对象 | `{"ok":true}` |
+| GET | /v1/data/{user} | Bearer | revision、data。未备份或已删除时 data 为 null |
+| PUT | /v1/data/{user} | Bearer、base、requestId、data | revision、replay |
+| DELETE | /v1/data/{user} | Bearer、base、requestId | revision、replay |
+
+所有写请求使用 `Content-Type: application/json`。需要登录时发送 `Authorization: Bearer <token>`。注册只创建学生，角色由服务器决定。错误响应含 error 字段，代理层返回的错误可能没有 JSON。400 表示请求无效，401 表示凭据无效或会话已过期，403 表示越权，409 表示重名或版本冲突，413 表示超出 2 MiB，415 表示格式不支持，429 表示应稍后重试，503 表示服务暂时不可用。
+
+菜单可按校区（粤海、丽湖）、类型（校内、周边）和场所全名筛选。q 匹配菜名、地点、窗口或类别。offset 从 0 开始，limit 默认 30，范围 1–100。version 标识整份目录。id 与 Android 的 decodeMenu 对齐。数据来自 app/src/main/assets，记录的 date 为来源日期，status 固定为待核实，price 单位为元，null 表示待核价。
+
+~~~powershell
+$base = "https://api.qianban.cloud/campus-bites"
+Invoke-RestMethod "$base/health"
+Invoke-RestMethod "$base/v1/menus?campus=粤海&kind=校内&q=牛肉&limit=3"
+~~~
+
+首次 PUT 请求示例，data 是包含 JSON 对象的字符串。真实备份以 Android 导出内容为准。请求编号使用 16–64 个字母、数字、下划线或短横线。网络中断后原样重试，变更内容时换新编号。
+
+~~~json
+{"base":0,"requestId":"class_demo_00001","data":"{\"version\":1}"}
+~~~
+
+## 模拟器与本地服务
+
+Python 3.11 及以上，需包含 SQLite 和 hashlib.scrypt。开发服务使用标准库，仅读取仓库中的两份菜单文件并监听 127.0.0.1。模拟器使用 10.0.2.2 访问宿主机。在项目根目录运行 `gradlew.bat -PcampusLocal=true installDebug`，省略该参数则连接 HTTPS。两套账号库相互独立，切换环境请另取账号名，避免同名身份冲突。
 
 ## 启动
 
@@ -21,13 +56,13 @@ Invoke-RestMethod http://127.0.0.1:8765/health
 ## 注册与维护者
 
 - 在应用“账号与同步”中用 3–24 位小写字母、数字或下划线注册。口令 8–128 位。注册后自动登录学生账号。无需姓名、手机号或邮件。游客记录与各账号分开保存。
-- 只有电脑端的本地管理员能通过以下命令新建目录维护者。按提示两次输入新的测试口令。已注册的学生名不能直接提升权限。回到应用使用该账号登录，确认显示“目录维护者”。
+- 以下命令只在当前数据库创建目录维护者，不能改变云端权限。按提示两次输入新的测试口令。已注册的学生名不能直接提升权限。
 
 ```powershell
 python server/server.py create-maintainer curator
 ```
 
-维护者只获得目录维护身份，没有访问他人备份的权限。本服务仅提供账号角色和私人备份，不承担公共目录的跨设备发布。目录审核由应用负责。
+维护者没有访问他人备份的权限。公共菜单接口只读，目录审核由应用负责。
 
 ## 验收演示
 
@@ -58,4 +93,4 @@ python -m unittest discover -s server -v
 - `POST /v1/register` 和 `POST /v1/login` 接收 user、password。服务端保存独立盐和 scrypt 派生值，只存会话令牌的摘要。客户端令牌仅驻留进程内存，重启应用后需重新登录。在线退出请求 `POST /v1/logout` 撤销该会话，离线退出立即解除本机身份，未撤销的服务器令牌最多 8 小时失效。
 - `GET /v1/data/{user}` 仅返回当前登录账号的最新副本。PUT 和 DELETE 均要求 Bearer 令牌、当前基准版本 base 及请求编号 requestId。PUT 另带 data，即应用导出的 JSON 字符串。服务端校验外层类型，应用在恢复前校验业务字段。请求体上限 2 MiB。
 - 更新、版本递增和去重回执在同一个 SQLite 事务内执行。相同账号、操作、版本和内容生成相同的请求编号。冲突返回 HTTP 409。删除后仅保留递增的版本与无原文的回执，不提供旧版本回滚。客户端不能用过期版本自动覆盖最新删除状态。
-- 本服务用于单机课程演示，采用本地 HTTP 明文连接，数据库中的备份内容未额外加密。只使用虚构数据及独立测试口令。勿开放到局域网或公网。当前只支持一个最新副本，未做多版本灾难恢复、逐字段同步、后台自动合并或账号注销。
+- 课程环境通过 HTTPS 接入，模拟器本地调试使用 HTTP。不要将本地开发端口对外开放。SQLite 中的备份内容未额外加密，仅用虚构数据及独立测试口令。当前只支持一个最新副本，未做多版本灾难恢复、逐字段同步、后台自动合并或账号注销。

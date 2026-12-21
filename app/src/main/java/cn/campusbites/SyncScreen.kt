@@ -26,7 +26,7 @@ private val syncRed = Color(0xFFAA372B)
 private const val scopeText = "口味档案（含偏好和忌口）、收藏、避雷、就餐、反馈及推荐历史"
 
 private enum class IntentSync(val title: String, val detail: String) {
-    UPLOAD("备份到账号", "将本机账号的" + scopeText + "整体替换服务器上的副本。仅传给这台开发电脑，不会公开。"),
+    UPLOAD("备份到账号", "将本机账号的" + scopeText + "上传至课程测试服务，整体替换服务器上的副本。请勿上传真实个人资料。"),
     RESTORE("恢复到本机", "用账号最新的" + scopeText + "整体覆盖本机账号数据。未备份的改动会丢失。若服务器已有删除记录，本机副本也会清除。"),
     CLEAR("移除本机副本", "清除当前身份在本机的" + scopeText + "。不会删除服务器上的备份，之后仍可恢复。"),
     ERASE("删除两端数据", "永久删除当前账号在本机和服务器上的" + scopeText + "。保留登录账号和其他用户的数据。其他设备需联网恢复最新状态。")
@@ -47,7 +47,8 @@ private fun friendlyError(error: Exception): String {
         "local_changed" -> "操作期间本机数据发生变化，已保留当前内容。请重新核对后再操作。"
         "forbidden" -> "无权操作这个账号。"
         "storage_unavailable" -> "开发服务暂时无法保存，请稍后重试。"
-        else -> if (error is IOException) "连接未完成。本机数据可继续使用。请检查电脑上的同步服务，保持内容不变后重试。" else "无法处理同步内容，请检查应用和服务版本。"
+        "rate_limited" -> "操作过于频繁，请稍后重试。"
+        else -> if (error is IOException) "连接未完成。本机数据可继续使用。请检查网络和同步服务，保持内容不变后重试。" else "无法处理同步内容，请检查应用和服务版本。"
     }
 }
 
@@ -186,7 +187,8 @@ fun SyncScreen(bridge: SyncBridge) {
                 textStyle = LocalTextStyle.current.copy(fontSize = 13.sp),
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-            SyncNote("账号用 3–24 位小写字母、数字或下划线。仅供本地模拟器演示，HTTP 明文传输，请勿使用真实密码或敏感资料。")
+            val target = if (BuildConfig.SYNC_BASE.startsWith("https:")) "课程测试服务器（HTTPS）" else "模拟器本地服务（HTTP 明文）"
+            SyncNote("账号用 3–24 位小写字母、数字或下划线。当前连接$target，请勿使用真实密码或敏感资料。")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SyncButton("登录", !busy, Modifier.weight(1f)) { signIn(false) }
                 OutlinedButton(onClick = { signIn(true) }, enabled = !busy, modifier = Modifier.weight(1f)) {

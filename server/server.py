@@ -1,4 +1,4 @@
-"""Loopback-only development service for the CampusBites Android emulator."""
+"""CampusBites WSGI API and local Android development server."""
 from __future__ import annotations
 
 import argparse
@@ -10,14 +10,19 @@ import re
 import secrets
 import sqlite3
 import time
+import uuid
 from contextlib import closing
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from functools import cache
+from http import HTTPStatus
 from pathlib import Path
+from urllib.parse import parse_qsl
+from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 DEFAULT_DB = Path(os.getenv("LOCALAPPDATA", Path.home())) / "CampusBites" / "sync.sqlite3"
 SESSION_SECONDS = 8 * 3600
 MAX_BODY = 2 * 1024 * 1024
 USER = r"[a-z0-9_]{3,24}"
+ASSETS = Path(__file__).resolve().parents[1] / "app/src/main/assets"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     name TEXT PRIMARY KEY, uid TEXT UNIQUE NOT NULL, salt BLOB NOT NULL,
@@ -27,6 +32,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS sessions (
     digest BLOB PRIMARY KEY, owner TEXT NOT NULL REFERENCES users(name), expires INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS sessions_by_expiry ON sessions(expires);
 CREATE TABLE IF NOT EXISTS receipts (
     owner TEXT NOT NULL REFERENCES users(name), request_id TEXT NOT NULL,
     digest BLOB NOT NULL, revision INTEGER NOT NULL,
@@ -47,6 +53,8 @@ def connect(path):
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA secure_delete=ON")
+    # Bound storage for the coursework instance (default 4 KiB pages).
+    conn.execute("PRAGMA max_page_count=131072")
     return conn
 
 
@@ -130,9 +138,42 @@ def modify(conn, user, method, body):
     return dict(revision=head + 1, replay=False)
 
 
+@cache
+def catalog():
+    items = {}
+    for filename, kind in (("szu.json", "校内"), ("nearby.json", "周边")):
+        for row in json.loads((ASSETS / filename).read_text(encoding="utf-8")):
+            # Match Domain.kt decodeMenu / Java UUID.nameUUIDFromBytes.
+            price = "null" if row["price"] is None else str(float(row["price"]))
+            key = "|".join([kind, row["campus"], row["place"], row["stall"],
+                            row["name"], row["spec"], row["url"], price])
+            uid = str(uuid.UUID(bytes=hashlib.md5(key.encode(), usedforsecurity=False).digest(), version=3))
+            items.setdefault(uid, dict(row, id=uid, kind=kind, status="待核实"))
+    version = hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()[:16]
+    return version, list(items.values())
+
+
+def menus(query):
+    pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=True, max_num_fields=6, errors="strict")
+    params = dict(pairs)
+    if (len(params) != len(pairs) or set(params) - {"kind", "campus", "place", "q", "offset", "limit"}
+            or any(not v.strip() or len(v) > 80 for v in params.values())
+            or params.get("kind", "校内") not in ("校内", "周边")
+            or params.get("campus", "粤海") not in ("粤海", "丽湖")):
+        raise Problem(400, "bad_query")
+    offset, limit = params.get("offset", "0"), params.get("limit", "30")
+    if not offset.isdecimal() or not limit.isdecimal() or not 1 <= int(limit) <= 100:
+        raise Problem(400, "bad_query")
+    offset, limit = int(offset), int(limit)
+    version, rows = catalog()
+    q = params.get("q", "").strip().casefold()
+    matches = [r for r in rows if all(r[k] == params[k] for k in ("kind", "campus", "place") if k in params)
+               and any(q in r[k].casefold() for k in ("name", "place", "stall", "category"))]
+    return dict(version=version, total=len(matches), offset=offset, limit=limit,
+                items=matches[offset:offset + limit])
+
+
 def route(conn, method, path, auth, body):
-    if method == "GET" and path == "/health":
-        return {"status": "ok"}
     if method == "POST" and path in ("/v1/register", "/v1/login"):
         require_fields(body, "user", "password")
         name, password = body["user"], body["password"]
@@ -162,23 +203,29 @@ def route(conn, method, path, auth, body):
     return modify(conn, user, method, body)
 
 
-class Handler(BaseHTTPRequestHandler):
-    timeout = 8
+def application(db):
+    initialize(db)
+    catalog()
 
-    def log_message(self, *args):
-        pass  # No access log with usernames or request data.
-
-    def process(self):
+    def handle(env, start_response):
         try:
-            length = int(self.headers.get("Content-Length", "0"))
+            method, path = env["REQUEST_METHOD"], env["PATH_INFO"]
+            length = int(env.get("CONTENT_LENGTH") or 0)
             if not 0 <= length <= MAX_BODY:
                 raise Problem(413, "too_large")
-            if length and self.headers.get_content_type() != "application/json":
+            if length and env.get("CONTENT_TYPE", "").split(";")[0].strip().lower() != "application/json":
                 raise Problem(415, "json_required")
-            body = json.loads(self.rfile.read(length).decode()) if length else {}
-            with closing(connect(self.server.db)) as conn, conn:
-                conn.execute("BEGIN IMMEDIATE")
-                result = route(conn, self.command, self.path, self.headers.get("Authorization", ""), body)
+            if method == "GET" and path == "/v1/menus":
+                result = menus(env.get("QUERY_STRING", ""))
+            else:
+                body = json.loads(env["wsgi.input"].read(length).decode()) if length else {}
+                with closing(connect(db)) as conn, conn:
+                    if method == "GET" and path == "/health":
+                        conn.execute("SELECT 1 FROM users LIMIT 1")
+                        result = {"status": "ok"}
+                    else:
+                        conn.execute("BEGIN" if method == "GET" else "BEGIN IMMEDIATE")
+                        result = route(conn, method, path, env.get("HTTP_AUTHORIZATION", ""), body)
             status = 200
         except Problem as err:
             status, result = err.status, err.body
@@ -187,21 +234,23 @@ class Handler(BaseHTTPRequestHandler):
         except sqlite3.Error:
             status, result = 503, {"error": "storage_unavailable"}
         payload = json.dumps(result, ensure_ascii=False).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
+        start_response(f"{status} {HTTPStatus(status).phrase}", [
+            ("Content-Type", "application/json; charset=utf-8"),
+            ("Cache-Control", "no-store"), ("Content-Length", str(len(payload)))])
+        return [payload]
 
-    do_GET = do_POST = do_PUT = do_DELETE = process
+    return handle
+
+
+class Handler(WSGIRequestHandler):
+    timeout = 8
+
+    def log_message(self, *args):
+        pass  # No access log with usernames or request data.
 
 
 def service(db, port=8765):
-    initialize(db)
-    httpd = HTTPServer(("127.0.0.1", port), Handler)
-    httpd.db = db
-    return httpd
+    return make_server("127.0.0.1", port, application(db), handler_class=Handler)
 
 
 def main():

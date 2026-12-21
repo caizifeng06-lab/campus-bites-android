@@ -31,7 +31,7 @@ internal class SyncError(val code: String, val revision: Long = -1) : IOExceptio
 internal data class RemoteData(val revision: Long, val json: String?)
 
 internal object SyncClient {
-    private const val URL_BASE = "http://10.0.2.2:8765/v1/"
+    private const val URL_BASE = BuildConfig.SYNC_BASE
     var session: SyncSession? = null
 
     private suspend fun request(
@@ -54,6 +54,8 @@ internal object SyncClient {
                 connection.outputStream.use { it.write(bytes) }
             }
             val status = connection.responseCode
+            if (status == 429) throw SyncError("rate_limited")
+            if (status == 413) throw SyncError("too_large")
             val stream = if (status == 200) connection.inputStream else connection.errorStream
             val result = JSONObject(stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: "{}")
             if (status != 200) throw SyncError(result.optString("error"), result.optLong("revision", -1))

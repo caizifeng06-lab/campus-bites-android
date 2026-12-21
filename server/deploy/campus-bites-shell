@@ -1,0 +1,34 @@
+#!/bin/bash -p
+# Root-owned login shell. Ignore shell arguments. Only the sandbox receives client input.
+set -euo pipefail
+umask 077
+cd /
+export PATH=/usr/bin:/bin
+mountpoint -q /srv/campusdev || exit 1
+args=(--unshare-all --unshare-user --disable-userns --assert-userns-disabled
+    --die-with-parent --new-session --hostname campus-bites --cap-drop ALL
+    --clearenv --setenv HOME /work --setenv USER CZF --setenv LOGNAME CZF
+    --setenv PATH /usr/bin:/bin --setenv LANG C.UTF-8 --setenv TERM xterm-256color
+    --setenv SHELL /bin/bash --setenv PS1 'CZF@campus-bites:\w\$ '
+    --proc /proc --dev /dev --tmpfs /tmp
+    --symlink usr/bin /bin --symlink usr/lib64 /lib64
+    --ro-bind /etc/campus-bites/dev-etc /etc
+    --bind /srv/campusdev/work /work --chdir /work)
+for path in /usr/lib64 /usr/share/terminfo /usr/share/vim /usr/share/git-core /usr/libexec/openssh/sftp-server; do
+    args+=(--ro-bind "$path" "$path")
+done
+for tool in bash cat chmod cp cut date df diff du echo env find git grep head id less ls mkdir mv ps pwd rm rmdir sed sort tail tar touch tr uname uniq wc whoami xargs gzip curl vim sqlite3 python3.11 gawk sleep clear stat ln readlink realpath printf script stty; do
+    args+=(--ro-bind "/usr/bin/$tool" "/usr/bin/$tool")
+done
+args+=(--symlink bash /usr/bin/sh --symlink python3.11 /usr/bin/python3
+       --symlink python3 /usr/bin/python --symlink vim /usr/bin/vi --symlink gawk /usr/bin/awk)
+case "${SSH_ORIGINAL_COMMAND-}" in
+    '') if [[ -t 0 ]]; then
+            cmd=(/usr/bin/script -qec 'exec /bin/bash --noprofile --norc -i' /dev/null)
+        else
+            cmd=(/bin/bash --noprofile --norc)
+        fi ;;
+    /usr/libexec/openssh/sftp-server|internal-sftp) cmd=(/usr/libexec/openssh/sftp-server -d /work) ;;
+    *) cmd=(/bin/bash --noprofile --norc -c "$SSH_ORIGINAL_COMMAND") ;;
+esac
+exec /usr/bin/bwrap "${args[@]}" -- "${cmd[@]}"
