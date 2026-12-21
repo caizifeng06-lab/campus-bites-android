@@ -8,6 +8,21 @@ P0 已记录 0 轮 · P1 已记录 0 轮 · P2 已记录 0 轮
 
 实地核价与真人部分保留 FIELD_PENDING。暂缓的外部调用保留 DEFERRED_EXTERNAL。生产未发布，管理网页由独立协作者开发。
 
+## D16　凭图回看原餐与换号隔离
+
+2026-12-22 · 3d85eb1 · US08、US30、US29 · [#52](https://github.com/caizifeng06-lab/campus-bites-android/issues/52)、[#45](https://github.com/caizifeng06-lab/campus-bites-android/issues/45)、[#59](https://github.com/caizifeng06-lab/campus-bites-android/issues/59)
+
+餐单详情、收藏及推荐历史按同一供给的现行授权取图。历史价格与反馈保留当时记录，手填无可靠关联时不补图。
+
+Android 89 项、Lint 和工具 74 项通过。隔离 APK 在 1440×3200 复测上周日午餐，另外核对手填、撤图和第二账号，保留 17 张截图与 10 段录像。
+
+US08-01 回访两次均 3 次点击打开上周日详情，成交 8.5 元，现价 9 元。另一个账号未显示原记录、收藏或推荐历史。
+US30-03 撤图后目标图消失，其他菜图、当时的金额及喜欢的感受保留。
+
+独立复跑分级验收，检查弱网、过期授权和相邻分店。
+
+[详细记录与证据位置](../../docs/reviews/development-recall.md)
+
 ## D15　高清演示与交叉试用演练
 
 2026-12-22 · fded248 · US10、US01、US30 · [#10](https://github.com/caizifeng06-lab/campus-bites-android/issues/10)、[#53](https://github.com/caizifeng06-lab/campus-bites-android/issues/53)、[#54](https://github.com/caizifeng06-lab/campus-bites-android/issues/54)

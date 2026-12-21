@@ -52,3 +52,5 @@ US10-02 演练 8 个合成角色，普通与应用各 6/8 完成。
 US10-03 按七天回访口径校验分母，缺答单列。
 US10-04 注入错误价格后停试，保留五份空表。
 US01-01 演示 24 道菜有 13 张对应图，实地核实待做。 ../../reviews/development-pilot.md | https://github.com/caizifeng06-lab/campus-bites-android/issues/10 | https://github.com/caizifeng06-lab/campus-bites-android/issues/53 | https://github.com/caizifeng06-lab/campus-bites-android/issues/54",合成演练不评价真人效率。现场核价、试用与回访均 FIELD_PENDING。,,,按设备请求主图和缩略图，核实三份授权。三窗口演练覆盖选菜、空态、放弃、失访、错误即停和统计。,按逐项验收表补证并累计复验。
+开发批次 D16（不计正式轮次）,2026-12-22,关联提交 3d85eb1,凭图回看原餐与换号隔离,US08、US30、US29,"Android 89 项、Lint 和工具 74 项通过。隔离 APK 在 1440×3200 复测上周日午餐，另外核对手填、撤图和第二账号，保留 17 张截图与 10 段录像。 US08-01 回访两次均 3 次点击打开上周日详情，成交 8.5 元，现价 9 元。另一个账号未显示原记录、收藏或推荐历史。
+US30-03 撤图后目标图消失，其他菜图、当时的金额及喜欢的感受保留。 ../../reviews/development-recall.md | https://github.com/caizifeng06-lab/campus-bites-android/issues/52 | https://github.com/caizifeng06-lab/campus-bites-android/issues/45 | https://github.com/caizifeng06-lab/campus-bites-android/issues/59",独立复跑分级验收，检查弱网、过期授权和相邻分店。,,,餐单详情、收藏及推荐历史按同一供给的现行授权取图。历史价格与反馈保留当时记录，手填无可靠关联时不补图。,按逐项验收表补证并累计复验。
