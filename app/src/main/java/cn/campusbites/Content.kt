@@ -28,8 +28,9 @@ fun Content(b:Bites){
         Route.Records,Route.Report,Route.Manual,Route.Eat,Route.Feedback->Journal(b)
         Route.Correction,Route.Changes,Route.Review->Moderation(b)
         Route.Groups->Groups(b)
-        Route.PlaceReviews,Route.WritePlace->PublicReviews(b)
+        Route.PlaceReviews,Route.WritePlace,Route.OfferReviews,Route.WriteOffer->PublicReviews(b)
         Route.RatingQueue->RatingQueue(b)
+        Route.MyReviews->MyReviews(b)
         Route.Mine->Account(b)
         Route.History,Route.Marks->CollectionPage(b)
         Route.Favorite,Route.Block->ConfirmMark(b)
@@ -77,6 +78,7 @@ private fun Account(b:Bites){
         AccountLine("收藏与避雷",Icons.Outlined.BookmarkBorder,
             "收藏 "+info.strings("favorites").size+" · 避雷 "+info.strings("blocked").size){b.go(Route.Marks)}
         AccountLine("推荐历史",Icons.Outlined.History){b.go(Route.History)}
+        if(info.s("role")=="student")AccountLine("我的评价",Icons.Outlined.RateReview,b.f.campus){b.go(Route.MyReviews)}
         AccountLine("反馈来源",Icons.Outlined.Forum){b.go(Route.Feedback)}
         HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
         AccountLine("纠错进度",Icons.AutoMirrored.Outlined.FactCheck){b.go(Route.Changes)}

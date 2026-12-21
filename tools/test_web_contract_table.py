@@ -148,6 +148,52 @@ class TableTests(unittest.TestCase):
             with self.subTest(key=key,field=field),self.assertRaises(ValueError):
                 table.validate(rows)
 
+    def test_review_endpoints_stay_separate_from_admin_proposal(self):
+        rows = {r["编号"]:r for r in self.rows}
+        names = ["PLACE-REVIEWS","PLACE-RATE","PLACE-WITHDRAW","OFFER-REVIEWS","OFFER-RATE","OFFER-WITHDRAW",
+                 "REVIEW-REPORT","REVIEW-APPEAL","REVIEW-QUEUE","REVIEW-DECIDE","REVIEW-MINE"]
+        for key in names:
+            self.assertTrue(key in rows,key)
+            self.assertEqual(rows[key]["级别"],"P0")
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                table.validate([r for r in self.rows if r["编号"]!=key])
+        self.assertEqual(rows["REVIEW-REPORTS"]["级别"],"P1")
+        for key,field,value in (
+            ("REVIEW-REPORTS","路径","/v2/reviews/queue"),("REVIEW-REPORT","路径","/v2/admin/review-reports"),
+            ("PLACE-RATE","方法","POST"),("OFFER-WITHDRAW","方法","PUT"),
+            ("REVIEW-MINE","Web接入","lab 未放行"),("PLACE-WITHDRAW","Web接入","lab 未放行"),
+            ("REVIEW-APPEAL","Web接入","lab 未放行"),("REVIEW-DECIDE","参数类型与单位","reason"),
+            ("OFFER-REVIEWS","故事","US25"),("PLACE-REVIEWS","Issue",rows["HEALTH"]["Issue"]),
+            ("OFFER-RATE","测试命令","python tools/web_contract_table.py --id OFFER-RATE"),
+            ("REVIEW-QUEUE","参数类型与单位","page:int"),("REVIEW-MINE","故事","US31")):
+            case = deepcopy(rows)
+            case[key][field] = value
+            with self.subTest(key=key,field=field),self.assertRaises(ValueError):
+                table.validate(list(case.values()))
+
+    def test_review_examples_guard_against_mixed_targets_and_private_fields(self):
+        for key,path,value in (
+            ("PLACE-REVIEWS","target.kind","offer"),("OFFER-REVIEWS","target.placeId","not-an-id"),
+            ("OFFER-REVIEWS","summary.distribution",[0,2,0,2,2]),("PLACE-REVIEWS","summary.average",4.1),
+            ("PLACE-REVIEWS","rating_version",True),("OFFER-RATE","revision",0),
+            ("REVIEW-REPORT","status","hidden"),("REVIEW-APPEAL","status","visible"),
+            ("REVIEW-MINE","items.mine",False),("REVIEW-QUEUE","items.actor","private"),
+            ("REVIEW-QUEUE","items.actions",["bad_action"]),("PLACE-WITHDRAW","status","visible"),
+            ("OFFER-REVIEWS","target.mealId","private"),("REVIEW-DECIDE","replay",1)):
+            rows = deepcopy(self.rows)
+            entry = next(r for r in rows if r["编号"]==key)
+            sample = json.loads(entry["返回样例"])
+            target = sample
+            parts = path.split(".")
+            for part in parts[:-1]:
+                target = target[part]
+                if isinstance(target,list):
+                    target = target[0]
+            target[parts[-1]] = value
+            entry["返回样例"] = json.dumps(sample,ensure_ascii=False)
+            with self.subTest(key=key,path=path),self.assertRaises(ValueError):
+                table.validate(rows)
+
     def test_us04_samples_cannot_mix_versions_or_apply_an_unconfirmed_action(self):
         for key,field,value in [
             ("FEEDBACK","result.mealId",""),("FEEDBACK","resource","meals"),

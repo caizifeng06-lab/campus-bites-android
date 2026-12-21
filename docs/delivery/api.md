@@ -39,6 +39,15 @@
 | POST /v1/changes/{id}/withdraw、/read · `6a1e589` | 均传空对象，仅申请人可用。待审才可撤回。已采纳、已驳回或版本冲突才可标记已读。两种操作按原号重复均幂等 | 非本人 404，状态不符 409。已撤回不可再审核。已读不改原审批结论或目录版本。与媒体撤回分开 |
 | POST /v1/changes/{id}/review · `6a1e589` | 授权异人提交 ok 和 reason。HTTP 200 仍须看 result。版本冲突时按 old、item、current 区分原值、申请值及审核当时的状态，conflictReason 说明原因。缺供给 current 为 null，非供应时 priceCents 为 null | 快照随审核冻结。再次纠错前重读现价，不能把历史 current 当成最新。售罄申请如已过餐或不可供应，409 保留待审。未知结果重新查原号、结论及理由。旧记录缺快照时不猜测 |
 
+## 公开评价与个人账本
+
+[分店 #59](https://github.com/caizifeng06-lab/campus-bites-android/issues/59) 和 [菜品 #60](https://github.com/caizifeng06-lab/campus-bites-android/issues/60) 的服务修订分别为 `cf0afad`、`fe67ef5`。[评价契约](reviews-api.md)列出请求示例与旧版本迁移，[接口验收表](web-api.csv)区分本人、公开、审核三类权限。
+
+- 以 /v2/reviews/place/{placeId} 和 /v2/reviews/offer/{offerId} 区分分店与稳定供给。GET 可匿名，PUT 与 DELETE 用学生本人会话、requestId 和 baseRevision。公开短评未选择关联时不带个人记餐编号。旧版本先重读核对，未知结果沿用原请求。
+- GET /v2/reviews/mine 仅查本人当前校区，撤回后移出列表。举报、申诉与审核操作使用评价号。队列按校区授权，申诉由其他维护者处理。不得使用管理权限代读个人账本。
+- 观察 rating_version，拒绝倒退或过期分页。ratingSummary 和 placeRatingSummary 在展示时读取。已成交、已审核的快照不补写。少于五人不公布均分，推荐使用的菜分与店分独立，评分变化不使记餐失效。
+- 旧表升级在同一事务内迁移并核对外键、旧请求回放与撤回状态。若中途失败，整笔回滚。降级时停止两类新写入，保留完整新库和事件，在隔离副本验证旧读者。严禁把菜评分合并入店评。
+
 ## 迁移与隔离核对
 
 旧库升级前核实一致副本，旧删除回执优先，残缺账本返回 503。见 [US32 恢复测试](us32-server.md)。新档案字段在原分项表保存。媒体申请及变体通过增量表安装。只在临时库重演，历史隐私、个人反馈不得直接公开。回退前保留撤权与审核事件，无法核对时关闭相关展示，先在一致副本上复验旧读者。

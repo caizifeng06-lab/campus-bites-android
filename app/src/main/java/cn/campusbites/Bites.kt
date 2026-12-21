@@ -58,11 +58,7 @@ class Bites:ViewModel(){
     private val configRevisions=mutableMapOf<String,Long>()
     private var reviewVersion=0L
     private fun observeRatings(data:J,required:Boolean=false){
-        if(!required && reviewVersion==0L && !data.has("rating_version"))return
-        val v=data.opt("rating_version")
-        if((v !is Long && v !is Int) || data.optLong("rating_version")<maxOf(1L,reviewVersion))
-            throw CloudError(409,"stale_snapshot")
-        reviewVersion=data.optLong("rating_version")
+        reviewVersion=ratingFloor(data,maxOf(reviewVersion,if(required)1L else 0L))
     }
     private var sequence=0
     var epoch by mutableIntStateOf(0)
@@ -244,7 +240,8 @@ class Bites:ViewModel(){
             p.cfg.optLong("media_version") < cfg.optLong("media_version") ||
             (member && (p.me.s("uid") != me.s("uid") || p.me.i("revision") < me.i("revision"))))
             throw CloudError(409,"stale_snapshot")
-        observeRatings(p.cfg)
+        val floor=ratingFloor(p.cfg,reviewVersion)
+        reviewVersion=if(p.rank.length()==0)floor else ratingFloor(p.rank,floor)
         configRevisions[campus]=next
         if (cfg.optLong("media_version") != p.cfg.optLong("media_version")) CloudApi.clear()
         if(p.scope.campus!=f.campus || p.scope.day!=f.day || p.scope.period!=f.period){
@@ -470,10 +467,28 @@ class Bites:ViewModel(){
         }else if(gate!=Gate.App)cancel()
         else if(stack.size>1){
             discardDraft()
+            val fromReviews=route in listOf(Route.OfferReviews,Route.PlaceReviews,Route.RatingQueue)
             positions.remove(route)
             stack=stack.dropLast(1)
             error="";message=""
+            if(fromReviews && route==Route.Detail && reviewVersion>cfg.optLong("rating_version")){
+                val dest=target
+                val key=session
+                val scope=f
+                val current=J(cfg.toString()).put("rating_version",reviewVersion)
+                // Remove old numbers while the detail is being refreshed, including on network failure.
+                val bare=J(dest.item.toString()).apply{remove("ratingSummary");remove("placeRatingSummary")}
+                stack=stack.dropLast(1)+Target(Route.Detail,bare)
+                work({readItem(current,scope,dest.id).also{matchOffers(current,scope,key,listOf(it))}},
+                    {recoverOffer(it,dest.item)}){stack=stack.dropLast(1)+Target(Route.Detail,it)}
+            }else if(route==Route.Home)refreshOldRank()
         }else if(tab!=0)go(Route.Home) else logout()
+    }
+    private fun refreshOldRank(){
+        if(reviewVersion>rank.optLong("rating_version") && cfg.has("rating_version")){
+            rank=J()
+            refresh()
+        }
     }
     fun go(r:Route,item:J?=null)=open(Target(r,item))
     private fun show(dest:Target){
@@ -503,12 +518,13 @@ class Bites:ViewModel(){
             error="无权审核当前校区"
             return
         }
-        if(r==Route.WritePlace || r==Route.PlaceReviews){
+        if(r in listOf(Route.WritePlace,Route.PlaceReviews,Route.WriteOffer,Route.OfferReviews)){
             if(!validId(dest.id)){error="请从门店进入评价";return}
-            val page=dest.copy(route=Route.PlaceReviews)
+            val page=dest.copy(route=if(r==Route.WriteOffer || r==Route.OfferReviews)Route.OfferReviews else Route.PlaceReviews)
             if(target!=page)show(page)
             return
         }
+        if(r==Route.Home){show(dest);refreshOldRank();return}
         if(r==Route.Yesterday){change(f.copy(yesterday=!f.yesterday,action="rank",previous=""));return}
         val c=cfg
         val want=f

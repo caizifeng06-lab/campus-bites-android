@@ -19,7 +19,8 @@ STAGES={
     GROUPS GROUP-CREATE GROUP-JOIN GROUP-LEAVE GROUP-SUBMIT CHANGE-READ CHANGE-WITHDRAW
     BOOT CATALOG MENUS OFFER COMPARE DIRECTORY SELECT TRIAL INSPECT PREVIEW FEEDBACK MEALS HISTORY
     RECEIPT CHANGES DETAIL PRICE WINDOW SOLD DECIDE MEDIA GAPS SUBMIT REPORT PHOTOS PRIVATE-PHOTO
-    PHOTO-REVIEW WITHDRAW""",
+    PHOTO-REVIEW WITHDRAW PLACE-REVIEWS PLACE-RATE PLACE-WITHDRAW OFFER-REVIEWS OFFER-RATE
+    OFFER-WITHDRAW REVIEW-REPORT REVIEW-APPEAL REVIEW-QUEUE REVIEW-DECIDE REVIEW-MINE""",
     'P1':"""SESSION USERS ACCESS SUMMARY HEAT QUEUE QUEUE-ONE VENUES VENUE-PREVIEW VENUE-CHANGE
     VENUE-REVIEW ADMIN-SOLD ADMIN-MEDIA ADMIN-ACTION EFFECTIVE DRAFTS DRAFT-ONE CONFIG-PREVIEW
     CONFIG-SAVE CONFIG-CANCEL CONFIG-REVIEW CONFIG-HISTORY REVIEW-REPORTS AUDIT REVERT LINK""",
@@ -29,8 +30,21 @@ PROPOSALS=['#41 身份复核','#41 账号列表','#41 变更授权','#41 工作�
            '#42 售罄','#45 图片投稿','#45 审核、举报、撤图','#57 配置与回退','#42 #58 审计与恢复']
 ISSUE=r'https://github\.com/caizifeng06-lab/campus-bites-android/issues/[1-9]\d*'
 SCENARIOS='成功 空数据 拒绝 冲突 超时 限流 服务异常'.split()
+REVIEW_WRITE='id revision replay status rating_version'
+REVIEW_PAGE='target.id target.kind target.campus target.name target.branchHint summary.count summary.average summary.distribution summary.sample items.id items.stars next mine rating_version'
+RATINGS={
+    **{kind.upper()+'-'+key:(method,'/v2/reviews/'+kind+'/{'+kind+'Id}',fields)
+       for kind in ('place','offer') for key,method,fields in (
+           ('REVIEWS','GET',REVIEW_PAGE),('RATE','PUT',REVIEW_WRITE),('WITHDRAW','DELETE',REVIEW_WRITE))},
+    **{'REVIEW-'+op.upper():('POST','/v2/reviews/{reviewId}/'+op,REVIEW_WRITE)
+       for op in ('report','appeal','decide')},
+    'REVIEW-MINE':('GET','/v2/reviews/mine','campus items.id items.target.kind items.target.id items.mine items.canEdit next rating_version'),
+    'REVIEW-QUEUE':('GET','/v2/reviews/queue','campus items.id items.target.kind items.target.id items.actions items.reason next rating_version'),
+}
 # Samples are excerpts showing the changed behavior, not schemas for all valid responses.
 EXCERPTS={
+    **RATINGS,
+    'REVIEW-REPORTS':('GET','/v2/admin/review-reports','items nextCursor'),
     'REGISTER':('POST','/v1/register','role scopes expires revision'),
     'LOGIN':('POST','/v1/login','role scopes expires revision'),
     'LOGOUT':('POST','/v1/logout','ok'),
@@ -192,6 +206,54 @@ def validate_handoff(row,sample):
                 'DECIDE 同餐价格竞争示例须区分原值、申请值与审核时快照')
 
 
+def validate_rating(row,sample):
+    key=row['编号']
+    offer=key.startswith('OFFER-') or key=='REVIEW-MINE'
+    place=key.startswith('PLACE-')
+    pairs=[('US25','59')] if place else [('US26','60')] if offer else [('US25','59'),('US26','60')]
+    suite='test_reviews.py' if place else 'test_offer_reviews.py' if offer else 'test*reviews.py'
+    require(all(story in row['故事'].split() and any(url.endswith('/'+issue) for url in row['Issue'].split())
+                for story,issue in pairs) and suite in row['测试命令'],f'{key} 缺对应故事、Issue 或评价专项')
+    if row['服务实测']=='PASS':
+        source='development-place-reviews.md' if place else 'development-offer-reviews.md'
+        require(source in row['实测证据'] and 'reviews-api.md' in row['实测证据'],f'{key} 缺独立评价证据')
+    if key not in ('PLACE-REVIEWS','OFFER-REVIEWS','REVIEW-QUEUE','REVIEW-DECIDE'):
+        require(row['Web接入']=='禁止代理',f'{key} 不得代学生操作或读取本人记录')
+    require(not re.search(r'"(?:mealId|uid|actor|owner|author|reviewer|user|feedback|profile|order)"\s*:',
+                          row['返回样例'],re.I),f'{key} 不得展示身份或私密来源')
+    require(version(sample['rating_version']) and sample['rating_version']>0,f'{key} 评分版本无效')
+    fields=row['参数类型与单位']
+    if row['方法']!='GET':
+        require('requestId' in fields and 'baseRevision' in fields and
+                (row['方法']!='POST' or 'reason' in fields),f'{key} 写入参数不完整')
+        status={'REVIEW-APPEAL':'appealed','REVIEW-DECIDE':'hidden'}.get(key,
+                   'withdrawn' if key.endswith('-WITHDRAW') else 'visible')
+        require(identifier(sample['id']) and version(sample['revision']) and sample['revision']>0
+                and type(sample['replay']) is bool and sample['status']==status,f'{key} 回执状态或修订错误')
+        return
+    require('cursor' in fields and isinstance(sample['next'],str) and type(sample['items']) is list
+            and sample['items'] and all(type(i) is dict and identifier(i.get('id')) for i in sample['items']),
+            f'{key} 需有效分页与合成条目')
+    item=sample['items'][0]
+    if key in ('REVIEW-QUEUE','REVIEW-MINE'):
+        require('campus' in fields and identifier(item['target']['id']) and item['target']['kind'] in ('place','offer')
+                and item['target'].get('campus')==sample['campus'],f'{key} 校区或目标不匹配')
+        if key=='REVIEW-MINE':
+            require(item['mine'] is True and type(item['canEdit']) is bool,f'{key} 只列本人')
+        else:
+            require(item['actions']==['dismiss','hide'] and item['reason']=='隐私',f'{key} 应为待处理隐私举报')
+        return
+    target=sample['target']
+    require(identifier(target['id']) and target['kind']==('offer' if offer else 'place') and
+            (not offer or (identifier(target.get('placeId')) and all(k in target for k in ('place','stall','windowId','spec')))),
+            f'{key} 对象类型或分店定位不符')
+    summary=sample['summary']
+    require(sample['mine'] is None and summary['sample']=='充足' and summary['count']==5
+            and summary['distribution']==[0,1,0,2,2] and summary['average']==4.0
+            and all(type(x['stars']) is int and 1<=x['stars']<=5 for x in sample['items']),
+            f'{key} 游客示例与五人实际分布不符')
+
+
 def validate_excerpt(row,sample):
     key=row['编号']
     method,path,fields=EXCERPTS[key]
@@ -205,6 +267,8 @@ def validate_excerpt(row,sample):
             value=value[part]
     if key in RECOVERY|MAINTENANCE:
         validate_handoff(row,sample)
+    if key in RATINGS:
+        validate_rating(row,sample)
     if key in ('SELECT','FEEDBACK','PREVIEW'):
         require('US04' in row['故事'].split() and any(url.endswith('/4') for url in row['Issue'].split()),
                 f'{key} 缺 US04 或原反馈 Issue')

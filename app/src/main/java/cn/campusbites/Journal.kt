@@ -275,6 +275,7 @@ private fun ReviewRow(b: Bites, row: J, edit: () -> Unit, close: () -> Unit) {
         if (row.feedbackText().isNotEmpty()) Secondary("撤回反馈",enabled = !b.busy){confirm="feedback"}
         Secondary("删除记录",enabled = !b.busy){confirm="meals"}
         Secondary("返回列表",enabled = !b.busy,action = close)
+        ReceiptReviewLinks(b,row)
     }
 }
 

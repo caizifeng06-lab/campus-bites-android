@@ -19,7 +19,16 @@ private fun bootstrap(campus:String):J{
     return cfg
 }
 
+internal fun ratingFloor(data:J,floor:Long=0):Long{
+    if(floor==0L && !data.has("rating_version"))return 0
+    val value=data.opt("rating_version")
+    if((value !is Long && value !is Int) || data.optLong("rating_version")<maxOf(1L,floor))
+        throw CloudError(409,"stale_snapshot")
+    return data.optLong("rating_version")
+}
+
 private fun page(cfg:J,f:MealScope,row:J){
+    ratingFloor(row,ratingFloor(cfg))
     checkPins(cfg,row)
     require(row.s("day")==f.day && row.s("period")==f.period && row.s("campus")==f.campus)
 }

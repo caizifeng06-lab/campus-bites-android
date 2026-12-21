@@ -1,0 +1,561 @@
+"""US26. Real Android review UI, isolated HTTPS, synthetic food and accounts.
+
+Run python tools/offer_reviews_journey.py <new-private-folder> after building
+the loopback APK. No device, credential or endpoint arguments are accepted.
+"""
+import argparse
+from contextlib import closing, contextmanager
+from io import BytesIO
+import json
+from pathlib import Path
+from uuid import uuid4
+
+from client_lab import APK, CERT, PASSWORD, find, launch, requests, sandbox, server
+from device_record import Recording
+from device_ui import UI
+from lab import PRIMARY, Blocked, adb, devices
+from layout_journey import guard
+import place_reviews_journey as places
+from place_reviews_journey import (A, B, BASE, LOW, HIGH, REVIEWS, QUEUE, SEEDS, FIRST,
+                                  action, caption, only_write, payload, public_only,
+                                  refresh, shot, sign_in, verify_summary)
+from receipt_journey import see, tap
+from storage_ui import identity, installed
+from supply_journey import NAME, TARGET, check_apk, owners
+from test_ranking import SCOPE
+from verify import ROOT, save
+import catalog_store as store
+
+
+PATH = REVIEWS+'offer/'+TARGET
+PRIVATE = '隔离个人备注只在餐单'
+COMMENT = '番茄略酸，鸡蛋很嫩'
+LINK = '关联这餐，仅标注自报吃过'
+LABEL = '一食堂 · 03 号窗口 · 份'
+ALIASES = ('三窗标准滑蛋','九窗标准滑蛋','三窗小份滑蛋','东门标准滑蛋')
+LOCATIONS = (('一食堂','03 号窗口','份'),('一食堂','09 号窗口','份'),
+             ('一食堂','03 号窗口','小份'),('隔离东门食堂','03 号窗口','份'))
+STORE_STARS = (1,2,3,4,5)
+OTHERS = ((1,1,1,1,1),(5,),(3,4))
+ACTORS = (*SEEDS,B)
+
+
+def no_private(value):
+    public_only(value)
+    encoded = json.dumps(value,ensure_ascii=False)
+    assert PRIVATE not in encoded and '仅记录' not in encoded
+    def walk(obj):
+        if isinstance(obj,dict):
+            assert not obj.keys() & {'note','feedback','rating','action','privateFeedback'}
+            for v in obj.values():
+                walk(v)
+        if isinstance(obj,list):
+            for v in obj:
+                walk(v)
+    walk(value)
+
+
+def ledgers(db):
+    return [identity(db,name) for name in (*ACTORS,A,FIRST)]
+
+
+def private_meal(db):
+    row, = identity(db,A)['meals']
+    assert (row['name'],row['offer'],row['spec'],row['priceCents'])==(NAME,TARGET,'份',1000)
+    assert (row['comment'],row['note'],row['action'])==(PRIVATE,'太油','仅记录')
+    return row
+
+
+def conflict(events):
+    writes = [e for e in events if e['method']!='GET']
+    assert len(writes)==1
+    row = writes[0]
+    assert row['method']=='PUT' and row['auth'] and row['path']==PATH and row['status']==409
+
+
+def fixture(db):
+    """Keep the seven verified offers, add three unverified namesakes with unique search aliases."""
+    with closing(server.connect(db)) as c,c:
+        c.execute('BEGIN IMMEDIATE')
+        for name in SEEDS:
+            server.create_user(c,name,PASSWORD)
+        rows = []
+        version = store.bump(c)
+        for index,(place,stall,spec) in enumerate(LOCATIONS):
+            key = str(uuid4()) if index else TARGET
+            if index:
+                item = dict(id=key,kind='校内',name=NAME,category='饭类',place=place,stall=stall,
+                            campus=SCOPE['campus'],spec=spec,date=SCOPE['day'],source='隔离历史样本',
+                            price=None,status='待核实',url='')
+                store.insert_offer(c,item,version)
+            c.execute("INSERT INTO venue_details VALUES(?,'','',?)",(key,json.dumps([ALIASES[index]])))
+            row = next(store.select_items(c,**SCOPE,uid=key))
+            assert row['supplyState']==('pending' if index else 'verified')
+            assert (row['place'],row['stall'],row['spec'])==LOCATIONS[index]
+            rows.append(row)
+        return rows
+
+
+def route(row):
+    return REVIEWS+'offer/'+row['id']
+
+
+@contextmanager
+def replay(proxy,api,method,meal=None):
+    """Inspect only one public mutation in memory and exercise real idempotency."""
+    assert method in ('PUT','DELETE') and proxy.inject is None
+    bodies = []
+    def observe(app,env,start):
+        if env['REQUEST_METHOD']==method and env['PATH_INFO']==PATH:
+            raw = env['wsgi.input'].read(int(env['CONTENT_LENGTH']))
+            env['wsgi.input'] = BytesIO(raw)
+            bodies.append(json.loads(raw))
+        return app(env,start)
+    proxy.inject = observe
+    try:
+        yield
+    finally:
+        proxy.inject = None
+    body, = bodies
+    assert set(body)<={'requestId','baseRevision','stars','tags','comment','mealId'}
+    assert ('mealId' in body)==bool(meal) and body.get('mealId')==meal
+    assert PRIVATE not in json.dumps(body,ensure_ascii=False)
+    before = api.call(A,PATH)
+    result = api.call(A,PATH,method,body)
+    assert result['replay'] and result['rating_version']==before['rating_version']
+    assert result['id']==before['mine']['id'] and result['revision']==before['mine']['revision']
+    assert before==api.call(A,PATH)
+
+
+class Probe(places.Probe):
+    def read(self,row,stars):
+        data = self.call(None,route(row))
+        no_private(data)
+        target = data['target']
+        assert target['kind']=='offer'
+        assert all(target[k]==row[k] for k in (
+            'id','name','campus','place','placeId','stall','windowId','spec'))
+        assert data['mine'] is None and not any(r['mine'] for r in data['items'])
+        verify_summary(data['summary'],stars)
+        assert sorted(r['stars'] for r in data['items'])==sorted(stars)
+        assert len({r['id'] for r in data['items']})==len(stars)
+        return data
+
+    def rank(self):
+        data = self.call(None,'/v2/selection','POST',SCOPE)
+        choices = data['items']
+        row, = [r for r in choices if r['id']==TARGET]
+        assert not any(r['id'] in {x['id'] for x in self.rows[1:]} for r in choices)
+        order = [(r['id'],r['score']) for r in choices]
+        contribution = [f for f in row['factors'] if f['key']=='offerRating']
+        assert all(f['source']=='reviews' and 0<f['points']<=1 for f in contribution)
+        return row,order,contribution
+
+    def seed(self,rows):
+        self.rows = rows
+        self.store = REVIEWS+'place/'+rows[0]['placeId']
+        for index,actor in enumerate(ACTORS):
+            self.call(actor,self.store,'PUT',payload(0,stars=STORE_STARS[index]))
+        self.direct = self.call(None,self.store)['summary']
+        verify_summary(self.direct,STORE_STARS)
+        for row,stars in zip(rows[1:],OTHERS):
+            for actor,star in zip(ACTORS,stars):
+                self.call(actor,route(row),'PUT',payload(0,stars=star))
+            self.read(row,stars)
+        self.price = 1000
+        self.tag = self.read(rows[0],())['tags'][0]
+        _,self.order,flags = self.rank()
+        assert not flags and self.order[0][0]==TARGET
+        for i,(actor,star) in enumerate(zip(SEEDS,BASE)):
+            self.call(actor,PATH,'PUT',payload(0,stars=star,tags=[self.tag] if not i else []))
+            self.read(rows[0],BASE[:i+1])
+            _,current,flags = self.rank()
+            assert current==self.order and not flags
+
+    def verify(self,stars,linked=False):
+        data = self.read(self.rows[0],stars)
+        current = [r for r in data['items'] if r['comment']]
+        if len(stars)==5:
+            row, = current
+            assert row['comment']==COMMENT and row['stars']==stars[-1] and row['selfReported'] is linked
+            tag, = [t for t in data['summary']['tags'] if t['name']==self.tag]
+            assert (tag['total'],tag['count'])==(5,1)
+        else:
+            assert not current and not any(r['selfReported'] for r in data['items'])
+        assert self.call(None,self.store)['summary']==self.direct
+        for sibling,expected in zip(self.rows[1:],OTHERS):
+            self.read(sibling,expected)
+        response = self.call(None,'/v2/directory','POST',dict(SCOPE,q=NAME))
+        assert response['rating_version']==data['rating_version']
+        assert {r['placeId'] for r in response['items']}=={r['placeId'] for r in self.rows}
+        branch = self.call(None,'/v2/directory','POST',dict(SCOPE,q=NAME,placeId=self.rows[0]['placeId']))
+        assert branch['store']['ratingSummary']==self.direct
+        offers = {r['id']:r for r in branch['items']}
+        assert set(offers)=={r['id'] for r in self.rows[:3]}
+        for original,expected in zip(self.rows,(stars,*OTHERS)):
+            if original['id'] not in offers:
+                continue
+            r = offers[original['id']]
+            verify_summary(r['ratingSummary'],expected)
+            assert r['placeRatingSummary']==self.direct and r['supplyState']==original['supplyState']
+        row,order,bonus = self.rank()
+        assert row['ratingSummary']==data['summary'] and row['placeRatingSummary']==self.direct
+        assert row['priceCents']==self.price
+        if len(stars)<5:
+            assert not bonus and order==self.order
+        else:
+            assert len(bonus)==1
+        return data['rating_version']
+
+    def forbidden(self,meal):
+        self.call(None,PATH,'PUT',payload(0,stars=1),401)
+        self.call(B,PATH,'PUT',payload(0,stars=1,mealId=meal['id']),404)
+        for row in self.rows[1:]:
+            self.call(A,route(row),'PUT',payload(0,stars=2,mealId=meal['id']),404)
+        assert not self.call(A,PATH)['mine'] and not self.call(B,PATH)['mine']
+
+    def dismiss(self,key):
+        queued, = self.call(FIRST,QUEUE)['items']
+        assert queued['id']==key and queued['comment']==COMMENT and queued['target']['kind']=='offer'
+        assert queued['target']['id']==TARGET and 'dismiss' in queued['actions']
+        assert PRIVATE not in json.dumps(queued,ensure_ascii=False)
+        body = payload(queued['revision'],action='dismiss',reason='复核正常口味意见')
+        self.call(B,action(key,'decide'),'POST',body,403)
+        self.call(FIRST,action(key,'decide'),'POST',body)
+        assert not self.call(FIRST,QUEUE)['items']
+
+    def reprice(self,db):
+        original = self.rows[0]
+        item = {k:original[k] for k in ('id','name','place','stall','campus','spec','revision','checked','period')}
+        item.update(price=11,ingredientMode='omit')
+        body = dict(id=str(uuid4()),operation='价格变更',item=item,proof='隔离午餐核价')
+        old = self.call(None,PATH)
+        pending = self.call(B,'/v1/changes','POST',body)
+        assert pending['result']=='待审核'
+        accepted = self.call(FIRST,'/v1/changes/'+body['id']+'/review','POST',dict(ok=True,reason='隔离复核'))
+        assert accepted['result']=='已采纳'
+        with closing(server.connect(db)) as c:
+            fresh = next(store.select_items(c,**SCOPE,uid=TARGET))
+        assert fresh['priceCents']==1100 and fresh['revision']>original['revision']
+        assert all(fresh[k]==original[k] for k in ('id','placeId','windowId','spec','name'))
+        self.price = fresh['priceCents']
+        now = self.call(None,PATH)
+        assert all(now[k]==old[k] for k in ('rating_version','summary','items'))
+
+
+def reject_private(ui):
+    for node in ui.nodes():
+        for key in ('text','content-desc','hint'):
+            assert PRIVATE not in node.get(key,''), 'private meal text in public review UI'
+
+
+def open_offer(ui,rec,index,rows,stars,price=1000):
+    tap(ui,'发现')
+    ui.wait('周边商家',20,True)
+    ui.field(0,ALIASES[index])
+    ui.wait(NAME,20,True)
+    see(ui,'菜品 '+caption(stars))
+    shot(rec,ui,'search')
+    tap(ui,NAME)
+    see(ui,'详情',NAME,' · '.join(LOCATIONS[index][:2]),'菜品 '+caption(stars),
+        '店铺 '+caption(STORE_STARS if index!=3 else ()))
+    if not index:
+        find(ui,f'¥{price//100} · 份')
+    else:
+        find(ui,'尚未核实为本餐供应')
+    shot(rec,ui,'detail')
+    start = len(requests)
+    tap(ui,'评这道菜')
+    see(ui,'菜品口碑','粤海 · '+NAME,' · '.join(LOCATIONS[index]),caption(stars))
+    assert any(e['path']==route(rows[index]) and e['method']=='GET' and e['status']==200
+               for e in requests[start:])
+    reject_private(ui)
+    shot(rec,ui,'offer')
+
+
+def guest(ui,out,rows,index):
+    launch(ui)
+    tap(ui,'游客访问')
+    ui.wait('本餐条件',20)
+    start = len(requests)
+    with Recording(ui.serial,out,'offer-guest-'+str(index),ui=ui) as rec:
+        open_offer(ui,rec,index,rows,OTHERS[index-1] if index else LOW,1100)
+        if not index:
+            see(ui,'2 星 · 自报吃过',COMMENT)
+            reject_private(ui)
+            shot(rec,ui,'linked')
+            ui.back()
+            find(ui,'详情')
+            tap(ui,'评店铺')
+            see(ui,'店铺口碑','粤海 · 一食堂',caption(STORE_STARS))
+            for star in range(5,0,-1):
+                find(ui,f'{star} 星 · 1 人')
+            reject_private(ui)
+            shot(rec,ui,'independent-place')
+    only_write(requests[start:])
+    assert not any(e['auth'] for e in requests[start:])
+
+
+def record_private(ui,out,db):
+    start = len(requests)
+    with Recording(ui.serial,out,'offer-meal',ui=ui) as rec:
+        see(ui,NAME,'菜品 '+caption(BASE),'店铺 '+caption(STORE_STARS))
+        shot(rec,ui,'home')
+        tap(ui,'就吃这个','记餐并反馈')
+        see(ui,'确认吃过',NAME)
+        tap(ui,'太油','仅记录')
+        find(ui,'补充备注（可选）')
+        ui.field(0,PRIVATE)
+        find(ui,PRIVATE)
+        shot(rec,ui,'synthetic-feedback')
+        tap(ui,'保存这餐')
+        see(ui,'已记录',NAME,'评这道菜')
+        shot(rec,ui,'receipt')
+        assert not any(e['method']!='GET' and e['path'].startswith(REVIEWS) for e in requests[start:])
+        meal = private_meal(db)
+        start = len(requests)
+        tap(ui,'评这道菜')
+        see(ui,'菜品口碑','粤海 · '+NAME,LABEL,caption(BASE),'写评价')
+        reject_private(ui)
+        only_write(requests[start:])
+        shot(rec,ui,'no-post')
+        return meal
+
+
+def preview(ui,rec,stars,existing):
+    tap(ui,'修改评价' if existing else '写评价')
+    see(ui,'匿名公开星级及你选择的内容。个人笔记、口味档案不会公开。',f'{stars} 星')
+    tap(ui,f'{stars} 星')
+    find(ui,'短评（选填）')
+    reject_private(ui)
+    if not existing:
+        assert not any(n['editable']=='true' and n['text'] not in ('','短评（选填）') for n in ui.nodes())
+        ui.field(0,COMMENT)
+        tap(ui,LINK)
+    find(ui,COMMENT)
+    tap(ui,'保存修改' if existing else '发布评价')
+    see(ui,f'确认匿名公开 {stars} 星评价？',COMMENT,'确认发布')
+    if not existing:
+        find(ui,'自报吃过')
+    else:
+        assert not any('自报吃过' in n['text'] for n in ui.nodes())
+    reject_private(ui)
+    shot(rec,ui,'preview')
+
+
+def publish(ui,out,api,proxy,meal=None):
+    editing = meal is None
+    stars = HIGH if editing else LOW
+    start = len(requests)
+    with Recording(ui.serial,out,'offer-edit' if editing else 'offer-first',ui=ui) as rec:
+        preview(ui,rec,stars[-1],editing)
+        tap(ui,'取消')
+        submit = '保存修改' if editing else '发布评价'
+        see(ui,LINK,submit)
+        only_write(requests[start:])
+        tap(ui,submit)
+        see(ui,COMMENT,'确认发布')
+        with replay(proxy,api,'PUT',meal):
+            tap(ui,'确认发布')
+            see(ui,'我的评价 · 已公开',caption(stars),COMMENT,'修改评价')
+            only_write(requests[start:],'PUT',PATH)
+        find(ui,'5 星' if editing else '2 星 · 自报吃过')
+        reject_private(ui)
+        shot(rec,ui,'visible')
+        refresh(ui,PATH,stars)
+        shot(rec,ui,'replay')
+
+
+def peer_report(ui,out,api,key):
+    with Recording(ui.serial,out,'offer-peer-report',ui=ui) as rec:
+        refresh(ui,PATH,LOW)
+        places.distribution(ui,rec,LOW,api.tag)
+        tap(ui,'低分')
+        see(ui,'2 星 · 自报吃过',COMMENT)
+        reject_private(ui)
+        assert not any(n['text'] in ('修改评价','撤回评价') for n in ui.nodes())
+        shot(rec,ui,'linked')
+        start = len(requests)
+        tap(ui,'举报','隐私')
+        find(ui,'确认举报')
+        only_write(requests[start:])
+        shot(rec,ui,'pending')
+        tap(ui,'确认举报')
+        see(ui,'已提交举报',caption(LOW))
+        only_write(requests[start:],'POST',action(key,'report'))
+        shot(rec,ui,'reported')
+        api.dismiss(key)
+        refresh(ui,PATH,LOW)
+        find(ui,COMMENT)
+        shot(rec,ui,'dismissed')
+
+
+def stale(ui,out):
+    with Recording(ui.serial,out,'offer-stale',ui=ui) as rec:
+        start = len(requests)
+        tap(ui,'确认发布')
+        find(ui,'评价已变化，请刷新评价并核对后再提交')
+        conflict(requests[start:])
+        shot(rec,ui,'conflict')
+        refresh(ui,PATH,HIGH)
+        see(ui,'我的评价 · 已公开',COMMENT,'修改评价')
+        reject_private(ui)
+        shot(rec,ui,'reread')
+
+
+def exercise(a,b,out,db,proxy,api,rows,result):
+    def stage(name):
+        result['stage'] = name
+        save(out/'tests'/'offer-reviews.json',result)
+    def checkpoint(label,stars,linked=False):
+        version = api.verify(stars,linked)
+        assert ledgers(db)==saved
+        result['observed'].append(dict(stage=label,ratingVersion=version,dish=caption(stars),linked=linked,
+                                      store=caption(STORE_STARS),publicCents=api.price))
+        return version
+
+    stage('isolated-branches')
+    api.seed(rows)
+    stage('guest-matrix')
+    for i in (1,2,3):
+        guest(b,out,rows,i)
+    stage('peer-open')
+    sign_in(b,B)
+    with Recording(b.serial,out,'offer-peer-baseline',ui=b) as rec:
+        open_offer(b,rec,0,rows,BASE)
+    stage('private-feedback')
+    sign_in(a,A)
+    meal = record_private(a,out,db)
+    saved = ledgers(db)
+    first = checkpoint('private-only',BASE)
+    api.forbidden(meal)
+    stage('linked-post')
+    publish(a,out,api,proxy,meal['id'])
+    published = checkpoint('published',LOW,True)
+    assert published>first
+    created = api.owner(PATH,'visible')
+    key = created['id']
+    api.call(B,PATH,'DELETE',payload(created['revision']),409)
+    stage('peer-report')
+    peer_report(b,out,api,key)
+    checkpoint('report-dismissed',LOW,True)
+    stage('approved-reprice')
+    api.reprice(db)
+    checkpoint('repriced',LOW,True)
+    assert private_meal(db)==meal
+    guest(b,out,rows,0)
+    stage('same-author-earlier-draft')
+    sign_in(b,A)
+    with Recording(b.serial,out,'offer-draft',ui=b) as rec:
+        open_offer(b,rec,0,rows,LOW,1100)
+        start = len(requests)
+        preview(b,rec,3,True)
+        only_write(requests[start:])
+    stage('unlinked-edit')
+    # Dismissing an unfounded report is itself a revision, even though the public text is unchanged.
+    with Recording(a.serial,out,'offer-author-after-review',ui=a) as rec:
+        refresh(a,PATH,LOW)
+        see(a,'我的评价 · 已公开','2 星 · 自报吃过',COMMENT)
+        shot(rec,a,'current')
+    fresh = api.owner(PATH,'visible')
+    assert fresh['revision']>created['revision']
+    publish(a,out,api,proxy)
+    changed = checkpoint('edited',HIGH)
+    updated = api.owner(PATH,'visible')
+    assert updated['id']==key and updated['revision']>fresh['revision']
+    stage('stale-and-reread')
+    stale(b,out)
+    assert checkpoint('stale-rejected',HIGH)==changed
+    stage('switch-account')
+    sign_in(b,B)
+    with Recording(b.serial,out,'offer-peer-updated',ui=b) as rec:
+        open_offer(b,rec,0,rows,HIGH,1100)
+        refresh(b,PATH,HIGH)
+        places.distribution(b,rec,HIGH,api.tag)
+        tap(b,'低分')
+        find(b,COMMENT)
+        reject_private(b)
+        assert not any(n['text'] in ('修改评价','撤回评价') or '自报吃过' in n['text'] for n in b.nodes())
+        shot(rec,b,'unlinked')
+    stage('my-reviews')
+    with Recording(a.serial,out,'offer-mine',ui=a) as rec:
+        tap(a,'我的','我的评价')
+        see(a,NAME,LABEL,COMMENT,'已公开')
+        shot(rec,a,'list')
+        tap(a,'店铺')
+        find(a,'暂无评价')
+        shot(rec,a,'empty')
+        tap(a,'菜品','管理评价')
+        see(a,'菜品口碑','我的评价 · 已公开',caption(HIGH))
+        shot(rec,a,'target')
+    stage('withdraw')
+    with replay(proxy,api,'DELETE'):
+        places.withdraw(a,out,PATH)
+    assert api.owner(PATH,'withdrawn')['id']==key
+    assert checkpoint('withdrawn',BASE)>changed
+    with Recording(b.serial,out,'offer-peer-final',ui=b) as rec:
+        refresh(b,PATH,BASE)
+        shot(rec,b,'small')
+        find(b,'近期')
+        for _ in range(5):
+            assert not any(COMMENT in n['text'] or '自报吃过' in n['text'] for n in b.nodes())
+            b.scroll()
+        shot(rec,b,'removed')
+        b.back()
+        see(b,'详情','菜品 '+caption(BASE),'店铺 '+caption(STORE_STARS),'¥11 · 份')
+        shot(rec,b,'detail-return')
+    with Recording(a.serial,out,'offer-mine-final',ui=a) as rec:
+        a.back()
+        see(a,'我的评价','暂无评价')
+        shot(rec,a,'withdrawn')
+    stage('ledger-unchanged')
+    with Recording(a.serial,out,'offer-history',ui=a) as rec:
+        tap(a,'记录',NAME)
+        see(a,'记录详情','一食堂 · 03 号窗口 · 份 · ¥10')
+        find(a,PRIVATE,False)
+        shot(rec,a,'original')
+    assert ledgers(db)==saved and private_meal(db)==meal
+    result.update(historicalCents=1000,sameNameTargets=4,conflictStatus=409,
+                  replayCount=3,ledgerUnchanged=True,smallSampleBonus=0,reportDecision='dismiss')
+    stage('capture-complete')
+
+
+def run(out):
+    out = out.resolve()
+    if not __debug__ or out==ROOT or ROOT in out.parents or out.exists():
+        raise Blocked('enable assertions and use a new private directory outside the repository')
+    digest = check_apk(APK,CERT)
+    out.mkdir(parents=True,exist_ok=False)
+    result = dict(stage='setup',status='INCOMPLETE',apkSha256=digest,scope=SCOPE,
+                  fixture='synthetic meal, namesakes, four dish ratings, five direct place ratings',
+                  observed=[],visualReview='REQUIRED',clients='Android × 2',formalRound=False)
+    report = out/'tests'/'offer-reviews.json'
+    save(report,result)
+    try:
+        with devices(out/'avd.log',2,screen=PRIMARY) as ids:
+            names = owners(ids)
+            for serial,name in names.items():
+                guard(serial,name)
+                adb(serial,'shell','cmd','connectivity','airplane-mode','enable')
+                adb(serial,'shell','svc','wifi','disable')
+                adb(serial,'shell','svc','data','disable')
+                guard(serial,name)
+                if 'Success' not in adb(serial,'install',str(APK)):
+                    raise Blocked('installation failed')
+            with sandbox(ids) as (db,url,proxy,clock), UI(ids[0],out) as a, UI(ids[1],out) as b:
+                for ui in (a,b):
+                    guard(ui.serial,names[ui.serial])
+                    assert installed(ui,APK)==digest
+                exercise(a,b,out,db,proxy,Probe(url,CERT),fixture(db),result)
+        result['status'] = 'CAPTURED'
+    except BaseException as exc:
+        result['failureType'] = type(exc).__name__
+        raise
+    finally:
+        save(report,result)
+
+
+if __name__=='__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('out',type=Path)
+    run(parser.parse_args().out)

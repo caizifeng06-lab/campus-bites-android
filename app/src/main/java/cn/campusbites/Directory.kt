@@ -470,6 +470,7 @@ private fun DirectoryDish(b:Bites,x:J){
             val detail=listOf(x.s("stall"),x.s("spec").ifBlank{"规格不详"},x.s("category"),
                 x.strings("tags").take(2).joinToString(" · ")).filter{it.isNotBlank()}
             Caption(detail.joinToString(" · "))
+            OfferRatings(x,includeStore=false)
             val source=if(x.active(b)){
                 val at=stampTime(x.optLong("verifiedAt"),b.cfg)
                 (if(x.optBoolean("matches"))"符合条件 · " else "")+x.s("supplySource")+" "+at

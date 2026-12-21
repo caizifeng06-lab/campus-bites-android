@@ -70,7 +70,7 @@ internal fun MealResult(b:Bites,receipt:MealCompletion,row:J){
         Text("反馈仅自己可见，随时可以到记录里补充或撤回。",color=Muted,style=MaterialTheme.typography.bodySmall)
         Secondary("补充反馈",Modifier.fillMaxWidth(),ready){b.open(Target(Route.Records,id=row.id()))}
         Secondary("查看记录",Modifier.fillMaxWidth(),ready){b.go(Route.Records)}
-        PlaceReviewLink(b,row.s("placeId"),row.id())
+        ReceiptReviewLinks(b,row)
         TextButton({b.continueChoosing()},enabled=ready){Text("继续选餐")}
     }
 }

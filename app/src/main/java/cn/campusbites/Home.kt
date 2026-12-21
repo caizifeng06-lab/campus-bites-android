@@ -198,6 +198,7 @@ private fun Featured(b:Bites,item:J,chosen:Boolean,height:androidx.compose.ui.un
             Text(item.money(),style=MaterialTheme.typography.headlineSmall,color=Jade)
         }
         Text(item.location(),style=MaterialTheme.typography.bodyMedium)
+        OfferRatings(item)
         val time=stampTime(item.optLong("verifiedAt"),b.cfg)
         Text(listOf(item.s("spec"),item.s("period"),time+" 核实").filter{it.isNotBlank()}.joinToString(" · "),
             color=Muted,style=MaterialTheme.typography.bodySmall)
@@ -285,10 +286,11 @@ private fun ReasonDialog(b:Bites,item:J,close:()->Unit,adjust:()->Unit){
                             "feedback"->"已确认的反馈"
                             "meals"->"近期记录"
                             "campus"->"校区运营"
+                            "reviews"->"公开评价"
                             else->"其他依据"
                         }
-                        val points=factor.i("points")
-                        Text(origin+" · "+factor.s("label")+" "+(if(points>0)"+" else "")+points+" 分")
+                        val points=factor.s("points").toBigDecimalOrNull()?.stripTrailingZeros()
+                        if(points!=null)Text(origin+" · "+factor.s("label")+" "+(if(points.signum()>0)"+" else "")+points.toPlainString()+" 分")
                         if(factor.optBoolean("promoted"))Text("去掉这项会排第 "+factor.i("withoutRank"),
                             color=Jade,style=MaterialTheme.typography.bodySmall)
                     }
@@ -325,6 +327,7 @@ private fun Alternatives(b:Bites,rows:List<J>,featured:J){
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Text(name,style=MaterialTheme.typography.titleMedium)
                 Text(item.location(),style=MaterialTheme.typography.bodySmall,color=Muted)
+                OfferRatings(item,includeStore=false)
                 Text(brief(b,item),style=MaterialTheme.typography.bodySmall,color=Muted)
             }
             Text(item.money(),style=MaterialTheme.typography.titleSmall)

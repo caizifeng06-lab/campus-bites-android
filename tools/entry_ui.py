@@ -19,13 +19,13 @@ from test_ranking import FIXTURE, SCOPE, uid
 # Independent checklist for #9. Use a valid stable offer in every item link and
 # also probe the item links with no identifier to check guard order.
 PRIVATE = {
-    "write-place-review":"写评价","rating-queue":"评价审核",
+    "write-offer-review":"评这道菜", "write-place-review":"写评价","rating-queue":"评价审核","my-reviews":"我的评价",
     "records": "记录", "me": "我的", "report": "报表", "profile": "口味档案",
     "favorite": "收藏", "block": "避雷", "eat": "确认吃过", "manual": "手填记餐",
     "yesterday": "排除昨天", "history": "推荐历史", "feedback": "反馈",
     "photo": "照片维护", "correction": "纠错", "changes": "纠错进度", "groups": "维护小组", "review": "审核", "marks": "收藏与避雷",
 }
-ITEM_LINKS = {"write-place-review","favorite", "block", "eat", "correction", "photo"}
+ITEM_LINKS = {"write-offer-review","write-place-review","favorite", "block", "eat", "correction", "photo"}
 OFFER_IDS = {dish[0]: uid(index) for index, dish in enumerate(FIXTURE, 1)}
 
 

@@ -73,6 +73,7 @@ private fun OfferFacts(b:Bites,x:J,compact:Boolean){
     Text(x.s("name"),style=if(compact)MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
     Text((if(!x.active(b) && !x.isNull("priceCents"))"参考价 " else "")+x.money()+" · "+x.s("spec").ifEmpty{"规格不详"},color=Color(0xff9c4018),fontWeight=FontWeight.SemiBold)
     Text(x.location(),style=MaterialTheme.typography.bodyMedium)
+    OfferRatings(x)
     Text(x.sourceStamp(b),color=if(x.active(b))Jade else Muted,style=MaterialTheme.typography.bodySmall)
     if(!x.active(b))Text("尚未核实为本餐供应",color=Muted,style=MaterialTheme.typography.bodySmall)
     if(!compact){
@@ -134,6 +135,7 @@ private fun Details(b:Bites,x:J){
             Secondary(if(x.id() in b.me.strings("blocked"))"已避雷" else "避雷",enabled=!b.busy){b.go(Route.Block,x)}
             Secondary("纠错",enabled=!b.busy){b.go(Route.Correction,x)}
             PlaceReviewLink(b,x.s("placeId"))
+            OfferReviewLink(b,x.id())
         }
         if(x.active(b)){
             Primary("就吃这个",Modifier.fillMaxWidth(),!b.busy && x.optBoolean("matches",true)){b.choose(x)}
