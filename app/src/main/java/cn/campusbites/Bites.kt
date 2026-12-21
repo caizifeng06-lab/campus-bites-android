@@ -199,6 +199,7 @@ class Bites:ViewModel(){
     }
     internal fun accept(p:Snapshot){
         checkPins(p.cfg,p.cfg)
+        checkReceiptMedia(p.cfg,p.me)
         val campus=p.scope.campus
         val next=p.cfg.optLong("config_version")
         if(next < (configRevisions[campus] ?: 0L) ||
@@ -224,7 +225,8 @@ class Bites:ViewModel(){
                 (fresh.has("expiresAt") && fresh.optLong("expiresAt")<=p.cfg.optLong("server_time")) ||
                 old.id() in p.me.strings("blocked") || (ranked==null && p.checkedChoice==null)){
                 clearChoice()
-                error=changedOffer(old,fresh)
+                // An intentional personal block is not a public menu conflict.
+                if(old.id() !in p.me.strings("blocked")) error=changedOffer(old,fresh)
             }else chosen=fresh
         }
         if(completed?.lookup(p.me)==null)completed=null
@@ -417,7 +419,13 @@ class Bites:ViewModel(){
         val c=cfg
         val want=f
         val key=session
-        if(r==Route.Discover || r==Route.Marks || r==Route.History){
+        if(r==Route.Feedback){
+            val selected=chosen
+            work({loadSnapshot(key,want,false,selected=selected)}){p->
+                accept(p)
+                show(dest)
+            }
+        }else if(r==Route.Discover || r==Route.Marks || r==Route.History){
             work({readMenu(c,want)},::loadError){menu=it;show(dest)}
         }else if(r==Route.Detail || r.needsItem){
             work({

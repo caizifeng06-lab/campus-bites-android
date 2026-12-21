@@ -4,6 +4,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
@@ -33,6 +35,11 @@ internal data class MealCompletion(val request:String,val meal:String,val revisi
 }
 
 @Composable
+internal fun MissingMealPhoto(){
+    Icon(Icons.Outlined.Restaurant,"暂无可用图片",Modifier.size(24.dp),tint=Muted)
+}
+
+@Composable
 internal fun MealResult(b:Bites,receipt:MealCompletion,row:J){
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -43,6 +50,12 @@ internal fun MealResult(b:Bites,receipt:MealCompletion,row:J){
         if(photo!=null && photo.s("offerId")==row.s("offer") &&
             CloudApi.photoRef(photo,now=LocalServerTime.current)!=null){
             CloudPhoto(photo,Modifier.fillMaxWidth().height(162.dp))
+        }else if(row.s("offer").isNotBlank()){
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp),
+                verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                MissingMealPhoto()
+                Text(row.s("category").ifBlank{"菜品"}+" · 暂无可用图片",style=MaterialTheme.typography.bodySmall,color=Muted)
+            }
         }
         Column(Modifier.fillMaxWidth().background(Mint,RoundedCornerShape(16.dp)).padding(16.dp),
             verticalArrangement=Arrangement.spacedBy(6.dp)){

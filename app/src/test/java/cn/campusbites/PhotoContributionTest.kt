@@ -85,7 +85,8 @@ class PhotoContributionTest {
         assertFalse(mayWithdrawPhoto(row.put("state","withdrawn")))
     }
 
-    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test
     fun nonJpegIsReencodedAndStrippedInMemory(){
         val source=Bitmap.createBitmap(2160,1080,Bitmap.Config.ARGB_8888)
         val bytes=ByteArrayOutputStream().also{source.compress(Bitmap.CompressFormat.PNG,100,it)}.toByteArray()

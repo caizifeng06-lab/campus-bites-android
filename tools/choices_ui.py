@@ -382,7 +382,7 @@ def swap(clients, db, proxy, clock, *, capture=None):
         assert not j.state()["meals"]
         j.apply("就吃这个", "本餐已选")
         before = j.state()
-        j.tap("记餐并反馈", "喜欢", "太油", "以后少油", "预览就餐记录")
+        j.tap("记餐并反馈", "喜欢", "太油", "以后少油", "试算推荐变化")
         j.see("核对这餐", "云端试算 · 尚未保存")
         assert j.state()==before
         j.shot("SWAP-05-meal-trial")

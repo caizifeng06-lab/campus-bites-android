@@ -189,6 +189,31 @@ def check_feedback(cfg, meal):
     meal["comment"] = store.field(meal["comment"],120,True)
 
 
+def confirm_suggestion(conn, personal, data, cfg):
+    """Recompute the account's suggestion in the same write transaction as the action."""
+    if __package__:
+        from . import ranking
+    else:
+        import ranking
+    need(set(data)=={"mealId","action","confirmSuggestion"} and data["action"]=="以后少油",
+         "bad_suggestion")
+    consent = data["confirmSuggestion"]
+    need(type(consent) is dict and set(consent) in ({"sources","config_version"},
+                                                    {"sources","config_version","campus"}), "bad_suggestion")
+    site = consent.get("campus", cfg["campus"])
+    sources = consent["sources"]
+    version = consent["config_version"]
+    need(site in cfg["campuses"] and type(version) is int and version >= 0 and
+         type(sources) is list and all(type(s) is str and 0 < len(s) <= 128 for s in sources) and
+         len(set(sources)) == len(sources), "bad_suggestion")
+    current = policy.get(conn, site)
+    suggestion = ranking.feedback_suggestion(personal, current)
+    if (not suggestion or suggestion["mealId"] != data["mealId"] or version != current["config_version"]
+            or set(suggestion["sources"]) != set(sources)):
+        raise Problem(409,"suggestion_changed",revision=personal["revision"])
+    return current
+
+
 def profile_patch(conn, old, data, *, undo=False):
     need(not data.keys()-set(PROFILE)-PROFILE_DEFAULTS.keys())
     profile = old | data
@@ -281,7 +306,12 @@ def patch(conn, personal, area, data, now):
         meal = next((m for m in personal["meals"] if m["id"]==key),None)
         if not meal:
             raise Problem(404,"unknown_meal")
-        if data.get("delete") is True:
+        if "confirmSuggestion" in data:
+            cfg = confirm_suggestion(conn,personal,data,cfg)
+            changed = dict(meal,action=data["action"])
+            check_feedback(cfg,changed)
+            values = feedback_of(changed)
+        elif data.get("delete") is True:
             need(set(data)=={"delete","mealId"})
             need(any(feedback_of(meal).values()),"no_feedback")
             values = feedback_of({})

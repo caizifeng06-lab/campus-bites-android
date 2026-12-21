@@ -47,6 +47,33 @@ class CloudStateTest {
         assertNull(state.chosen)
     }
 
+    @Test fun intentionalBlockReleasesChoiceWithoutClaimingMenuChanged(){
+        val state=Bites()
+        val f=MealScope("甲","2026-12-21","午餐")
+        val dish=obj("id" to "first","name" to "盖饭","status" to "供应")
+        state.accept(Snapshot(version(),f,J(),obj("items" to listOf(dish)),emptyList()))
+        state.chosen=dish
+        state.accept(Snapshot(version(),f,obj("blocked" to listOf("first")),J(),listOf(dish)))
+        assertNull(state.chosen)
+        assertEquals("",state.error)
+    }
+
+    @Test fun oldOrMixedReceiptPicturesMustNotReachComposition(){
+        val b=Bites()
+        val scope=MealScope("甲","2026-12-21","午餐")
+        fun accept(head:J,row:Any){
+            val record=obj("id" to "bill","offer" to "offer","media_version" to row)
+            val private=head.put("uid","student").put("meals",A(listOf(record))).put("revision",1)
+            assertEquals(1,private.rows("meals").size)
+            b.accept(Snapshot(version().put("campus","甲"),scope,private,J(),emptyList()))
+        }
+        assertThrows(CloudError::class.java){accept(version(8),8)}
+        assertThrows(CloudError::class.java){accept(version(),8)}
+        assertThrows(CloudError::class.java){accept(version(),9.1)}
+        accept(version().put("campus","乙").put("config_version",2),9)
+        assertThrows(CloudError::class.java){accept(version().put("campus","甲").put("config_version",2),9)}
+    }
+
     @Test fun versionIsAnIntegerNotATruncatedNumber(){
         for(key in pins+"schema_version"){
             val value=version()

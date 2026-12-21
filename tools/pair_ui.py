@@ -405,7 +405,7 @@ def shared(a,b,db,watch):
     tap(b,"刷新")
     find(b,"已收藏")
     b.shot("b-favorite")
-    tap(a,"就吃这个","记餐并反馈","喜欢","太油","以后少油","预览就餐记录","确认保存")
+    tap(a,"就吃这个","记餐并反馈","喜欢","太油","以后少油","试算推荐变化","确认保存")
     a.wait("已记入就餐记录",20)
     a.shot("a-meal")
     state=_state(db,"studenta")

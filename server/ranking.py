@@ -90,6 +90,9 @@ def _request(conn, state, body, *, require_version=False):
                      avoids=avoids, skipped=skipped, seen=seen,
                      profileAvoids=profile.get("avoids", []), profileLikes=profile.get("likes", []),
                      profileSpice=profile.get("spice", ""),
+                     avoidedMealSources=[dict(mealId=m["id"],offer=m["offer"])
+                                         for m in (state or {}).get("meals", [])
+                                         if m.get("action") == "只避开这道菜" and m.get("id") and m.get("offer")],
                      lessOilSources=[m["id"] for m in (state or {}).get("meals", [])
                                      if m.get("action") == "以后少油" and m.get("id")])
     return cfg, meta, effective
@@ -310,13 +313,19 @@ def validate(conn, state, offer_id, context, purpose):
     return {k: v for k, v in row.items() if k not in ("score", "reasons", "factors")}
 
 
-def _suggestion(state, cfg):
+def feedback_suggestion(state, cfg):
+    """A repeated note alone is never a ranking signal. Apply only by explicit consent."""
     meals = (state or {}).get("meals", [])
     if "以后少油" not in cfg["actions"] or any(m.get("action") == "以后少油" for m in meals):
         return None
-    sources = [m["id"] for m in meals if m.get("note") == "太油" and m.get("id")]
+    sources = {m["id"]:m for m in meals if m.get("note") == "太油" and m.get("id")}
     if len(sources) >= cfg["feedbackThreshold"]:
-        return dict(action="以后少油", sources=sources)
+        # Never replace an explicit dish restriction with a general soft preference.
+        target = next((key for key,m in sources.items() if m.get("action","") in ("","仅记录")), None)
+        if target:
+            return dict(action="以后少油", sources=list(sources), mealId=target,
+                        threshold=cfg["feedbackThreshold"], campus=cfg["campus"],
+                        config_version=cfg["config_version"])
     return None
 
 
@@ -399,7 +408,7 @@ def select(conn, state, body):
                 profileRevision=(state or {}).get("profileRevision",revision),
                 requestVersion=_fingerprint(meta,revision,body,choices,failures), explanationVersion="explain-1",
                 yesterdayRecords=sum(m["day"] == yesterday for m in (state or {}).get("meals",[])),
-                feedbackSuggestion=_suggestion(state, cfg),
+                feedbackSuggestion=feedback_suggestion(state, cfg),
                 failures=dict(failures), reasons=items[0]["reasons"] if items else list(failures),
                 suggestion=suggestion, trials=trials, message=cfg["empty"].get(status, ""),
                 ingredientHint=cfg["ingredientHint"] if f["avoids"] else "")
@@ -445,14 +454,23 @@ def inspect_offers(conn,state,body):
 def preview(conn, state, body):
     if state is None:
         raise Problem(401, "login_required")
-    _check(type(body) is dict and not body.keys()-{"context","offer","action","keep","mealId","rating","note"})
+    _check(type(body) is dict and not body.keys()-{"context","offer","action","keep","mealId","rating","note","base"})
+    if "base" in body:
+        _check(type(body["base"]) is int and body["base"] >= 0, "bad_base")
+        if body["base"] != state["revision"]:
+            raise Problem(409,"changed", revision=state["revision"])
+    meal_id = body.get("mealId")
+    if "mealId" in body:
+        _check(type(meal_id) is str and 0 < len(meal_id) <= 128)
     context = body.get("context")
-    cfg, meta, f = _request(conn, state, context, require_version=True)
+    # A saved meal has its own immutable snapshot. The preview still compares
+    # today's same menu versions, even when there was never a bound offer.
+    _check(type(context) is dict and all(k in context for k in api.PINS), "missing_or_invalid_revision")
+    cfg, meta, f = _request(conn, state, context, require_version=meal_id is None)
     action, keep = body.get("action", ""), body.get("keep", True)
     _check(type(keep) is bool and (action == "" or action in cfg["actions"]))
     for key, choices in (("rating", "ratings"), ("note", "notes")):
         _check(body.get(key, "") == "" or body[key] in cfg[choices])
-    meal_id = body.get("mealId")
     meals = list(state["meals"])
     if meal_id is not None:
         item = next((m for m in meals if m["id"] == meal_id), None)
@@ -460,7 +478,7 @@ def preview(conn, state, body):
             raise Problem(404, "unknown_meal")
         if not item["offer"] and action == "只避开这道菜":
             raise Problem(400, "missing_offer")
-        meals[meals.index(item)] = dict(item, action=action)
+        meals[meals.index(item)] = item | {k:body[k] for k in ("rating","note","action") if k in body}
     else:
         row = _eligible(conn, body.get("offer"), cfg, meta, state, f, context, "meals")
         meals.append(dict(offer=row["id"], name=row["name"], category=row["category"], spec=row["spec"],
@@ -482,4 +500,4 @@ def preview(conn, state, body):
         explanation = "首选未变，仍符合本餐条件。" + "、".join(after["reasons"])
     else:
         explanation = "调整后首选变化。" + "、".join(after["reasons"])
-    return dict(meta, before=before, after=after, next=forecast, message=explanation)
+    return dict(meta, base=state.get("revision",0), before=before, after=after, next=forecast, message=explanation)

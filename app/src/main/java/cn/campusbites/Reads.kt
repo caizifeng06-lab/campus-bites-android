@@ -106,10 +106,34 @@ fun readMe(session:String):J=CloudApi.call("/v2/me",null,session).also{
     it.getJSONObject("profile")
 }
 
+/** The personal ledger projects current photo permissions onto immutable meals. */
+internal fun checkReceiptMedia(cfg:J,me:J){
+    if(!me.has("meals"))return
+    fun sameVersion(a:Any?,b:Any?)=(a is Int || a is Long) && (b is Int || b is Long) &&
+        (a as Number).toLong()==(b as Number).toLong()
+    if(me.optJSONArray("meals")==null || !sameVersion(me.opt("media_version"),cfg.opt("media_version")) ||
+        !sameVersion(me.opt("catalog_version"),cfg.opt("catalog_version")) ||
+        (me.s("campus")==cfg.s("campus") && !sameVersion(me.opt("config_version"),cfg.opt("config_version"))) ||
+        me.rows("meals").any{row->
+            val offer=row.s("offer")
+            if(offer.isBlank()) !row.isNull("media")
+            else !sameVersion(row.opt("media_version"),cfg.opt("media_version")) ||
+                (!row.isNull("media") && row.o("media").s("offerId")!=offer)
+        }) throw CloudError(409,"stale_snapshot")
+}
+
 fun loadSnapshot(session:String?,want:MealScope,catalog:Boolean,followClock:Boolean=false,identity:J?=null,deferRank:Boolean=false,selected:J?=null):Snapshot {
-    val me=identity?:session?.let(::readMe)?:J()
+    var me=identity?:session?.let(::readMe)?:J()
     val campus=want.campus.ifEmpty{me.o("profile").s("campus")}.ifEmpty{bootstrap("").strings("campuses").first()}
     val cfg=bootstrap(campus)
+    if(session!=null){
+        try{checkReceiptMedia(cfg,me)}catch(e:CloudError){
+            val newer=readMe(session)
+            if(newer.s("uid")!=me.s("uid") || newer.i("revision")<me.i("revision"))throw e
+            checkReceiptMedia(cfg,newer)
+            me=newer
+        }
+    }
     val period=if(want.period.isEmpty() || followClock)cfg.s("currentPeriod").ifEmpty{cfg.strings("periods").first()} else want.period
     val f=want.enter(campus,cfg.s("day"),period)
     val rank=if(deferRank)J() else readRank(cfg,f,session)

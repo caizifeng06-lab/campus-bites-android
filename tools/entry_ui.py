@@ -4,12 +4,14 @@ No traffic or device setup here. The caller owns the fresh acceptance AVD, serve
 active request recorder. Evidence never serializes form values, headers or tokens.
 """
 from contextlib import closing
+import re
 import secrets
 import time
 from uuid import uuid4
 
-from client_lab import launch, login, findtap, PACKAGE, PASSWORD, requests
+from client_lab import launch, login, find, findtap, PACKAGE, PASSWORD, requests
 from lab import adb
+from storage_ui import identity
 import catalog_store as store
 import server
 from test_ranking import FIXTURE, SCOPE, uid
@@ -184,19 +186,40 @@ def _links(ui):
     return checked
 
 
+def open_tomato(ui):
+    """From the campus directory, check the exact hit, window and fresh offer read."""
+    ui.wait("周边商家", timeout=20, exact=True)
+    ui.field(0,"番茄滑蛋")
+    name = FIXTURE[0][0]
+    start = len(requests)
+    findtap(ui, name)
+    ui.wait("详情", timeout=20, exact=True)
+    find(ui, name)
+    find(ui, "一食堂 · 03 号窗口")
+    calls = [(r["method"], r["path"], r["status"]) for r in requests[start:]]
+    assert ("GET", "/v2/offers/"+OFFER_IDS[name], 200) in calls
+    assert ("POST", "/v2/selection/inspect", 200) in calls
+    return name
+
+
 def _detail(ui):
     ui.tap("发现", exact=True)
-    ui.wait("发现", exact=True)
-    deadline=time.monotonic()+20
-    while len([n for n in ui.nodes() if n["text"]=="发现"])<2:
-        if time.monotonic()>deadline: raise AssertionError("Discover did not load")
-        time.sleep(.1)
-    ui.field(0,"番茄滑蛋")
-    name = _wait_dish(ui)
-    ui.tap(name, exact=True)
-    ui.wait("详情", exact=True)
-    ui.wait(name, exact=True)
-    return name
+    return open_tomato(ui)
+
+
+def _check_guest_reads(rows):
+    # These three endpoints use POST bodies for read-only filters and offer matching.
+    queries = {"/v2/selection", "/v2/directory", "/v2/selection/inspect"}
+    reads = {"/v2/bootstrap", "/v1/menus", "/v2/offers/"+uid(1)}
+    for row in rows:
+        path = row["path"]
+        assert not row["auth"] and row["status"] == 200
+        if row["method"] == "POST":
+            assert path in queries
+        else:
+            assert row["method"] == "GET" and (path in reads or
+                re.fullmatch(r"/v2/media/[-_A-Za-z0-9]{1,128}/[1-9][0-9]*/[0-9a-f]{64}", path))
+    assert {r["path"] for r in rows if r["method"] == "POST"} == queries
 
 
 def _reprice(db, name):
@@ -227,6 +250,7 @@ def _favorites(db, user):
 def guest(ui, db, apk, old):
     launch(ui)
     _welcome(ui)
+    before = {user: identity(db, user) for user in ("studenta", "studentb")}
     start = len(requests)
     first = _guest_home(ui)
     ui.shot("guest-home")
@@ -254,13 +278,12 @@ def guest(ui, db, apk, old):
     findtap(ui, "已有账号，去登录")
     _guard(ui, "收藏", at)
     ui.tap("返回", exact=True)
-    ui.wait("详情", exact=True)
-    ui.wait(name, exact=True)
+    find(ui, "详情")
+    find(ui, name)
     ui.shot("guest-return")
     public = requests[start:]
-    assert public and not any(r["auth"] or r["path"].startswith(("/v2/me/", "/v1/changes"))
-                              or r["path"] == "/v2/me" for r in public)
-    assert all(r["method"] == "GET" or r["path"] == "/v2/selection" for r in public)
+    _check_guest_reads(public)
+    assert all(identity(db, user) == initial for user, initial in before.items())
     assert not _favorites(db,"studenta") and not _favorites(db,"studentb")
 
     at = len(requests)

@@ -8,6 +8,7 @@ from lab import adb
 from test_ranking import uid, SCOPE
 import catalog_store as store
 from storage_ui import offline, identity
+from entry_ui import open_tomato
 from verify import save
 
 def pref(*args):
@@ -210,6 +211,13 @@ def ui(clients,db,proxy,clock):
     return dict(matrix=count,keyboardFocus='account to password',guestCancel=9,discovery=result,
                 confirmed=dashboard(clients,db,proxy,clock))
 
+def _check_dashboard(tab, lines):
+    # Only this exact, dated warning belongs on the isolated debug home screen.
+    notice=f"隔离演示 · {SCOPE['day']} {SCOPE['period']} · 非实际在售"
+    assert lines.count(notice)==int(tab=='选餐')
+    other=' '.join(line for line in lines if line!=notice)
+    assert all(word not in other for word in ('备份','本机模式','演示','示例菜单','订单'))
+
 def dashboard(clients,db,proxy,clock):
     u=clients[0]
     from journal_ui import _fixture
@@ -222,7 +230,7 @@ def dashboard(clients,db,proxy,clock):
         if tab!='选餐':u.tap(tab,True)
         u.wait({'选餐':'本餐条件','记录':'近 7 天 · 3 餐','我的':'studenta','发现':'周边商家'}[tab],15)
         screen(u,'student-'+tab)
-        assert all(word not in ' '.join(visible(u)) for word in ('备份','本机模式','演示','示例菜单','订单'))
+        _check_dashboard(tab,visible(u))
         if tab=='记录':
             for entry in ['时蔬拌面','清蒸鱼','紫菜汤']:find(u,entry)
             findtap(u,'口味报表')
@@ -232,9 +240,7 @@ def dashboard(clients,db,proxy,clock):
             screen(u,'counting')
         if tab=='我的': assert '审核' not in visible(u)
     # Explicit user copy and paste are separate from adding a meal.
-    u.field(0,'番茄滑')
-    findtap(u,'番茄滑蛋饭')
-    u.wait('详情',exact=True)
+    open_tomato(u)
     findtap(u,'复制菜名')
     u.wait('已复制菜名')
     findtap(u,'记录')

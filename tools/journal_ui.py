@@ -1,10 +1,11 @@
 """RECORD-01..08. Real UI writes against the disposable HTTPS fixture, checked independently."""
-from contextlib import closing
+from contextlib import closing, ExitStack
 from datetime import date,timedelta
 import time
 from uuid import uuid4
 
 from client_lab import launch, login, find, findtap, requests
+from entry_ui import open_tomato
 import server, ledger, ranking, catalog_store as store
 from test_ranking import FIXTURE, SCOPE, uid
 from test_support import NOON
@@ -49,10 +50,34 @@ def _dinner(db):
                                 dict(ok=True,reason='核对当餐'))['result']=='已采纳'
 
 
-def record(clients,db,proxy,clock):
-    ui=clients[0]
+def _check_restored_dinner(before, after):
+    # Favorite, undo, block a different offer, undo. No other ledger mutation.
+    assert before["history"][0]["chosen"]==uid(3)
+    assert before["profile"]["place"]=="一食堂" and before["profile"]["budget"]==12
+    assert after==dict(before,revision=before["revision"]+4)
+
+
+def _check_preview(rows, before, after, *, cloud):
+    expected=[("POST","/v2/preview",True,200)] if cloud else []
+    assert [(r["method"],r["path"],r["auth"],r["status"]) for r in rows]==expected
+    assert after==before, "A preview must leave the entire ledger unchanged"
+
+
+def record(clients,db,proxy,clock,*,capture=None):
+    with ExitStack() as segments:
+        return _record(clients[0],db,clock,segments,capture)
+
+
+def _record(ui,db,clock,segments,capture):
     a,b="studenta","studentb"
     checks={}
+    def resume(label):
+        return segments.enter_context(capture(label)) if capture else ui
+    def start_session(user,label):
+        segments.close()
+        launch(ui)
+        login(ui,user)
+        return resume(label)
     def tap(*steps):
         for step in steps:
             # AOS animations and fling can expose a clipped, moving button. Wait
@@ -74,7 +99,7 @@ def record(clients,db,proxy,clock):
                 if time.monotonic()>deadline:
                     raise AssertionError("journal UI did not settle after "+step)
                 time.sleep(.1)
-            if step=="预览就餐记录":
+            if step in ("预览就餐记录","试算推荐变化"):
                 try:
                     ui.wait("核对这餐",1.5,True)
                 except TimeoutError:
@@ -90,17 +115,16 @@ def record(clients,db,proxy,clock):
 
     # RECORD-01. No private record until the final explicit write.
     _fixture(db,a,'profile',avoids=['花生'])
-    launch(ui)
-    login(ui,a)
+    rec=start_session(a,"manual")
     tap("就吃这个")
-    see("确认吃过")
+    see("吃过了，记一餐")
     assert not _state(db,a)['meals']
     tap("记录","手填记餐")
     ui.field(0,"手填粥")
     tap("预览就餐记录")
     see("手填粥")
     assert not _state(db,a)['meals']
-    ui.shot("record-manual-preview")
+    rec.shot("record-manual-preview")
     tap("确认保存")
     ui.wait("已记入就餐记录")
     row=_state(db,a)['meals'][0]
@@ -111,24 +135,30 @@ def record(clients,db,proxy,clock):
     ui.wait("已更新记录")
     assert _state(db,a)['meals'][0]['name']=="手填杂粮粥"
     tap("选餐")
-    see("确认吃过")
+    see("吃过了，记一餐")
     tap("记录","手填杂粮粥","删除记录","确认删除")
     ui.wait("已删除记录")
     assert not _state(db,a)['meals']
     tap("撤销修改")
     ui.wait("已撤销")
     assert _state(db,a)['meals'][0]['name']=="手填杂粮粥"
-    launch(ui)
-    login(ui,a)
+    rec=start_session(a,"restart")
     tap("记录")
     see("手填杂粮粥")
     assert _state(db,a)['profile']['avoids']==['花生']
-    ui.shot("record-week")
+    rec.shot("record-week")
     note(1,source=row["source"],day=row["day"],confirmed=True,afterUndo=_report(db,a)['count'])
 
     # RECORD-02. Only the explicitly blocked dish is hidden, removal re-evaluates it.
-    tap("选餐","就吃这个","确认吃过","只避开这道菜","预览就餐记录")
+    tap("选餐","就吃这个","记餐并反馈")
+    before=_state(db,a)
+    start=len(requests)
+    tap("只避开这道菜","预览就餐记录")
+    see("番茄滑蛋饭")
+    see("只避开这道菜")
     see("确认保存")
+    rec.shot("record-local-preview")
+    _check_preview(requests[start:],before,_state(db,a),cloud=False)
     assert _top(db,a)==uid(1)
     tap("确认保存")
     ui.wait("已记入就餐记录")
@@ -137,34 +167,54 @@ def record(clients,db,proxy,clock):
     tap("记录","番茄滑蛋饭","删除记录","确认删除")
     ui.wait("已删除记录")
     assert _top(db,a)==uid(1)
-    note(2,whileBlocked=blocked,afterDelete=uid(1))
+    note(2,whileBlocked=blocked,afterDelete=uid(1),localPreviewRequests=0)
 
     # RECORD-03/08. Temporary exclusion is deliberately distinct from a profile prohibition.
     _fixture(db,a,'profile',avoids=[])
-    launch(ui)
-    login(ui,a)
+    rec=start_session(a,"preview")
     tap("调整条件","12 元","清淡","花生","应用条件")
     see("12 元 · 仅本餐")
-    tap("就吃这个","确认吃过","喜欢","太油","以后少油")
+    tap("就吃这个","记餐并反馈")
     before=_state(db,a)
-    tap("预览就餐记录")
-    see("结束本餐后 · 香菇滑鸡饭")
-    ui.shot("record-keep")
-    tap("仅本餐避开")
-    see("结束本餐后 · 菌菇汤面")
-    assert before==_state(db,a)
-    ui.shot("record-release")
+    start=len(requests)
+    tap("喜欢","太油","以后少油")
+    _check_preview(requests[start:],before,_state(db,a),cloud=False)
+    # Reverse the choice twice to catch stale forecasts. Every trial must refer
+    # to the same current meal, even when releasing the temporary exclusion.
+    for action,forecast,shot in [
+        ("试算推荐变化","香菇滑鸡饭","record-keep"),
+        ("仅本餐避开","菌菇汤面","record-release"),
+        ("继续避开","香菇滑鸡饭","record-keep-again"),
+        ("仅本餐避开","菌菇汤面","record-release-again"),
+    ]:
+        start=len(requests)
+        tap(action)
+        see("云端试算 · 尚未保存")
+        see("当前首选 · 番茄滑蛋饭")
+        see("同样条件下 · 番茄滑蛋饭")
+        see("结束本餐后 · "+forecast)
+        rec.shot(shot)
+        _check_preview(requests[start:],before,_state(db,a),cloud=True)
     tap("确认保存")
     ui.wait("已记入就餐记录")
+    see("已记录")
+    assert not any(n["text"]=="就吃这个" for n in ui.nodes())
+    tap("继续选餐")
     see("菌菇汤面")
     assert _top(db,a)==uid(4)
     assert _top(db,a,exclude=['花生'])==uid(2)
     note(3,afterSave=uid(4),beforeRevision=before['revision'],afterRevision=_state(db,a)['revision'])
-    note(8,keep=uid(2),release=uid(4),trialBeforeWrite=True)
-    tap("我的","反馈来源","番茄滑蛋饭")
+    note(8,keep=uid(2),release=uid(4),trialBeforeWrite=True,sameMenu=uid(1),explicitTrials=4)
+    segments.close()
+    tap("我的","反馈来源")
+    see("番茄滑蛋饭")
+    rec=resume("revoke")
+    tap("番茄滑蛋饭")
     see("喜欢 · 太油 · 以后少油")
+    rec.shot("record-source")
     tap("撤回反馈","确认撤回")
     ui.wait("已撤回反馈")
+    rec.shot("record-revoked")
     assert not any(m["action"] for m in _state(db,a)['meals'])
     assert _state(db,a)['profile']==before['profile']
     note(5,manualKeptChoice=True,feedbackReverted=True,unchangedProfile=True)
@@ -175,8 +225,7 @@ def record(clients,db,proxy,clock):
         day="" if days is None else (date.fromisoformat(SCOPE['day'])-timedelta(days=days)).isoformat()
         _fixture(db,b,"meals",source="手填",day=day,period="午餐",name=name,rating=rating,note=note_text,
                  category="饭类" if days in (0,6) else "面食")
-    launch(ui)
-    login(ui,b)
+    rec=start_session(b,"date")
     tap("收藏","确认收藏")
     assert _state(db,b)["favorites"]==[uid(1)]
     tap("记录","口味报表")
@@ -196,7 +245,11 @@ def record(clients,db,proxy,clock):
     tap("清除分组","按菜名","午间小炒 · 1 条")
     see("午间小炒")
     tap("清除分组","按日期",SCOPE["day"]+" · 1 条","午间小炒","编辑记录","一般","预览就餐记录","确认保存")
+    ui.wait("已更新记录")
+    see("记录详情")
+    tap("返回列表")
     see("明确喜欢 0 餐")
+    rec.shot("record-after-edit")
     assert _report(db,b)['liked']==0
     stats={k:_report(db,b,'range='+k)['count'] for k in ['all','last7','last30','unknown']}
     assert list(stats.values())==[4,2,3,1]
@@ -206,18 +259,17 @@ def record(clients,db,proxy,clock):
     _fixture(db,b,'meals',id=next(m['id'] for m in _state(db,b)['meals'] if m['name']=="午间小炒"),rating="喜欢")
     for name in ['时蔬饭','蒸鱼饭']:
         _fixture(db,b,'meals',source="手填",day=SCOPE['day'],period="晚餐",name=name,rating="喜欢",category="饭类")
-    launch(ui)
-    login(ui,b)
+    rec=start_session(b,"report")
     tap("记录","口味报表")
     see("吃过 6 餐")
     see("明确喜欢 3 餐")
     tap("只看喜欢","按类别","饭类 · 3 条")
-    ui.shot("record-report-three")
+    rec.shot("record-report-three")
     tap("蒸鱼饭","删除记录","确认删除")
     see("明确喜欢 2 餐")
     see("饭类 · 2 条")
     assert _report(db,b)['count']==5 and _report(db,b)['liked']==2
-    ui.shot("record-report-two")
+    rec.shot("record-report-two")
     note(4,afterDelete=5,likedRiceBefore=3,likedRiceAfter=2)
 
     # RECORD-07. Only the clock and the isolated live checks advance to dinner.
@@ -226,8 +278,7 @@ def record(clients,db,proxy,clock):
         _dinner(db)
         _fixture(db,a,"profile",campus=SCOPE["campus"],place="一食堂",budget=12)
         assert _top(db,a,period="晚餐")==uid(3)
-        launch(ui)
-        login(ui,a)
+        rec=start_session(a,"dinner")
         tap("卖完了，换一道")
         see("已跳过 1 道")
         tap("记录","手填记餐")
@@ -239,7 +290,7 @@ def record(clients,db,proxy,clock):
         ui.wait("已撤销")
         see("已跳过 1 道")
         assert not any(m["name"]=="临时手填" for m in _state(db,a)['meals'])
-        ui.shot("record-dinner-undo")
+        rec.shot("record-dinner-undo")
         tap("撤销跳过","就吃这个")
         see("本餐已选")
         assert _state(db,a)["history"][0]["chosen"]==uid(3)
@@ -251,22 +302,30 @@ def record(clients,db,proxy,clock):
         see("本餐已选")
         see("宫保鸡丁饭")
         checks["RECORD-05"].update(editedLunchDuringDinner=True,choice=uid(3))
+        before_marks=_state(db,a)
         tap("收藏","确认收藏")
         assert _state(db,a)["favorites"]==[uid(3)]
         tap("撤销修改")
         ui.wait("已撤销")
         assert not _state(db,a)["favorites"]
         see("本餐已选")
-        see("一食堂")
-        tap("番茄滑蛋饭 · 详情","避雷","确认避雷")
+        see("一食堂 · 06 号窗口")
+        see("宫保鸡丁饭")
+        # The selected card intentionally hides alternatives. Keep that choice
+        # while inspecting and blocking a second offer from the directory.
+        tap("发现")
+        open_tomato(ui)
+        assert not _state(db,a)["blocked"]
+        tap("避雷","确认避雷")
         assert _state(db,a)["blocked"]==[uid(1)]
         tap("撤销修改")
         ui.wait("已撤销")
         assert not _state(db,a)["blocked"]
+        _check_restored_dinner(before_marks,_state(db,a))
         see("本餐已选")
-        see("一食堂")
+        see("一食堂 · 06 号窗口")
         see("宫保鸡丁饭")
-        ui.shot("record-dinner-marks")
+        rec.shot("record-dinner-marks")
         note(7,retainedSkip=1,period="晚餐",undone=True,favoriteUndo=True,blockUndo=True,choice=uid(3),place="一食堂")
     finally:
         clock.return_value=NOON
