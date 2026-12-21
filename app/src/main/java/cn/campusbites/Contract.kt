@@ -1,0 +1,75 @@
+package cn.campusbites
+
+import java.math.BigDecimal
+import java.net.URLEncoder
+import org.json.JSONArray
+import org.json.JSONObject
+
+typealias J=JSONObject
+typealias A=JSONArray
+
+fun obj(vararg values:Pair<String,Any?>):J=J().apply{
+    values.forEach{(key,value)->put(key,when(value){
+        null->J.NULL
+        is Collection<*> -> A(value)
+        else -> value
+    })}
+}
+fun J.s(k:String)=if(isNull(k)) "" else optString(k)
+fun J.i(k:String)=optInt(k,0)
+fun J.o(k:String)=optJSONObject(k)?:J()
+fun J.rows(k:String="items"):List<J> = optJSONArray(k)?.let { a->List(a.length()){a.getJSONObject(it)} } ?: emptyList()
+fun J.strings(k:String):List<String> = optJSONArray(k)?.let { a->List(a.length()){a.getString(it)} } ?: emptyList()
+fun J.id()=s("id")
+fun J.money()=if(isNull("priceCents")) "待核价" else "¥"+BigDecimal.valueOf(optLong("priceCents"),2).stripTrailingZeros().toPlainString()
+fun J.location()=listOf(s("place"),s("floor"),s("stall")).filter{it.isNotBlank()}.distinct().joinToString(" · ")
+fun query(vararg pairs:Pair<String,String>)=pairs.joinToString("&") { (k,v)->k+"="+URLEncoder.encode(v,"UTF-8") }
+val pins=listOf("catalog_version","media_version","config_version")
+fun checkPins(a:J,b:J){
+    if (a.i("schema_version")!=2 || b.i("schema_version")!=2 ||
+        pins.any {a.opt(it) !is Number || b.opt(it) !is Number || a.optLong(it)<0 || a.optLong(it)!=b.optLong(it)})
+        throw CloudError(409,"changed")
+}
+fun validId(value:String)=Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").matches(value)
+fun checkOffer(x:J,f:MealScope,active:Boolean){
+    if(!x.isNull("media") && !x.o("media").s("url").startsWith("/v2/media/"+x.id()+"/")) x.put("media",J.NULL)
+    if (!validId(x.id()) || x.s("name").isBlank() || x.s("place").isBlank() ||
+        x.s("campus")!=f.campus || x.s("source").isBlank() || x.s("kind").isBlank() ||
+        x.s("status").isBlank() || x.opt("revision") !is Number || x.i("revision")<0 ||
+        !x.has("priceCents") || (!x.isNull("priceCents") && (x.opt("priceCents") !is Int || x.i("priceCents")<0)) ||
+        (active && (x.s("checked")!=f.day || x.s("period")!=f.period ||
+            x.isNull("priceCents") || x.optLong("verifiedAt")<=0 || x.optLong("expiresAt")<=x.optLong("verifiedAt"))))
+        throw CloudError(0,"invalid_response")
+}
+
+enum class Route(val title:String,val link:String,val locked:Boolean=true,val needsItem:Boolean=false){
+    Home("选餐","home",false),Discover("发现","discover",false), Detail("详情","detail",false),
+    Compare("比较","compare",false), Records("记录","records"),Mine("我的","me"),Report("报表","report"),
+    Profile("口味档案","profile"), Favorite("收藏","favorite",true,true), Block("避雷","block",true,true),
+    Eat("确认吃过","eat",true,true), Manual("手填记餐","manual"), Yesterday("排除昨天","yesterday"),
+    History("推荐历史","history"),Feedback("反馈","feedback"),Correction("纠错","correction",true,true),
+    Changes("纠错进度","changes"),Review("审核","review"),Marks("收藏与避雷","marks")
+}
+
+fun routeOf(link:String)=Route.entries.firstOrNull{it.link==link}
+data class Target(val route:Route,val item:J?=null,val id:String=item?.id().orEmpty())
+enum class Gate{Welcome,Login,Register,App}
+
+data class MealScope(val campus:String="",val day:String="",val period:String="",val budget:Int?=null,
+    val place:String?=null,val light:Boolean=false,val strict:Boolean=false,val yesterday:Boolean=false,
+    val exclude:Set<String> = emptySet(), val skipped:List<String> = emptyList(),val seen:Set<String> = emptySet(),
+    val action:String="rank",val previous:String=""){
+    fun enter(c:String,d:String,p:String)=if(c==campus && d==day && p==period)this else MealScope(c,d,p)
+    fun request()=obj("campus" to campus,"day" to day,"period" to period,"light" to light,
+        "strict" to strict,"exclude" to exclude,"yesterday" to yesterday,"skipped" to skipped,
+        "seen" to seen,"action" to action).apply {
+        budget?.let{put("budget",it)}
+        place?.let{put("place",it)}
+        if(previous.isNotEmpty())put("previous",previous)
+    }
+    fun params()=query("campus" to campus,"day" to day,"period" to period)
+    fun context(config:J,item:J)=request().apply{
+        pins.forEach{put(it,config.get(it))}
+        put("revision",item.getInt("revision"))
+    }
+}

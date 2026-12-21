@@ -1,0 +1,324 @@
+package cn.campusbites
+
+import androidx.compose.foundation.ScrollState
+import androidx.compose.runtime.*
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import java.util.UUID
+import kotlinx.coroutines.*
+
+val tabs=listOf(Route.Home,Route.Discover,Route.Records,Route.Mine)
+private fun CloudError.messageForUi()=when(code){
+    "anonymous"->"公开服务异常，请稍后重试"
+    "upgrade"->"需要更新应用才能继续"
+    "bad_username"->"账号请使用 3–24 位小写字母、数字或下划线"
+    "bad_password"->"请输入 8–128 位有效密码"
+    "username_taken"->"账号已被使用"
+    "login_failed"->"账号或密码错误"
+    "invalid_response"->"服务返回的数据有误，请重试"
+    "undo_conflict"->"相关内容已修改，无法撤销"
+    "reconfirm_restriction"->"规则已更新，请核对忌口条件"
+    "no_longer_eligible"->"当前条件不符 · "+detail.s("reason")
+    else->when(status){
+        400->"请检查输入内容后重试"
+        401->"公开服务异常，请稍后重试"
+        403->"无权执行此操作"
+        404->"目标已移除，请重新选择"
+        409->"内容已变更，请刷新核对"
+        413->"内容过大，请精简后重试"
+        429->"操作过于频繁，请稍后重试"
+        503->"服务暂不可用，请稍后重试"
+        0->"无法连接，请检查网络后重试"
+        else->"服务异常，请稍后重试"
+    }
+}
+data class Write(val resource:String,val payload:J,val success:String,val next:Route?)
+
+class Bites:ViewModel(){
+    var gate by mutableStateOf(Gate.Welcome)
+    var busy by mutableStateOf(false)
+    var pending by mutableStateOf<Target?>(null)
+    private var session:String?=null
+    private var sequence=0
+    var epoch by mutableIntStateOf(0)
+    var error by mutableStateOf("")
+    var message by mutableStateOf("")
+    var failed by mutableStateOf(false)
+    var cfg by mutableStateOf(J())
+    var me by mutableStateOf(J())
+    var f by mutableStateOf(MealScope())
+    var rank by mutableStateOf(J())
+    var menu by mutableStateOf(emptyList<J>())
+    var comparison by mutableStateOf(J())
+    var stack by mutableStateOf(listOf(Target(Route.Home)))
+    val target get()=stack.last()
+    val route get()=target.route
+    val member get()=me.s("uid").isNotEmpty()
+    val tab get()=tabs.indexOf(stack.first().route).coerceAtLeast(0)
+    private val positions=mutableMapOf<Route,ScrollState>()
+    fun scroll()=positions.getOrPut(route){ScrollState(0)}
+    var undoId by mutableStateOf("")
+    var uncertain by mutableStateOf<Write?>(null)
+    private var returning=false
+    private var autoPeriod=true
+
+    private fun <T> work(run:()->T,fail:(CloudError)->Unit={error=it.messageForUi()},done:(T)->Unit){
+        if(busy)return
+        busy=true
+        message=""
+        error=""
+        val ticket=++sequence
+        viewModelScope.launch {
+            try {
+                val value=withContext(Dispatchers.IO){run()}
+                if(ticket==sequence){busy=false;done(value)}
+            }catch(ex:CancellationException){throw ex}
+            catch(ex:Exception){
+                if(ticket!=sequence)return@launch
+                busy=false
+                val e=ex as? CloudError?:CloudError(0,"invalid_response")
+                if(e.status==401 && session!=null){
+                    reset()
+                    gate=Gate.Login
+                    error="会话已过期，请重新登录"
+                }else fail(e)
+            }
+        }
+    }
+
+    fun auth(register:Boolean=false){
+        if(busy)return
+        error=""
+        gate=if(register) Gate.Register else Gate.Login
+    }
+    fun cancel(){
+        if(busy){ sequence++;busy=false }
+        gate=if(returning) Gate.App else Gate.Welcome
+        returning=false
+        pending=null
+        error=""
+    }
+    private fun reset(){
+        sequence++
+        busy=false
+        session=null
+        returning=false
+        pending=null
+        autoPeriod=true
+        failed=false
+        cfg=J();me=J();f=MealScope();rank=J();menu=emptyList();comparison=J()
+        message="";error="";undoId="";uncertain=null
+        stack=listOf(Target(Route.Home))
+        positions.clear()
+        gate=Gate.Welcome
+        epoch++
+        CloudApi.clear()
+    }
+    fun logout(){
+        val key=session
+        reset()
+        if(key!=null) viewModelScope.launch(Dispatchers.IO){runCatching{CloudApi.call("/v1/logout",J(),key)}}
+    }
+    private fun accept(p:Snapshot){
+        if(p.scope.campus!=f.campus || p.scope.day!=f.day || p.scope.period!=f.period){
+            positions.clear()
+            comparison=J()
+        }
+        cfg=p.cfg;me=p.me;rank=p.rank;f=p.scope;menu=p.menu
+        failed=false
+    }
+    fun submit(user:String,password:String){
+        val endpoint=if(gate==Gate.Register)"/v1/register" else "/v1/login"
+        work({
+            val res=CloudApi.call(endpoint,obj("user" to user.trim(),"password" to password))
+            res.getString("token").also{require(it.isNotBlank())}
+        }){token->
+            session=token
+            begin()
+        }
+    }
+    fun guest(){if(!busy)begin()}
+    private fun begin(){
+        gate=Gate.App
+        returning=false
+        val next=pending
+        pending=null
+        if(session==null && next?.route?.locked==true){
+            returning=true
+            pending=next
+            auth()
+            return
+        }
+        val key=session
+        val want=f
+        val showMenu=tab==1
+        failed=true
+        work({loadSnapshot(key,want,showMenu,autoPeriod)},::loadError){data->
+            accept(data)
+            if(next!=null) open(next)
+        }
+    }
+    private fun loadError(e:CloudError){
+        failed=true
+        menu=emptyList();rank=J();comparison=J()
+        error=e.messageForUi()
+    }
+    fun refresh(){
+        if(busy)return
+        CloudApi.clear()
+        val key=session
+        val want=f
+        val showMenu=tab==1 || route==Route.Marks
+        val dest=target
+        work({loadSnapshot(key,want,showMenu,autoPeriod)},::loadError){p->
+            accept(p)
+            if(dest.route.needsItem || dest.route==Route.Detail || dest.route==Route.Compare){
+                stack=stack.take(1)
+                if(dest.route!=Route.Compare)open(dest)
+            }
+        }
+    }
+    fun change(want:MealScope){
+        val key=session
+        val showMenu=tab==1
+        val manual=want.period!=f.period && want.period.isNotEmpty()
+        work({loadSnapshot(key,want,showMenu)},::loadError){p->
+            if(manual)autoPeriod=false
+            accept(p)
+            stack=stack.take(1)
+        }
+    }
+    fun batch()=change(f.copy(action="batch",previous="",seen=f.seen+rank.rows().map{it.id()}))
+    fun skip(item:J)=change(f.copy(action="replace",previous=item.id(),skipped=(f.skipped+item.id()).distinct()))
+    fun back(){
+        if(busy && gate==Gate.App)return
+        if(gate!=Gate.App)cancel()
+        else if(stack.size>1){
+            positions.remove(route)
+            stack=stack.dropLast(1)
+            error="";message=""
+        }else if(tab!=0)go(Route.Home) else logout()
+    }
+    fun go(r:Route,item:J?=null)=open(Target(r,item))
+    private fun show(dest:Target){
+        if(dest.route in tabs)stack=listOf(dest)
+        else{
+            positions.remove(dest.route)
+            stack=stack+dest
+        }
+    }
+    fun link(dest:Target){
+        if(gate==Gate.App)open(dest)
+        else if(gate==Gate.Welcome)pending=dest
+    }
+    fun open(dest:Target){
+        if(busy)return
+        val r=dest.route
+        if(r.locked && session==null){
+            pending=dest
+            returning=gate==Gate.App
+            auth()
+            return
+        }
+        error="";message=""
+        if(r==Route.Review && (me.s("role")!="maintainer" || f.campus !in me.strings("scopes"))){
+            error="无权审核当前校区"
+            return
+        }
+        if(r==Route.Yesterday){change(f.copy(yesterday=!f.yesterday,action="rank",previous=""));return}
+        val c=cfg
+        val want=f
+        val key=session
+        if(r==Route.Discover || r==Route.Marks){
+            work({readMenu(c,want)},::loadError){menu=it;show(dest)}
+        }else if(r==Route.Detail || r.needsItem){
+            work({
+                val item=readItem(c,want,dest.id)
+                if(dest.item!=null && r!=Route.Detail && listOf("revision","priceCents","status","checked","period","name","spec","place","stall").any{item.opt(it)!=dest.item.opt(it)})
+                    throw CloudError(409,"changed")
+                if(r==Route.Eat)readRank(c,want,key,item)
+                item
+            },{e->
+                if(e.status==404 || e.status==409){
+                    stack=stack.take(1)
+                    val old=dest.item
+                    val fresh=menu.firstOrNull{it.id()==dest.id}
+                    error="菜品已变更，"+when{
+                        e.status==404->"该菜已下架"
+                        fresh!=null && old!=null && fresh.money()!=old.money()->old.money()+" → "+fresh.money()+"，请重新选择"
+                        else->"请刷新后重新选择"
+                    }
+                }else error=e.messageForUi()
+            }){item->show(Target(r,item))}
+        }else if(r==Route.Compare){
+            val pair=rank.rows()
+            if(pair.size>=2)compare(pair[0],pair[1]) else error="请选择两道菜"
+        }else show(dest)
+    }
+    fun compare(left:J,right:J){
+        val c=cfg;val scope=f
+        work({readCompare(c,scope,left.id(),right.id())}){
+            comparison=it
+            show(Target(Route.Compare))
+        }
+    }
+    fun mark(item:J,favorite:Boolean,enable:Boolean){
+        val kind=if(favorite)"favorite" else "blocked"
+        val label=if(favorite)"收藏" else "避雷"
+        save("marks",obj("offer" to item.id(),"kind" to kind,"enabled" to enable,"context" to f.context(cfg,item)),
+            if(enable)"已"+label else "已取消"+label)
+    }
+    fun save(resource:String,data:J,success:String,next:Route?=null){
+        if(uncertain!=null){error="请先核对上次提交";return}
+        write(Write(resource,obj("base" to me.i("revision"),"requestId" to UUID.randomUUID().toString(),"data" to data),success,next))
+    }
+    fun undo(){if(undoId.isNotEmpty())save("undo",obj("target" to undoId),"已撤销",Route.Home)}
+    fun write(task:Write){
+        val key=session?:return
+        val id=task.payload.s("requestId")
+        val want=f
+        val catalog=tab==1 || route==Route.Marks
+        val prior=me
+        val verify=uncertain!=null
+        work({
+            fun receipt()=CloudApi.call("/v2/me/requests/"+id,null,key)
+            val result=try{
+                if(verify)try{receipt()}catch(e:CloudError){
+                    if(e.status!=404)throw e
+                    CloudApi.call("/v2/me/"+task.resource,task.payload,key)
+                }else CloudApi.call("/v2/me/"+task.resource,task.payload,key)
+            }catch(e:CloudError){
+                if(e.status!=0)throw e
+                try{receipt()}catch(v:CloudError){if(v.status==401)throw v else throw e}
+            }
+            require(result.s("requestId")==id && result.i("revision")>task.payload.i("base"))
+            val p=try{loadSnapshot(key,want,catalog)}catch(e:CloudError){
+                if(e.status==401)throw e else throw CloudError(0,"uncertain")
+            }
+            require(p.me.s("uid")==prior.s("uid") && p.me.i("revision")>=result.i("revision"))
+            p
+        },{e->
+            if(e.status==0){
+                uncertain=task
+                error="未确认保存结果，请核对后再操作"
+            }else{
+                uncertain=null
+                if(e.status==409){
+                    work({loadSnapshot(key,want,catalog)},::loadError){p->
+                        accept(p)
+                        stack=stack.take(1)
+                        val changed=listOf("profile" to "口味档案","favorites" to "收藏","blocked" to "避雷",
+                            "meals" to "记录","history" to "历史").filter{prior.opt(it.first)?.toString()!=me.opt(it.first)?.toString()}
+                        error="内容已变更，未覆盖 · "+changed.joinToString("、"){it.second}.ifEmpty{e.messageForUi()}+"，请核对"
+                    }
+                }else error=e.messageForUi()
+            }
+        }){p->
+            accept(p)
+            uncertain=null
+            undoId=if(task.resource=="undo")"" else id
+            if(task.next!=null) show(Target(task.next)) else if(stack.size>1) stack=stack.dropLast(1)
+            message=task.success
+        }
+    }
+}

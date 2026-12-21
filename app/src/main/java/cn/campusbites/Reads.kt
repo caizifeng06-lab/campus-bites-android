@@ -1,0 +1,91 @@
+package cn.campusbites
+
+data class Snapshot(val cfg:J, val scope:MealScope, val me:J, val rank:J, val menu:List<J>)
+
+private fun publicRead(path:String):J = try { CloudApi.call(path) }
+catch(e:CloudError){ if(e.status==401)throw CloudError(0,"anonymous") else throw e }
+
+private fun bootstrap(campus:String):J{
+    val cfg=publicRead("/v2/bootstrap"+if(campus.isEmpty()) "" else "?"+query("campus" to campus))
+    if(cfg.i("schema_version")!=2 || cfg.i("minimumClient")>BuildConfig.VERSION_CODE)
+        throw CloudError(0,"upgrade")
+    checkPins(cfg,cfg)
+    require(cfg.i("minimumClient")>0 && cfg.i("defaultBudget")>0 && cfg.s("campus")==campus)
+    require(cfg.strings("campuses").isNotEmpty() && cfg.strings("periods").isNotEmpty())
+    java.time.LocalDate.parse(cfg.s("day"))
+    require(cfg.optLong("server_time")>0 && cfg.getJSONArray("budgets").length()>0)
+    for(k in listOf("tags","allergens","spice","ratings","notes","actions","sorts","categories","placeTypes"))
+        require(cfg.strings(k).none{it.isBlank()})
+    return cfg
+}
+
+private fun page(cfg:J,f:MealScope,row:J){
+    checkPins(cfg,row)
+    require(row.s("day")==f.day && row.s("period")==f.period && row.s("campus")==f.campus)
+}
+fun readMenu(cfg:J,f:MealScope):List<J>{
+    val menu=mutableListOf<J>()
+    var version=""
+    var total=-1
+    do{
+        val p=publicRead("/v1/menus?"+f.params()+"&limit=100&offset="+menu.size+
+            if(version.isEmpty())"" else "&"+query("version" to version))
+        page(cfg,f,p)
+        if(total<0){
+            total=p.getInt("total")
+            version=p.getString("version")
+            require(total in 0..50000 && version.isNotBlank())
+        }
+        require(p.s("version")==version && p.getInt("offset")==menu.size && total==p.getInt("total"))
+        val rows=p.rows()
+        require(rows.size==minOf(100,total-menu.size))
+        rows.forEach{ checkOffer(it,f,false) }
+        menu+=rows
+    }while(menu.size<total)
+    require(menu.map{it.id()}.distinct().size==menu.size)
+    return menu.sortedByDescending{it.s("status")=="供应"}
+}
+
+fun readItem(cfg:J,f:MealScope,id:String):J {
+    if(!validId(id)) throw CloudError(404,"offer_gone")
+    val p=publicRead("/v2/offers/"+id+"?"+f.params())
+    page(cfg,f,p)
+    return p.o("item").also{ checkOffer(it,f,false);require(it.id()==id) }
+}
+fun readCompare(cfg:J,f:MealScope,left:String,right:String):J{
+    val p=publicRead("/v2/compare?"+f.params()+"&"+query("left" to left,"right" to right))
+    page(cfg,f,p)
+    require(p.rows().map{it.id()}==listOf(left,right) && p.has("differenceCents"))
+    p.rows().forEach{checkOffer(it,f,false)}
+    return p
+}
+fun readRank(cfg:J,f:MealScope,session:String?,choice:J?=null):J{
+    val body=if(choice!=null) f.context(cfg,choice).put("action","confirm").put("offer",choice.id()) else f.request()
+    pins.forEach{body.put(it,cfg.get(it))}
+    val p=CloudApi.call("/v2/selection",body,session)
+    page(cfg,f,p)
+    require(p.s("state") in listOf("ok","filtered","pending","exhausted") && p.o("effective").i("budget")>0)
+    require(p.getJSONArray("items").length()<=3 && (p.s("state")=="ok")==p.rows().isNotEmpty())
+    p.rows().forEach{
+        checkOffer(it,f,true)
+        require(it.optLong("expiresAt")>p.optLong("server_time") && it.s("status")=="供应")
+    }
+    if(choice!=null) require(p.rows().single().id()==choice.id())
+    return p
+}
+fun readMe(session:String):J=CloudApi.call("/v2/me",null,session).also{
+    require(it.s("uid").isNotBlank() && it.s("user").isNotBlank() && it.getInt("revision")>=0)
+    require(it.s("role") in listOf("student","maintainer"))
+    for(k in listOf("favorites","blocked","history","meals","scopes")) it.getJSONArray(k)
+    it.getJSONObject("profile")
+}
+
+fun loadSnapshot(session:String?,want:MealScope,catalog:Boolean,followClock:Boolean=false):Snapshot {
+    val me=session?.let(::readMe)?:J()
+    val campus=want.campus.ifEmpty{me.o("profile").s("campus")}.ifEmpty{bootstrap("").strings("campuses").first()}
+    val cfg=bootstrap(campus)
+    val period=if(want.period.isEmpty() || followClock)cfg.s("currentPeriod").ifEmpty{cfg.strings("periods").first()} else want.period
+    val f=want.enter(campus,cfg.s("day"),period)
+    val rank=readRank(cfg,f,session)
+    return Snapshot(cfg,f,me,rank,if(catalog)readMenu(cfg,f) else emptyList())
+}
