@@ -11,6 +11,7 @@ val tabs=listOf(Route.Home,Route.Discover,Route.Records,Route.Mine)
 private fun CloudError.messageForUi()=when(code){
     "anonymous"->"公开服务异常，请稍后重试"
     "upgrade"->"需要更新应用才能继续"
+    "stale_snapshot"->"云端返回了旧数据，请重试"
     "bad_username"->"账号请使用 3–24 位小写字母、数字或下划线"
     "bad_password"->"请输入 8–128 位有效密码"
     "username_taken"->"账号已被使用"
@@ -39,6 +40,8 @@ class Bites:ViewModel(){
     var busy by mutableStateOf(false)
     var pending by mutableStateOf<Target?>(null)
     private var session:String?=null
+    // Catalog and media are global. Configuration versions belong to a campus.
+    private val configRevisions=mutableMapOf<String,Long>()
     private var sequence=0
     var epoch by mutableIntStateOf(0)
     var error by mutableStateOf("")
@@ -109,6 +112,7 @@ class Bites:ViewModel(){
         sequence++
         busy=false
         session=null
+        configRevisions.clear()
         returning=false
         pending=null
         autoPeriod=true
@@ -136,7 +140,17 @@ class Bites:ViewModel(){
             }
         }
     }
-    private fun accept(p:Snapshot){
+    internal fun accept(p:Snapshot){
+        checkPins(p.cfg,p.cfg)
+        val campus=p.scope.campus
+        val next=p.cfg.optLong("config_version")
+        if(next < (configRevisions[campus] ?: 0L) ||
+            p.cfg.optLong("catalog_version") < cfg.optLong("catalog_version") ||
+            p.cfg.optLong("media_version") < cfg.optLong("media_version") ||
+            (member && (p.me.s("uid") != me.s("uid") || p.me.i("revision") < me.i("revision"))))
+            throw CloudError(409,"stale_snapshot")
+        configRevisions[campus]=next
+        if (cfg.optLong("media_version") != p.cfg.optLong("media_version")) CloudApi.clear()
         if(p.scope.campus!=f.campus || p.scope.day!=f.day || p.scope.period!=f.period){
             positions.clear()
             clearChoice()
@@ -359,7 +373,10 @@ class Bites:ViewModel(){
                 error="未确认保存结果，请核对后再操作"
             }else{
                 uncertain=null
-                if(e.status==409){
+                if(e.code=="stale_snapshot"){
+                    uncertain=task
+                    loadError(e)
+                }else if(e.status==409){
                     work({loadSnapshot(key,before,catalog)},::loadError){p->
                         accept(p)
                         stack=stack.take(1)

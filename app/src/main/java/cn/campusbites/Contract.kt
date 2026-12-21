@@ -26,8 +26,9 @@ fun J.location()=listOf(s("place"),s("floor"),s("stall")).filter{it.isNotBlank()
 fun query(vararg pairs:Pair<String,String>)=pairs.joinToString("&") { (k,v)->k+"="+URLEncoder.encode(v,"UTF-8") }
 val pins=listOf("catalog_version","media_version","config_version")
 fun checkPins(a:J,b:J){
-    if (a.i("schema_version")!=2 || b.i("schema_version")!=2 ||
-        pins.any {a.opt(it) !is Number || b.opt(it) !is Number || a.optLong(it)<0 || a.optLong(it)!=b.optLong(it)})
+    fun valid(value:Any?)=value is Int || value is Long
+    if (a.opt("schema_version")!=2 || b.opt("schema_version")!=2 ||
+        pins.any { !valid(a.opt(it)) || !valid(b.opt(it)) || a.optLong(it)<0 || a.optLong(it)!=b.optLong(it) })
         throw CloudError(409,"changed")
 }
 fun validId(value:String)=Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").matches(value)
