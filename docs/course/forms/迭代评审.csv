@@ -39,3 +39,11 @@ US05-02 作者撤回后再交，组员不可见证据。
 US05-03 11 元申请遇到 14 元新价，明确显示冲突。
 US05-04 两端都读到版本 9 的 11 元，原票仍 10 元。
 US09-03 写后丢响应按原号确认，未送达原号重交。 ../../reviews/development-groups.md | https://github.com/caizifeng06-lab/campus-bites-android/issues/5 | https://github.com/caizifeng06-lab/campus-bites-android/issues/9 | https://github.com/caizifeng06-lab/campus-bites-android/issues/46",12 元至 13 元的旧回归与正式分级复验另计。,,,学生自愿关联小组，只共享进度。审核断流先查原号，显示冲突当时的差异。,按逐项验收表补证并累计复验。
+开发批次 D13（不计正式轮次）,2026-12-22,关联提交 cf0afad,分店口碑与举报申诉,US25、US28,"服务 243 项、Android 78 项与 Lint 通过。place02 双机留存 56 张原图与 19 段录像。 US25-01 游客只读，取消登录回原店。另一同名店仍为一人。
+US25-02 五档人数与短评可查，四人仅显示样本少。
+US25-03 第五人给 2 星得 4.0，改 5 星得 4.6，撤回剩四人。
+US25-04 隐藏不计，恢复计一次，三次重放未增加人数。 ../../reviews/development-place-reviews.md | https://github.com/caizifeng06-lab/campus-bites-android/issues/59 | https://github.com/caizifeng06-lab/campus-bites-android/issues/50 | https://github.com/caizifeng06-lab/campus-bites-android/issues/52",仅为隔离开发实测。菜品独立计分及累计验收另列。,,,按分店计分，公开前可预览。用窗口、代表菜和短码区分同名店。举报后由不同人员处理隐藏与申诉。,按逐项验收表补证并累计复验。
+开发批次 D14（不计正式轮次）,2026-12-22,关联提交 7013d24,菜品评价与跨端冲突,US26、US25,"服务 261 项、Android 83 项与 Lint 通过。offer01 双机有 54 张原图、18 段录像。 US26-01 四个同名目标独立，现价变 11 元，旧餐仍 10 元。
+US26-02 仅主动勾选才标注自报吃过，私人笔记未公开。
+US26-03 三次重放未重复。过期 3 星稿被拒，重读为 5 星。
+US26-04 菜分 4.0 变 4.6，撤回后四人，店分一直为 3.0。 ../../reviews/development-offer-reviews.md | https://github.com/caizifeng06-lab/campus-bites-android/issues/60 | https://github.com/caizifeng06-lab/campus-bites-android/issues/59 | https://github.com/caizifeng06-lab/campus-bites-android/issues/55",本批不计正式轮次。浏览器联调和现场试用单列。,,,本人可按店或菜找回评价。分店、窗口和规格按供给号区分，改价不换号。少于五人不参与推荐排序。,按逐项验收表补证并累计复验。

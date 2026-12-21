@@ -4,9 +4,43 @@ P0 已记录 0 轮 · P1 已记录 0 轮 · P2 已记录 0 轮
 
 这里记录分支开发进展。已实现、单测通过、真机或模拟器实测和正式验收分别记录。历史 0.5.0 的结果只作对照。各批次所列提交为功能修订，实测包摘要以对应复核记录为准。
 
-[逐项索引与执行命令](trace.md) · [128 项条件](trace.csv) · [课程验收表](../course/forms/逐项验收.csv) · [轮次](../course/forms/分级迭代.csv) · [隔离演示](demo.md) · [接口变更](api.md) · [供给与配料](supply-contract.md) · [推荐重放](rank-replay.md) · [记餐回执](receipt-api.md) · [反馈](feedback-api.md) · [会话恢复](account-recovery.md) · [维护小组](group-api.md) · [跨端交接](web-api.md) · [逐项接口验收](web-api.csv) · [课程稿同步](课程稿同步.md)
+[逐项索引与执行命令](trace.md) · [128 项条件](trace.csv) · [课程验收表](../course/forms/逐项验收.csv) · [轮次](../course/forms/分级迭代.csv) · [隔离演示](demo.md) · [接口变更](api.md) · [供给与配料](supply-contract.md) · [推荐重放](rank-replay.md) · [记餐回执](receipt-api.md) · [反馈](feedback-api.md) · [会话恢复](account-recovery.md) · [维护小组](group-api.md) · [店铺和菜品评价](reviews-api.md) · [跨端交接](web-api.md) · [逐项接口验收](web-api.csv) · [课程稿同步](课程稿同步.md)
 
 实地核价与真人部分保留 FIELD_PENDING。暂缓的外部调用保留 DEFERRED_EXTERNAL。生产未发布，管理网页由独立协作者开发。
+
+## D14　菜品评价与跨端冲突
+
+2026-12-22 · 7013d24 · US26、US25 · [#60](https://github.com/caizifeng06-lab/campus-bites-android/issues/60)、[#59](https://github.com/caizifeng06-lab/campus-bites-android/issues/59)、[#55](https://github.com/caizifeng06-lab/campus-bites-android/issues/55)
+
+本人可按店或菜找回评价。分店、窗口和规格按供给号区分，改价不换号。少于五人不参与推荐排序。
+
+服务 261 项、Android 83 项与 Lint 通过。offer01 双机有 54 张原图、18 段录像。
+
+US26-01 四个同名目标独立，现价变 11 元，旧餐仍 10 元。
+US26-02 仅主动勾选才标注自报吃过，私人笔记未公开。
+US26-03 三次重放未重复。过期 3 星稿被拒，重读为 5 星。
+US26-04 菜分 4.0 变 4.6，撤回后四人，店分一直为 3.0。
+
+本批不计正式轮次。浏览器联调和现场试用单列。
+
+[详细记录与证据位置](../../docs/reviews/development-offer-reviews.md)
+
+## D13　分店口碑与举报申诉
+
+2026-12-22 · cf0afad · US25、US28 · [#59](https://github.com/caizifeng06-lab/campus-bites-android/issues/59)、[#50](https://github.com/caizifeng06-lab/campus-bites-android/issues/50)、[#52](https://github.com/caizifeng06-lab/campus-bites-android/issues/52)
+
+按分店计分，公开前可预览。用窗口、代表菜和短码区分同名店。举报后由不同人员处理隐藏与申诉。
+
+服务 243 项、Android 78 项与 Lint 通过。place02 双机留存 56 张原图与 19 段录像。
+
+US25-01 游客只读，取消登录回原店。另一同名店仍为一人。
+US25-02 五档人数与短评可查，四人仅显示样本少。
+US25-03 第五人给 2 星得 4.0，改 5 星得 4.6，撤回剩四人。
+US25-04 隐藏不计，恢复计一次，三次重放未增加人数。
+
+仅为隔离开发实测。菜品独立计分及累计验收另列。
+
+[详细记录与证据位置](../../docs/reviews/development-place-reviews.md)
 
 ## D12　维护小组与审核冲突
 

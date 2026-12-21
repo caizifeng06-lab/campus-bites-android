@@ -7,7 +7,7 @@
 - 前后对照：同价同名菜原来无独立菜分。server/test_offer_score.py 在固定校区均值 3.5 下五人均分 4.0 和 4.6 的排序贡献分别为 0.12 和 0.19，撤回后四人贡献为零。店分不变。
 - 设计与实装：主页、店内和详情分别列菜分与店分。记餐回执保留两个独立入口。offer01/screens/offer-meal-home.png 的首屏可见价格、店、菜分和店分，offer-first-preview.png 只显示主动提交内容。offer-stale-conflict.png 保留 3 星草稿并提示重读，offer-stale-reread.png 读回 5 星。offer-mine-list.png 和 offer-mine-final-withdrawn.png 可区分本人评价与撤回空态。
 - 图片与演示：隔离 HTTPS 供给与合成样本，不将示意图、演练价格视作现场结果。缺图不借用同名菜图，见 offer01/screens/offer-guest-1-detail.png。撤图专项见 development-media-return.md。
-- 推荐与反馈：服务专项验证历史记餐及审核快照无评分污染、主动勾选才关联自报经历，详见 server/test_offer_reviews.py。推荐变动不改变供给修订，不因他人改分阻止合规记餐。
+- 推荐与反馈：服务专项验证历史记餐及审核快照无评分污染、主动勾选才关联自报经历，详见 us26-offer-08-suite.log 和 offer01/tests/offer-reviews.json。推荐变动不改变供给修订，不因他人改分阻止合规记餐。
 - 留存风险：请结合 docs/delivery/reviews-api.md 第六节的旧表迁移与回滚演练。本批开发复测不计正式轮次。
 - 实装复测：offer01/tests/offer-reviews.json 为 CAPTURED。两台 1440×3200、560 dpi、字号 1.0 隔离设备安装同一 APK，SHA256 为 f4a7b53a5c16108790aa1c38edcc999ca410ff11b14904ade783646da3690ceb。留存 54 张原图和 18 段录像。offer-tools01.log 三项隔离 HTTPS 通过。核对同名四目标、私人反馈、发布、取消、举报驳回、三次重放、跨账号隔离与 409。评分版本 18→19→21→22→23，菜分从四人到五人 4.0、改分 4.6、撤回后四人。店分始终 3.0 分五人。offer-peer-final-detail-return.png 返回详情为四人和 11 元，offer-history-original.png 为原餐 10 元。
 - 工程结论：通过
