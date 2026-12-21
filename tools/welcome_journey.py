@@ -192,8 +192,7 @@ def revisit_empty_profile(ui,rec,db,name):
     ui.wait('常去校区',15,True)
     rows = view(ui,'口味档案','常去校区','常用预算','未指定时使用云端默认预算 15 元。','清淡','12 元')
     for label in ('清淡','12 元'):
-        text = next(n for n in rows if n['text']==label)
-        assert not any(n['selected']=='true' for n in parents(rows,text))
+        assert not option_active(rows,label), 'unsaved option persisted: '+label
     shot(ui,rec,'profile','口味档案','常去校区')
     ui.tap('返回',True)
     ui.wait('补充口味',10,True)
@@ -214,12 +213,24 @@ def revisit_empty_profile(ui,rec,db,name):
     return dict(entryPx=rect,roundTripTaps=2,reminderVisible=False,profileWrites=0)
 
 
+def option_active(rows,label):
+    # A Compose button can expose checked instead of selected. The containing
+    # group or a sibling cannot establish the state of this particular choice.
+    names = [n for n in rows if n['text']==label]
+    assert len(names)==1, 'missing or ambiguous choice: '+label
+    for target in parents(rows,names[0]):
+        if target['clickable']=='true':
+            assert target['enabled']=='true', 'disabled choice: '+label
+            assert target.get('selected') in ('false','true')
+            assert target.get('checked','false') in ('false','true')
+            return target['selected']=='true' or target.get('checked')=='true'
+    raise AssertionError('missing clickable choice: '+label)
+
+
 def intro(ui,selected):
     rows = view(ui,*INTRO)
     for label in CHOSEN:
-        text = next(n for n in rows if n['text']==label)
-        active = any(n['selected']=='true' for n in parents(rows,text))
-        assert active==selected, 'unexpected onboarding selection'
+        assert option_active(rows,label)==selected, 'unexpected onboarding selection: '+label
     return controls(rows,(SKIP,SAVE,*CHOSEN))
 
 

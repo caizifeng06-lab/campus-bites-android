@@ -78,10 +78,47 @@ class WelcomeTests(unittest.TestCase):
             ui.scroll.assert_called_once()
             self.assertEqual(info['profileWrites'],0)
         check(footer,False)
+        empty[-1]['checked']='true'
+        with self.assertRaises(AssertionError):
+            check(footer,False)
+        empty[-1]['checked']='false'
         with self.assertRaises(AssertionError):
             check(footer+sample('常用口味还没填'),False)
         with self.assertRaises(AssertionError):
             check(footer,True)
+
+    def test_checked_state_is_scoped_to_its_own_enabled_pill(self):
+        ui = Mock()
+        rows = [dict(index=0,parent=-1,text='',selected='true',checked='true',
+                     enabled='true',clickable='false',**{'content-desc':''})]
+        pills = []
+        for text in j.INTRO:
+            key=len(rows)
+            source=dict(index=key,parent=0,text='',selected='false',checked='false',enabled='true',
+                        clickable='true',bounds='[297,769][506,937]',**{'content-desc':''})
+            rows.extend((source,dict(source,text=text,index=key+1,parent=key,clickable='false')))
+            if text in j.CHOSEN:
+                pills.append(source)
+        ui.nodes.return_value=rows
+        j.intro(ui,False)
+        for pill in pills:
+            pill['checked']='true'
+        j.intro(ui,True)
+        with self.assertRaises(AssertionError):
+            j.intro(ui,False)
+        for pill in pills:
+            pill['checked']='false'
+            with self.assertRaises(AssertionError):
+                j.intro(ui,True)
+            pill.update(checked='true',enabled='false')
+            with self.assertRaises(AssertionError):
+                j.intro(ui,True)
+            pill.update(enabled='true')
+        rows[0].update(checked='false',selected='false')
+        j.intro(ui,True)
+        rows.append(dict(rows[-1],index=len(rows),text=j.CHOSEN[0]))
+        with self.assertRaises(AssertionError):
+            j.intro(ui,True)
 
     def test_one_screen_choices_and_recording_only_after_rendered_check(self):
         ui = Mock()
