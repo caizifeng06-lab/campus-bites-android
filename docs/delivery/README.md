@@ -8,6 +8,24 @@ P0 已记录 0 轮 · P1 已记录 0 轮 · P2 已记录 0 轮
 
 实地核价与真人部分保留 FIELD_PENDING。暂缓的外部调用保留 DEFERRED_EXTERNAL。生产未发布，管理网页由独立协作者开发。
 
+## D15　高清演示与交叉试用演练
+
+2026-12-22 · fded248 · US10、US01、US30 · [#10](https://github.com/caizifeng06-lab/campus-bites-android/issues/10)、[#53](https://github.com/caizifeng06-lab/campus-bites-android/issues/53)、[#54](https://github.com/caizifeng06-lab/campus-bites-android/issues/54)
+
+按设备请求主图和缩略图，核实三份授权。三窗口演练覆盖选菜、空态、放弃、失访、错误即停和统计。
+
+演示与现场工具 19 项通过。pilot02 保存 32 张原图和 6 段录像。真人样本为零。
+
+US10-01 隔离冷启，首图占 24.8%，选和记各点一次。撤销后重记，重登云端一餐。
+US10-02 演练 8 个合成角色，普通与应用各 6/8 完成。
+US10-03 按七天回访口径校验分母，缺答单列。
+US10-04 注入错误价格后停试，保留五份空表。
+US01-01 演示 24 道菜有 13 张对应图，实地核实待做。
+
+合成演练不评价真人效率。现场核价、试用与回访均 FIELD_PENDING。
+
+[详细记录与证据位置](../../docs/reviews/development-pilot.md)
+
 ## D14　菜品评价与跨端冲突
 
 2026-12-22 · 7013d24 · US26、US25 · [#60](https://github.com/caizifeng06-lab/campus-bites-android/issues/60)、[#59](https://github.com/caizifeng06-lab/campus-bites-android/issues/59)、[#55](https://github.com/caizifeng06-lab/campus-bites-android/issues/55)

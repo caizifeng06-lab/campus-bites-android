@@ -47,3 +47,8 @@ US25-04 隐藏不计，恢复计一次，三次重放未增加人数。 ../../re
 US26-02 仅主动勾选才标注自报吃过，私人笔记未公开。
 US26-03 三次重放未重复。过期 3 星稿被拒，重读为 5 星。
 US26-04 菜分 4.0 变 4.6，撤回后四人，店分一直为 3.0。 ../../reviews/development-offer-reviews.md | https://github.com/caizifeng06-lab/campus-bites-android/issues/60 | https://github.com/caizifeng06-lab/campus-bites-android/issues/59 | https://github.com/caizifeng06-lab/campus-bites-android/issues/55",本批不计正式轮次。浏览器联调和现场试用单列。,,,本人可按店或菜找回评价。分店、窗口和规格按供给号区分，改价不换号。少于五人不参与推荐排序。,按逐项验收表补证并累计复验。
+开发批次 D15（不计正式轮次）,2026-12-22,关联提交 fded248,高清演示与交叉试用演练,US10、US01、US30,"演示与现场工具 19 项通过。pilot02 保存 32 张原图和 6 段录像。真人样本为零。 US10-01 隔离冷启，首图占 24.8%，选和记各点一次。撤销后重记，重登云端一餐。
+US10-02 演练 8 个合成角色，普通与应用各 6/8 完成。
+US10-03 按七天回访口径校验分母，缺答单列。
+US10-04 注入错误价格后停试，保留五份空表。
+US01-01 演示 24 道菜有 13 张对应图，实地核实待做。 ../../reviews/development-pilot.md | https://github.com/caizifeng06-lab/campus-bites-android/issues/10 | https://github.com/caizifeng06-lab/campus-bites-android/issues/53 | https://github.com/caizifeng06-lab/campus-bites-android/issues/54",合成演练不评价真人效率。现场核价、试用与回访均 FIELD_PENDING。,,,按设备请求主图和缩略图，核实三份授权。三窗口演练覆盖选菜、空态、放弃、失访、错误即停和统计。,按逐项验收表补证并累计复验。
