@@ -99,8 +99,13 @@ class RatingProjection(test_reviews.ReviewFixture):
             self.assertEqual(detail["store"]["ratingSummary"],card["ratingSummary"])
             self.assertEqual(detail["rating_version"],page["rating_version"])
             self.assertEqual((detail["total"],card["available"]),(7,7))
-            for item in detail["items"]+card["hits"]+card["windows"]:
-                self.assertNotIn("ratingSummary",item)
+            for item in detail["items"]+card["hits"]:
+                self.assertEqual(item["ratingSummary"],dict(count=0,average=None,distribution=[],
+                                                            sample="暂无评分",tags=[],trend=None))
+                self.assertEqual(item["placeRatingSummary"],card["ratingSummary"])
+            for window in card["windows"]:
+                self.assertNotIn("ratingSummary",window)
+                self.assertNotIn("placeRatingSummary",window)
         self.assertEqual(public_api.PINS,("catalog_version","media_version","config_version"))
         self.assertEqual(self.send(placeId=card["placeId"],q="没有这道菜")["store"]["ratingSummary"],
                          card["ratingSummary"])

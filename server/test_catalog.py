@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 from wsgiref.util import setup_testing_defaults
 
 import server
-from test_support import fixture, migrate
+from test_support import fixture, migrate, assert_unrated_view
 from test_public import get
 import catalog_store as store
 
@@ -174,10 +174,10 @@ class CatalogTest(unittest.TestCase):
         pending = self.submit(request)
         self.assertEqual(self.item(seed), seed)
         accepted = self.decide(pending)
-        self.assertEqual(accepted["old"], seed)
+        assert_unrated_view(self,seed,accepted["old"])
         self.assertEqual(self.decide(pending), accepted)
         lunch = self.item(seed)
-        self.assertEqual(lunch, accepted["item"])
+        assert_unrated_view(self,lunch,accepted["item"])
         self.assertGreater(lunch["verifiedAt"], 0)
         self.assertEqual(lunch["knownFree"], ["花生"])
         for other in (self.item(seed, period="晚餐"), self.item(seed, day="2000-01-01")):
@@ -256,7 +256,7 @@ class CatalogTest(unittest.TestCase):
             results = list(workers.map(decide, pending))
         self.assertCountEqual([r["result"] for r in results], ["版本冲突", "已采纳"])
         self.assertEqual(self.page()["version"], before + 1)
-        self.assertEqual(self.item(offer), next(r["item"] for r in results if r["result"] == "已采纳"))
+        assert_unrated_view(self,self.item(offer),next(r["item"] for r in results if r["result"] == "已采纳"))
         self.submit(self.proposal("价格变更", offer, price=9), expected=409)
 
     def test_reference_is_independent_of_supply(self):
@@ -270,7 +270,7 @@ class CatalogTest(unittest.TestCase):
         result=self.decide(pending)
         changed=self.send("menus",query=urlencode(dict(kind="周边",campus="粤海",limit=1)))["items"][0]
         self.assertEqual((changed["priceCents"],changed["id"],changed["status"]),(1700,nearby["id"],"待核实"))
-        self.assertEqual(result["old"],nearby)
+        assert_unrated_view(self,nearby,result["old"])
         self.assertEqual(self.decide(pending),result)
         self.assertFalse(any(i["id"]==nearby["id"] for i in self.page()["items"]))
         self.submit(self.proposal("周边纠错",nearby,price=18),expected=409)

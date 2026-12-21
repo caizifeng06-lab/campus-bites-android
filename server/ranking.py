@@ -3,17 +3,19 @@ import hashlib
 import json
 from collections import Counter
 from datetime import date, timedelta
+from decimal import Decimal, ROUND_HALF_UP
 
 if __package__:
-    from . import catalog_store as store, policy, public_api as api
+    from . import catalog_store as store, policy, public_api as api, reviews
 else:
     import catalog_store as store
     import policy
     import public_api as api
+    import reviews
 
 Problem = store.Problem
 FIELDS = {"campus", "period", "day", "budget", "place", "light", "strict", "yesterday", "exclude",
-          "skipped", "seen", "previous", "action", "offer", "revision", *api.PINS}
+          "skipped", "seen", "previous", "action", "offer", "revision", "rating_version", *api.PINS}
 
 
 def _check(condition, error="bad_selection"):
@@ -46,6 +48,12 @@ def _request(conn, state, body, *, require_version=False):
         if require_version or k in body:
             _check(type(body.get(k)) is int and body[k] >= 0, "missing_or_invalid_revision")
     cfg, meta = api.context(conn, body["campus"], body)
+    meta["rating_version"] = reviews.version(conn)
+    if "rating_version" in body:
+        _check(type(body["rating_version"]) is int and body["rating_version"]>=1, "missing_or_invalid_revision")
+        # A rating change never invalidates a previously selected meal or a personal write.
+        if not require_version and body["rating_version"]!=meta["rating_version"]:
+            raise Problem(409,"changed",**meta)
     _check(body["period"] in cfg["periods"])
     meta.update(day=body["day"], period=body["period"])
     profile = (state or {}).get("profile", {})
@@ -165,6 +173,21 @@ def _exclude(row, f, signals, batch):
     return None
 
 
+def _offer_points(conn, rows, cfg):
+    """One score per eligible dish. The shop's direct review never affects this signal."""
+    percent = cfg["reviewWeightPercent"]
+    if not rows or not percent:
+        return {}
+    deviations = reviews.deviations(conn,"offer",[row["id"] for row in rows])
+    points = {}
+    for key,delta in deviations.items():
+        # Remove subtraction noise near a half-cent before rounding the final contribution.
+        value = (Decimal(str(round(delta,12)))*percent/100).quantize(Decimal("0.01"),rounding=ROUND_HALF_UP)
+        if value:
+            points[key] = float(max(-1,min(1,value)))
+    return points
+
+
 def _ranked(row, cfg, f, signals, previous, omit=None):
     reasons = []
     if previous is not None:
@@ -199,6 +222,11 @@ def _ranked(row, cfg, f, signals, previous, omit=None):
             if points:
                 factors.append(dict(key=key, label=reason, source=sources[key], points=points))
             reasons.append(reason)
+    quality = signals.get("offerPoints",{}).get(row["id"])
+    if quality and omit!="offerRating":
+        label = "菜品口碑高于同校平均" if quality>0 else "菜品口碑低于同校平均"
+        factors.append(dict(key="offerRating",source="reviews",points=quality,label=label))
+        reasons.append(label)
     if f["avoids"]:
         reasons.append("已筛除忌口和配料未知项")
     if f["strict"]:
@@ -285,7 +313,7 @@ def _explain(choices, cfg, f, signals, action):
 
 def _fingerprint(meta, revision, body, choices, failures):
     # A reproducibility key, never a credential. No input content goes to logs.
-    snapshot = ["explain-1", [meta[k] for k in api.PINS], revision, body, dict(failures),
+    snapshot = ["explain-1", [meta[k] for k in (*api.PINS,"rating_version")], revision, body, dict(failures),
                 [[row["id"], row["revision"], row["priceCents"], row["expiresAt"],
                   [[x["key"], x["points"]] for x in row["factors"]]] for row in choices]]
     return hashlib.sha256(json.dumps(snapshot,sort_keys=True,separators=(",",":")).encode()).hexdigest()
@@ -372,7 +400,11 @@ def select(conn, state, body):
                     suggestion = dict(id=row["id"], name=row["name"], priceCents=row["priceCents"],
                                       budget=(row["priceCents"]+99)//100)
             else:
-                choices.append(_ranked(row, cfg, f, signals, previous))
+                choices.append(row)
+        # Hold the same contribution map for every counterfactual ordering.
+        if previous is None:
+            signals["offerPoints"] = _offer_points(conn,choices,cfg)
+        choices = [_ranked(row,cfg,f,signals,previous) for row in choices]
         if previous:
             window = previous["windowId"]
             choices.sort(key=lambda r: (not (window and window == r["windowId"]), r["priceCents"], r["id"]))
@@ -401,7 +433,7 @@ def select(conn, state, body):
                 trial = _trial(rows,meta,f,signals,batch,key,value)
                 if trial["addedCount"]:
                     trials.append(trial)
-    items = _explain(choices, cfg, f, signals, body.get("action","rank"))
+    items = api.rated_offers(conn,_explain(choices,cfg,f,signals,body.get("action","rank")))
     revision = (state or {}).get("revision")
     yesterday = (date.fromisoformat(meta["day"])-timedelta(days=1)).isoformat()
     return dict(meta, effective=f, state=status, items=items, total=len(choices),

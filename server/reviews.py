@@ -1,4 +1,4 @@
-"""Public branch reviews. An authenticated mutation runs under BEGIN IMMEDIATE."""
+"""Public branch and offer reviews. Mutations run under BEGIN IMMEDIATE."""
 from collections import Counter, defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 import hashlib
@@ -19,14 +19,16 @@ CREATE TABLE IF NOT EXISTS review_head (
 INSERT OR IGNORE INTO review_head VALUES(1,1);
 CREATE TABLE IF NOT EXISTS reviews (
     id TEXT PRIMARY KEY, author TEXT NOT NULL REFERENCES users(uid),
-    place_id TEXT NOT NULL REFERENCES menu_places,
+    place_id TEXT REFERENCES menu_places,
     stars INTEGER CHECK(stars BETWEEN 1 AND 5), tags TEXT NOT NULL, comment TEXT NOT NULL,
     self_reported INTEGER NOT NULL, status TEXT NOT NULL
         CHECK(status IN ('visible','pending','withdrawn','hidden','appealed')),
     revision INTEGER NOT NULL, at INTEGER NOT NULL, created INTEGER NOT NULL,
     updated INTEGER NOT NULL, reason TEXT NOT NULL, appeal TEXT NOT NULL DEFAULT '',
     moderator TEXT REFERENCES users(uid), withdrawn INTEGER,
-    UNIQUE(author,place_id)
+    offer_id TEXT REFERENCES menu_offers,
+    CHECK((place_id IS NULL) <> (offer_id IS NULL)),
+    UNIQUE(author,place_id), UNIQUE(author,offer_id)
 );
 CREATE INDEX IF NOT EXISTS reviews_place ON reviews(place_id,status,updated);
 CREATE TABLE IF NOT EXISTS review_revisions (
@@ -53,7 +55,37 @@ CREATE INDEX IF NOT EXISTS review_rate ON review_requests(actor,at);
 PROS = ("出品稳定","环境好","服务好","出餐快","价格实惠","干净整洁")
 CONS = ("出品不稳","环境嘈杂","服务待改进","出餐慢","价格偏高","卫生待改进")
 TAGS = PROS+CONS
+OFFER_PROS = ("味道好","少油","辣度合适","分量足","性价比高","口感好")
+OFFER_CONS = ("味道偏淡","偏油","偏辣","偏咸","分量少","性价比低")
+LABELS = {"place":TAGS,"offer":OFFER_PROS+OFFER_CONS}
+TARGET_COLUMN = {"place":"place_id","offer":"offer_id"}
 MAX_REVISION = 2**63-1
+
+
+def migrate_targets(conn):
+    """Upgrade the US25 parent in-place, preserving every dependent audit and request row."""
+    if not conn.in_transaction:
+        raise RuntimeError("Review upgrade requires a transaction")
+    columns = [r[1] for r in conn.execute("PRAGMA table_info(reviews)")]
+    if "offer_id" not in columns:
+        if columns!="id author place_id stars tags comment self_reported status revision at created updated reason appeal moderator withdrawn".split():
+            raise RuntimeError("Unexpected legacy review schema")
+        extra = [row[0] for row in conn.execute("""SELECT sql FROM sqlite_master
+                 WHERE tbl_name='reviews' AND type IN ('index','trigger') AND sql IS NOT NULL""")]
+        ddl = SCHEMA[SCHEMA.index("CREATE TABLE IF NOT EXISTS reviews ("):].split(";",1)[0]
+        conn.execute(ddl.replace("IF NOT EXISTS reviews (","reviews_us26 (",1))
+        conn.execute("INSERT INTO reviews_us26 SELECT *,NULL FROM reviews")
+        # Keep foreign_keys ON. During the drop/rename pair the FK parent is
+        # briefly absent. Check every reference before ending that deferral.
+        conn.execute("PRAGMA defer_foreign_keys=ON")
+        conn.execute("DROP TABLE reviews")
+        conn.execute("ALTER TABLE reviews_us26 RENAME TO reviews")
+        for statement in extra:
+            conn.execute(statement)
+        if conn.execute("PRAGMA foreign_key_check").fetchone():
+            raise RuntimeError("Inconsistent review upgrade")
+        conn.execute("PRAGMA defer_foreign_keys=OFF")
+    conn.execute("CREATE INDEX IF NOT EXISTS reviews_offer ON reviews(offer_id,status,updated)")
 
 
 def version(conn):
@@ -61,6 +93,18 @@ def version(conn):
 
 
 def _target(conn,kind,key):
+    if kind=="offer":
+        row = conn.execute("""SELECT o.id,d.name,p.campus,p.id placeId,p.name place,w.stall,
+            w.id windowId,o.spec,json_extract(o.seed,'$.kind') origin
+            FROM menu_offers o JOIN menu_dishes d ON d.id=o.dish_id
+            JOIN menu_windows w ON w.id=o.window_id JOIN menu_places p ON p.id=w.place_id
+            WHERE o.id=?""",(key,)).fetchone()
+        if not row:
+            raise Problem(404,"unknown_target")
+        target = dict(row,kind=kind)
+        if target.pop("origin")!="校内" or not row["stall"] or store.AMBIGUOUS.search(row["stall"]):
+            target["windowId"] = None
+        return target
     if kind!="place":
         raise Problem(404,"unknown_target")
     row = conn.execute("SELECT id,campus,name FROM menu_places WHERE id=?",(key,)).fetchone()
@@ -99,21 +143,25 @@ def _aggregate(rows,cfg,now):
                                 recentCount=len(recent),previousCount=len(previous))
     summary.update(average=_average(sum(r["stars"] for r in rows),count),sample="充足",
                    distribution=[distribution[i] for i in range(1,6)],
-                   tags=[dict(name=t,count=labels[t],total=count,kind="优点" if t in PROS else "不足")
+                   tags=[dict(name=t,count=labels[t],total=count,kind="优点" if t in PROS+OFFER_PROS else "不足")
                          for t in sorted(labels,key=lambda t:(-labels[t],t))])
     return summary
 
 
 def _rows(conn,kind,ids):
-    if kind!="place":
+    if kind not in TARGET_COLUMN:
         raise Problem(404,"unknown_target")
     ids = list(dict.fromkeys(ids))
     sites,rows = {},defaultdict(list)
     for offset in range(0,len(ids),400):
         keys = ids[offset:offset+400]
-        sql = """SELECT p.id,p.campus,r.stars,r.tags,r.at FROM menu_places p
-                 LEFT JOIN reviews r ON r.place_id=p.id AND r.status='visible'
-                 WHERE p.id IN ("""+",".join("?" for _ in keys)+")"
+        sql = ("""SELECT p.id,p.campus,r.stars,r.tags,r.at FROM menu_places p
+                  LEFT JOIN reviews r ON r.place_id=p.id AND r.status='visible'
+                  WHERE p.id IN (""" if kind=="place" else
+               """SELECT o.id,p.campus,r.stars,r.tags,r.at FROM menu_offers o
+                  JOIN menu_windows w ON w.id=o.window_id JOIN menu_places p ON p.id=w.place_id
+                  LEFT JOIN reviews r ON r.offer_id=o.id AND r.status='visible'
+                  WHERE o.id IN (""")+",".join("?" for _ in keys)+")"
         for row in conn.execute(sql,keys):
             sites[row["id"]] = row["campus"]
             if row["stars"] is not None:
@@ -171,8 +219,9 @@ def summaries(conn,kind,ids):
     configs = {site:policy.get(conn,site) for site in set(sites.values())}
     now = policy.now()*1000
     result = {key:_aggregate(rows[key],configs[site],now) for key,site in sites.items()}
-    for key,code in _branch_codes(conn,sites).items():
-        result[key]["branchCode"] = code
+    if kind=="place":
+        for key,code in _branch_codes(conn,sites).items():
+            result[key]["branchCode"] = code
     return result
 
 
@@ -186,8 +235,13 @@ def summary(conn,kind,target_id):
 def deviations(conn,kind,ids):
     """Internal only. Neutral until the target meets the campus sample threshold."""
     sites,rows = _rows(conn,kind,ids)
-    priors = dict(conn.execute("""SELECT p.campus,avg(r.stars) FROM reviews r
-                   JOIN menu_places p ON p.id=r.place_id WHERE r.status='visible' GROUP BY p.campus"""))
+    if not sites:
+        return {}
+    source = ("JOIN menu_places p ON p.id=r.place_id" if kind=="place" else
+              """JOIN menu_offers o ON o.id=r.offer_id JOIN menu_windows w ON w.id=o.window_id
+                 JOIN menu_places p ON p.id=w.place_id""")
+    priors = dict(conn.execute("SELECT p.campus,avg(r.stars) FROM reviews r "+source+
+                               " WHERE r.status='visible' GROUP BY p.campus"))
     configs = {site:policy.get(conn,site) for site in set(sites.values())}
     result = {}
     for key,site in sites.items():
@@ -241,6 +295,12 @@ def _page(params,salt):
     return offset,int(limit),stamp
 
 
+def _offer_hint(conn,target):
+    place = dict(id=target["placeId"],campus=target["campus"])
+    code = _branch_codes(conn,{place["id"]:place["campus"]}).get(place["id"])
+    return _branch_hint(conn,place,code)
+
+
 def _read(conn,user,target,params):
     _need(not params.keys()-{"sort","cursor","limit"},"bad_query")
     sort = params.get("sort","recent")
@@ -250,21 +310,23 @@ def _read(conn,user,target,params):
     _,meta = public_api.context(conn,target["campus"])
     epoch = version(conn)
     totals = summary(conn,target["kind"],key)
-    target["branchHint"] = _branch_hint(conn,target,totals.get("branchCode"))
+    column = TARGET_COLUMN[target["kind"]]
+    target["branchHint"] = (_offer_hint(conn,target) if target["kind"]=="offer"
+                            else _branch_hint(conn,target,totals.get("branchCode")))
     offset,limit,stamp = _page(params,[target,sort,epoch,meta["config_version"],totals["trend"]])
     uid = user["uid"] if user else None
-    rows = conn.execute("""SELECT r.*, EXISTS(SELECT 1 FROM review_reports p
+    rows = conn.execute(f"""SELECT r.*, EXISTS(SELECT 1 FROM review_reports p
         WHERE p.review_id=r.id AND p.actor=? AND p.revision=r.revision) reported
-        FROM reviews r WHERE place_id=? AND status='visible' ORDER BY """+orders[sort]+
+        FROM reviews r WHERE {column}=? AND status='visible' ORDER BY """+orders[sort]+
         "at DESC,updated DESC,id LIMIT ? OFFSET ?",(uid,key,limit+1,offset)).fetchall()
     items = []
     for row in rows[:limit]:
         item = _entry(row,user)
         item["canReport"] = bool(user and user["role"]=="student" and not item["mine"] and not row["reported"])
         items.append(item)
-    mine = conn.execute("SELECT * FROM reviews WHERE place_id=? AND author=?",(key,uid)).fetchone() if uid else None
+    mine = conn.execute(f"SELECT * FROM reviews WHERE {column}=? AND author=?",(key,uid)).fetchone() if uid else None
     return dict(meta,target=target,summary=totals,items=items,
-                mine=_entry(mine,user,private=True) if mine else None,tags=list(TAGS),
+                mine=_entry(mine,user,private=True) if mine else None,tags=list(LABELS[target["kind"]]),
                 next=f"{stamp}.{offset+limit}" if len(rows)>limit else "",rating_version=epoch)
 
 
@@ -298,7 +360,9 @@ def _queue(conn,user,params):
     store._scope(conn,user["name"],campus)
     epoch = version(conn)
     offset,limit,stamp = _page(params,["queue",campus,user["uid"],epoch])
-    rows = conn.execute("""SELECT r.*,p.name target_name FROM reviews r JOIN menu_places p ON p.id=r.place_id
+    rows = conn.execute("""SELECT r.*,p.name target_name FROM reviews r
+           LEFT JOIN menu_offers o ON o.id=r.offer_id LEFT JOIN menu_windows w ON w.id=o.window_id
+           JOIN menu_places p ON p.id=coalesce(r.place_id,w.place_id)
            WHERE p.campus=? AND (r.status IN ('pending','appealed') OR EXISTS (SELECT 1 FROM review_reports b
            WHERE b.review_id=r.id AND b.disposition IS NULL)) ORDER BY r.updated,r.id""",(campus,))
     items = []
@@ -310,12 +374,44 @@ def _queue(conn,user,params):
         if skip:
             skip -= 1
             continue
-        target = dict(kind="place",id=row["place_id"],name=row["target_name"],campus=campus)
+        if row["offer_id"]:
+            target = _target(conn,"offer",row["offer_id"])
+            target["branchHint"] = _offer_hint(conn,target)
+        else:
+            target = dict(kind="place",id=row["place_id"],name=row["target_name"],campus=campus)
         items.append(dict(_entry(row,user),target=target,actions=actions,reason=reason,appeal=row["appeal"]))
         if len(items)>limit:
             break
     return dict(campus=campus,items=items[:limit],rating_version=epoch,
                 next=f"{stamp}.{offset+limit}" if len(items)>limit else "")
+
+
+def _mine(conn,user,params):
+    if user["role"]!="student":
+        raise Problem(403,"forbidden")
+    campus,kind = params.get("campus"),params.get("kind")
+    _need(not params.keys()-{"campus","kind","limit","cursor"} and
+          campus in policy.get(conn)["campuses"] and (kind is None or kind in TARGET_COLUMN),"bad_query")
+    epoch = version(conn)
+    offset,limit,stamp = _page(params,["mine",user["uid"],campus,kind,epoch,store.current(conn)])
+    only_kind = " AND r."+TARGET_COLUMN[kind]+" IS NOT NULL" if kind else ""
+    rows = conn.execute("""SELECT r.*,p.id pid,p.name place FROM reviews r
+         LEFT JOIN menu_offers o ON o.id=r.offer_id LEFT JOIN menu_windows w ON w.id=o.window_id
+         JOIN menu_places p ON p.id=coalesce(r.place_id,w.place_id)
+         WHERE r.author=? AND p.campus=? AND r.status<>'withdrawn'"""+only_kind+
+         " ORDER BY r.updated DESC,r.id LIMIT ? OFFSET ?",(user["uid"],campus,limit+1,offset)).fetchall()
+    codes = _branch_codes(conn,{r["pid"]:campus for r in rows[:limit]})
+    hints,items = {},[]
+    for row in rows[:limit]:
+        pid = row["pid"]
+        place = dict(kind="place",id=pid,name=row["place"],campus=campus)
+        if pid not in hints:
+            hints[pid] = _branch_hint(conn,place,codes.get(pid))
+        target = _target(conn,"offer",row["offer_id"]) if row["offer_id"] else place
+        target["branchHint"] = hints[pid]
+        items.append(dict(_entry(row,user,private=True),target=target))
+    return dict(campus=campus,items=items,rating_version=epoch,
+                next=f"{stamp}.{offset+limit}" if len(rows)>limit else "")
 
 
 def _rate(conn,uid,now,cfg):
@@ -325,16 +421,17 @@ def _rate(conn,uid,now,cfg):
         raise Problem(429,"try_later",retryAfter=max(1,(first+60000-now+999)//1000))
 
 
-def _self_reported(conn,uid,key,meal_id):
-    if not isinstance(meal_id,str) or not conn.execute("""SELECT 1 FROM meals m
+def _self_reported(conn,uid,target,meal_id):
+    column = "o.id" if target["kind"]=="offer" else "w.place_id"
+    if not isinstance(meal_id,str) or not conn.execute(f"""SELECT 1 FROM meals m
             JOIN menu_offers o ON o.id=m.offer JOIN menu_windows w ON w.id=o.window_id
-            WHERE m.uid=? AND m.id=? AND w.place_id=? AND m.source NOT IN ('手填','手动录入','粘贴')""",
-            (uid,meal_id,key)).fetchone():
+            WHERE m.uid=? AND m.id=? AND {column}=? AND m.source NOT IN ('手填','手动录入','粘贴')""",
+            (uid,meal_id,target["id"])).fetchone():
         raise Problem(404,"unknown_meal")
     return True
 
 
-def _burst(conn,pid,row,now,cfg):
+def _burst(conn,target,row,now,cfg):
     # An anomaly remains held across edits, withdrawals, restarts and the
     # passage of time until a scoped reviewer has actually processed it.
     if row and conn.execute("""SELECT 1 FROM review_revisions v WHERE v.review_id=?
@@ -345,12 +442,13 @@ def _burst(conn,pid,row,now,cfg):
         return True
     if row and row["status"]!="withdrawn":
         return False
-    return conn.execute("SELECT count(*) FROM reviews WHERE place_id=? AND created>?",
-                        (pid,now-60000)).fetchone()[0]>=cfg.get("reviewBurstLimit",20)
+    column = TARGET_COLUMN[target["kind"]]
+    return conn.execute(f"SELECT count(*) FROM reviews WHERE {column}=? AND created>?",
+                        (target["id"],now-60000)).fetchone()[0]>=cfg.get("reviewBurstLimit",20)
 
 
 def _edit(conn,uid,target,row,method,data,cfg,now,epoch):
-    pid = target["id"]
+    column = TARGET_COLUMN[target["kind"]]
     if method=="DELETE":
         _need(not data)
         if not row or row["status"]=="withdrawn":
@@ -362,14 +460,14 @@ def _edit(conn,uid,target,row,method,data,cfg,now,epoch):
     _need(not data.keys()-{"stars","tags","comment","mealId"})
     stars,tags = data.get("stars"),data.get("tags",[])
     _need(type(stars) is int and 1<=stars<=5,"bad_stars")
-    _need(type(tags) is list and len(tags)<=3 and all(t in TAGS for t in tags) and
+    _need(type(tags) is list and len(tags)<=3 and all(t in LABELS[target["kind"]] for t in tags) and
           len(tags)==len(set(tags)),"bad_tags")
     comment = _text(data.get("comment",""),"bad_comment")
-    linked = "mealId" in data and _self_reported(conn,uid,pid,data["mealId"])
+    linked = "mealId" in data and _self_reported(conn,uid,target,data["mealId"])
     if row and row["status"]=="appealed":
         raise Problem(409,"invalid_state")
     reason = ""
-    if _burst(conn,pid,row,now,cfg):
+    if _burst(conn,target,row,now,cfg):
         reason = "异常增量"
     elif re.search(r"笨蛋|傻[逼比]|蠢货|白痴|废物|辱骂",comment):
         reason = "辱骂"
@@ -382,12 +480,12 @@ def _edit(conn,uid,target,row,method,data,cfg,now,epoch):
         reason = "被举报后编辑"
     status = "pending" if reason else "visible"
     key = row["id"] if row else str(uuid.uuid4())
-    conn.execute("""INSERT INTO reviews(id,author,place_id,stars,tags,comment,self_reported,status,revision,
+    conn.execute(f"""INSERT INTO reviews(id,author,{column},stars,tags,comment,self_reported,status,revision,
          at,created,updated,reason) VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?)
-         ON CONFLICT(author,place_id) DO UPDATE SET stars=excluded.stars,tags=excluded.tags,
+         ON CONFLICT(author,{column}) DO UPDATE SET stars=excluded.stars,tags=excluded.tags,
          comment=excluded.comment,self_reported=excluded.self_reported,status=excluded.status,
          revision=reviews.revision+1,at=excluded.at,updated=excluded.updated,reason=excluded.reason,
-         appeal='',withdrawn=NULL""",(key,uid,pid,stars,store.dump(tags),comment,linked,status,now,now,epoch,reason))
+         appeal='',withdrawn=NULL""",(key,uid,target["id"],stars,store.dump(tags),comment,linked,status,now,now,epoch,reason))
     return key
 
 
@@ -434,24 +532,28 @@ def _reply(row,epoch,replay):
 def handle(conn,user,method,path,body,query):
     """Caller resolves the session and opens a transaction before this entry point."""
     params = public_api.params(query)
-    location = re.fullmatch(r"/v2/reviews/(place)/([0-9a-f-]{36})",path)
+    location = re.fullmatch(r"/v2/reviews/(place|offer)/([0-9a-f-]{36})",path)
     operation = re.fullmatch(r"/v2/reviews/([0-9a-f-]{36})/(report|appeal|decide)",path)
     if not user and not (location and method=="GET"):
         raise Problem(401,"session_expired")
     if path=="/v2/reviews/queue" and method=="GET":
         return _queue(conn,user,params)
+    if path=="/v2/reviews/mine" and method=="GET":
+        return _mine(conn,user,params)
     if location and method in ("GET","PUT","DELETE"):
         target = _target(conn,location[1],_id(location[2]))
         if method=="GET":
             return _read(conn,user,target,params)
         action = method
-        row = conn.execute("SELECT * FROM reviews WHERE author=? AND place_id=?",
+        column = TARGET_COLUMN[target["kind"]]
+        row = conn.execute(f"SELECT * FROM reviews WHERE author=? AND {column}=?",
                            (user["uid"],target["id"])).fetchone()
     elif operation and method=="POST":
         row = conn.execute("SELECT * FROM reviews WHERE id=?",(_id(operation[1]),)).fetchone()
         if not row:
             raise Problem(404,"unknown_review")
-        target = _target(conn,"place",row["place_id"])
+        target = (_target(conn,"place",row["place_id"]) if row["place_id"]
+                  else _target(conn,"offer",row["offer_id"]))
         action = operation[2]
     else:
         raise Problem(404,"unknown_endpoint")

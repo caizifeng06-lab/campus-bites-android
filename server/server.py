@@ -65,6 +65,7 @@ def initialize(path):
         conn.executescript("BEGIN IMMEDIATE;\n" + "\n".join((
             SCHEMA, catalog_store.SCHEMA, import_schema.SCHEMA, media.SCHEMA, policy.SCHEMA, venue.SCHEMA,
             ledger.SCHEMA, maintenance_groups.SCHEMA, reviews.SCHEMA)))
+        reviews.migrate_targets(conn)
 
 
 def credentials(name, password):

@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS config_audit(
 # Legacy releases predate public place reviews. Project the defaults without
 # rewriting their immutable payload or changing any existing campus version.
 REVIEW_DEFAULTS = dict(reviewMinCount=5, reviewTrendDays=30, reviewPriorWeight=10,
-                       reviewRateLimit=10, reviewBurstLimit=20)
+                       reviewRateLimit=10, reviewBurstLimit=20, reviewWeightPercent=70)
 
 
 def now():
@@ -138,10 +138,13 @@ def _keys(d, keys):
     _require(type(d) is dict and set(d) == set(keys), "invalid_object_keys")
 
 
+REVIEW_LIMITS = {"reviewMinCount": (5,2**31-1), "reviewTrendDays": (1,3650),
+                 "reviewWeightPercent": (0,100)}
+
+
 def _validate_reviews(cfg):
     for key, initial in REVIEW_DEFAULTS.items():
-        _int(cfg.get(key,initial), 5 if key=="reviewMinCount" else 1,
-             3650 if key=="reviewTrendDays" else 2**31-1)
+        _int(cfg.get(key,initial), *REVIEW_LIMITS.get(key,(1,2**31-1)))
 
 
 def _validate(conn, campus, cfg):

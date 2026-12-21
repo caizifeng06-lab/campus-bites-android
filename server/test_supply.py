@@ -12,7 +12,7 @@ import catalog_store as store
 import policy
 import public_api
 import server
-from test_support import fixture, NOON, maintainers
+from test_support import fixture, NOON, maintainers, assert_unrated_view
 
 
 class Supply(unittest.TestCase):
@@ -134,7 +134,7 @@ class Supply(unittest.TestCase):
                             tags=["家常"], knownFree=["花生"], ingredientProof="演练专用配料证明")
         accepted = self.review(self.submit(data))
         fresh = self.get(row)
-        self.assertEqual(fresh, accepted["item"])
+        assert_unrated_view(self,fresh,accepted["item"])
         self.assertNotIn("演练专用", json.dumps(fresh, ensure_ascii=False))
         self.assertEqual((fresh["ingredientState"], fresh["ingredientVerifiedAt"], fresh["ingredientExpiresAt"]),
                          ("verified", NOON+5, NOON+65))
@@ -206,7 +206,7 @@ class Supply(unittest.TestCase):
         self.assertEqual(store.current(self.c), before)
         old = self.ctx(row)
         pending = self.submit(self.request("售罄", row))
-        self.assertEqual(self.get(row), row)
+        assert_unrated_view(self,self.get(row),row)
         self.review(pending, actor="outside", expect=403)
         self.review(pending, actor="other", expect=403)
         done = self.review(pending)
@@ -215,7 +215,7 @@ class Supply(unittest.TestCase):
         sold = self.get(row)
         self.assertEqual((sold["status"], sold["supplyState"], sold["price"], sold["priceCents"], sold["knownFree"]),
                          ("售罄", "unavailable", None, None, []))
-        self.assertEqual(self.get(sibling), sibling)
+        assert_unrated_view(self,self.get(sibling),sibling)
         self.assertEqual(self.get(row, period="晚餐")["status"], "待核实")
         self.assertEqual([v["id"] for v in self.select()], [sibling["id"]])
         self.assertEqual([v["id"] for v in self.select(action="replace", previous=row["id"])], [sibling["id"]])
@@ -249,7 +249,7 @@ class Supply(unittest.TestCase):
         with self.c:
             self.c.execute("DELETE FROM menu_scopes WHERE owner='editor'")
         self.review(pending, expect=403)
-        self.assertEqual(self.get(row), row)
+        assert_unrated_view(self,self.get(row),row)
         self.review(pending, ok=False)
         sibling = self.approve(name="另一份")
         delayed = self.submit(self.request("售罄", sibling))
@@ -365,7 +365,8 @@ class Supply(unittest.TestCase):
         with patch.object(store, "publish", side_effect=store.Problem(429, "rate_limited", retryAfter=3)):
             self.assertEqual(self.review(pending, expect=429)["retryAfter"], 3)
             self.assertEqual(self.headers["Retry-After"], "3")
-        self.assertEqual((store.current(self.c), self.get(row)), (before, row))
+        self.assertEqual(store.current(self.c),before)
+        assert_unrated_view(self,self.get(row),row)
         self.assertEqual(self.submit(data), pending)
         api = self.api
         def lost_response(env, start):

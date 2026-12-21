@@ -192,10 +192,14 @@ def read(conn, user, body, query):
     # summaries and the version to the cursor, never to the supply or dish IDs.
     summaries = reviews.summaries(conn,"place",list(groups))
     snapshot.extend((meta["rating_version"],summaries))
+    # Project both scores once per matched offer, not once per card or window.
+    rated = public_api.rated_offers(conn,(r for r in rows if r["id"] in relevance),summaries)
+    visible = {r["id"]:r for r in rated}
+    snapshot.append([(r["id"],r["ratingSummary"]["trend"]) for r in rated])
     version = hashlib.sha256(store.dump(snapshot).encode()).hexdigest()[:24]
     cards = []
     for place_id,offers in groups.items():
-        hits = sorted((r for r in offers if r["id"] in relevance),
+        hits = sorted((visible[r["id"]] for r in offers if r["id"] in relevance),
                       key=lambda r:(relevance[r["id"]],_sort_key(r,sort)))
         if not hits and not place:
             continue
