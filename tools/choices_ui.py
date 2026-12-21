@@ -61,6 +61,7 @@ class Journey:
         self.screen = self.recorder = None
         self.stack = ExitStack()
         self.session = 0
+        self.filter_checks = 0
 
     def restart(self):
         self.stack.close()
@@ -101,6 +102,14 @@ class Journey:
 
     def tap(self, *targets):
         for target in targets:
+            if target == "应用条件":
+                # A readable sliver of a label used to count as a completed user action.
+                screen = self.screen or read_screen(self.ui.serial)
+                rect = button(self.ui.nodes(),target)
+                assert rect and 0 <= rect[0] < rect[2] <= screen.width and 0 <= rect[1] < rect[3] <= screen.height, "missing apply action"
+                assert min(rect[2]-rect[0],rect[3]-rect[1]) >= 48*screen.dpi/160-1, "clipped apply action"
+                self.filter_checks += 1
+                self.shot(f"filters-apply-{self.filter_checks:02}")
             findtap(self.ui, target)
 
     def see(self, *texts):

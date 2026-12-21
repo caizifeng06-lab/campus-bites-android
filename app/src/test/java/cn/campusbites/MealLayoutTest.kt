@@ -16,11 +16,16 @@ import org.robolectric.annotation.Config
 @Config(sdk=[35],qualifiers="zh-rCN-w411dp-h914dp-xxhdpi")
 class MealLayoutTest {
     @get:Rule val ui=createComposeRule()
-    private fun start(width:Int=411,scale:Float=1f,chosen:Boolean=false,profile:J?=null){
+    private fun start(width:Int=411,scale:Float=1f,chosen:Boolean=false,longFilters:Boolean=false,profile:J?=null){
         val b=Bites()
         if(profile!=null)b.me=obj("uid" to "demo","profile" to profile)
         b.cfg=obj("budgets" to listOf(12,15,20),"campuses" to listOf("甲"),"periods" to listOf("午餐","晚餐"),"flags" to obj("showReasons" to true,"showImages" to true),
             "homeSections" to listOf("条件","首选","备选"),"day" to "2026-12-21")
+        if(longFilters)b.cfg.put("budgets",A(listOf(10,12,15,18,20,25,30,40)))
+            .put("campuses",A(listOf("甲","乙"))).put("periods",A(listOf("早餐","午餐","晚餐","夜宵")))
+            .put("tags",A(listOf("清淡","不辣")))
+            .put("allergens",A(listOf("花生","香菜","牛肉","海鲜","鸡蛋","猪肉")))
+            .put("ingredientHint","配料可能变化，请到窗口再次确认。")
         b.f=MealScope("甲","2026-12-21","午餐")
         fun sample(id:String)=obj("id" to id,"name" to "测试菜$id","place" to "一食堂",
             "stall" to "03 号窗口","priceCents" to if(id=="1")1200 else 1300,"category" to "饭类","rank" to id.toInt(), "factors" to listOf(obj("source" to "favorites", "key" to "favorite", "points" to 2, "promoted" to true, "withoutRank" to 3, "label" to "已收藏")),"reasons" to listOf("偏好清淡","预算内"))
@@ -30,7 +35,7 @@ class MealLayoutTest {
             val density=androidx.compose.ui.platform.LocalDensity.current
             androidx.compose.runtime.CompositionLocalProvider(
                 androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density,scale)
-            ){ MealTheme { Box(Modifier.requiredSize(width.dp,772.dp)){Home(b)} } }
+            ){ MealTheme { Box(Modifier.requiredSize(width.dp,if(longFilters)730.dp else 772.dp)){Home(b)} } }
         }
     }
     @Test fun skippedProfileOffersOneQuietWayBack(){
@@ -73,6 +78,27 @@ class MealLayoutTest {
         ui.onNodeWithText("吃过了，记一餐").assertHasClickAction().assertIsDisplayed()
         ui.onNodeWithText("记餐并反馈").assertHasClickAction()
         ui.onNodeWithText("预览就餐记录").assertDoesNotExist()
+    }
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun applyRemainsVisibleAfterEditingLongFilters()=checkApply(411,1f)
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun largeTypeScrollsConditionsAboveApply()=checkApply(320,2f)
+    private fun checkApply(width:Int,scale:Float){
+        start(width,scale,chosen=true,longFilters=true)
+        ui.onNodeWithText("调整条件").performScrollTo().performClick()
+        fun checkBounds(){
+            val button=ui.onNodeWithText("应用条件").assertHasClickAction().assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp).fetchSemanticsNode()
+            check(button.boundsInRoot.height>=button.size.height-1) { "Clipped apply action" }
+        }
+        checkBounds()
+        ui.onNodeWithText("晚餐").performScrollTo().performClick()
+        ui.onNodeWithText("切换后会清空",substring=true).assertIsDisplayed()
+        checkBounds()
+        ui.onNodeWithText("用餐地点").performScrollTo().assertIsDisplayed()
+        checkBounds()
+        ui.onNodeWithText("取消").performScrollTo().performClick()
+        ui.onNodeWithText("本餐已选").assertIsDisplayed()
     }
     @Test fun changeMealWithoutCancellingFirst(){
         start(chosen=true)

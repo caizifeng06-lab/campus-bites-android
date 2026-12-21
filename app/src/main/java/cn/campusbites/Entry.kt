@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
@@ -197,7 +198,7 @@ fun AuthPage(
                 Text(mode + "食间", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
                 Spacer(Modifier.height(8.dp))
                 Text(if (purpose.isBlank()) "管理你的口味和就餐记录" else "登录后继续$purpose",
-                    color = Muted, style = MaterialTheme.typography.bodyMedium)
+                    color = Muted, style = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Heading))
                 Spacer(Modifier.height(26.dp))
                 Credential("账号", account, { account = it; localError = ""; edited = true },
                     false, !blocked, userFocus, localError == "请输入账号") { passwordFocus.requestFocus() }

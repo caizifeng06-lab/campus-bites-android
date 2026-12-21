@@ -9,6 +9,80 @@ import unittest
 import course_progress as cp
 
 
+class FormalRounds(unittest.TestCase):
+    """Dry runs over invented entries, never a real course form."""
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.forms = self.root/"docs/course/forms"
+        self.forms.mkdir(parents=True)
+        self.index = self.root/"docs/delivery/batches.json"
+        self.index.parent.mkdir(parents=True)
+        self.index.with_name("sample.md").write_text("合成记录",encoding="utf8")
+        self.entry = dict(id="P0/R01",date="2026-12-22",title="隔离轮次",head="a"*40,
+                          stories=["US27"],changes="待复验",tests="独立检查",
+                          observed="US27-03 不可生成开发观察",pending="试点未执行",
+                          evidence="docs/delivery/sample.md",issues=[48])
+        self.stories = [f"US{i:02}" for i in range(1,33)]
+        self.criteria = [f"{s}-0{i}" for s in self.stories for i in range(1,5)]
+        self.table("开发实测",cp.COLUMNS)
+        self.table("用户故事登记",["编号","当前进度","证据链接"],self.stories)
+        self.table("逐项验收",["条件编号","实际结果","版本或提交","设备或环境","证据或缺陷链接"],self.criteria)
+        self.table("迭代评审","轮次 日期 软件版本 本轮目标 关联故事 完成与证据 未完成与原因 改动决定 下轮验收方法".split())
+        self.table("修订记录","文档 日期 文档版本 修订说明 对应软件版本或提交".split())
+        for name in ("缺陷复测","设备验收","服务端复测明细","分级迭代"):
+            self.table(name,["原始记录"],["保留"])
+
+    def table(self,name,fields,keys=()):
+        with (self.forms/(name+".csv")).open("w",encoding="utf-8-sig",newline="") as out:
+            writer = csv.writer(out)
+            writer.writerow(fields)
+            writer.writerows([k]+[""]*(len(fields)-1) for k in keys)
+
+    def entries(self,*rows):
+        self.index.write_text(json.dumps(rows,ensure_ascii=False),encoding="utf8")
+
+    def test_all_levels_are_validation_only(self):
+        old = {p:p.read_bytes() for p in self.forms.iterdir()}
+        self.entries(*(self.entry | {"id":key} for key in ("P0/R01","P1/R09","P2/R10","P0/R120")))
+        self.assertFalse(cp.sync(self.root))
+        self.assertEqual(old,{p:p.read_bytes() for p in old})
+
+    def test_round_does_not_generate_an_observation_or_a_batch(self):
+        dev = [dict(self.entry,id=f"D{i:02}",observed=f"US27-03 开发{i}") for i in range(1,17)]
+        self.entries(*dev)
+        baseline = cp.sync(self.root)
+        self.entries(*dev[:8],self.entry,*dev[8:])
+        active = cp.batches(self.root,self.stories)
+        self.assertEqual(list(active),[r["id"] for r in dev])
+        notes = cp.observations(self.root,self.forms,active,self.criteria)
+        self.assertEqual([r["批次"] for r in notes],list(active))
+        self.assertEqual(baseline,cp.sync(self.root))
+
+    def test_only_canonical_positive_round_ids_can_have_one_slash(self):
+        for key in ("P3/R01","D01/R01","P0/R0","P0/R00","P1/R1","P2/R001","P2/R01/",
+                    "P0/R01b","P0/R０１","P0/R1２","p0/R01","P0//R01","P0/R-2","P0/../R01"):
+            self.entries(dict(self.entry,id=key))
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                cp.sync(self.root)
+
+    def test_both_record_types_require_unique_ids_evidence_and_safe_fields(self):
+        for key in ("P0/R01","D16"):
+            sample = dict(self.entry,id=key)
+            for patch in (dict(head="bad"),dict(date="2026-13-01"),dict(stories=["US27","US27"]),
+                          dict(stories=["US33"]),dict(issues=[True]),dict(evidence="docs/not-found.md"),
+                          dict(title="=123"),dict(changes="待核查 /home/test/data"),
+                          dict(tests="日志 /Users/example/raw"),dict(observed="Bearer token"),
+                          dict(pending=""),dict(extra="unexpected")):
+                self.entries(sample | patch)
+                with self.subTest(key=key,fields=list(patch)),self.assertRaises(ValueError):
+                    cp.sync(self.root)
+            self.entries(sample,sample)
+            with self.assertRaises(ValueError):
+                cp.sync(self.root)
+
+
 class CourseProgress(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

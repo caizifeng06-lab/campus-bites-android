@@ -19,6 +19,23 @@ def node(i, text, box, clickable=False):
 
 
 class Choices(unittest.TestCase):
+    def test_partial_apply_at_navigation_edge_is_not_a_valid_tap(self):
+        for bottom in (2790,2900):
+            btn = node(0,'',(63,2710,1377,bottom),True)
+            label = node(1,'应用条件',(616,2761,824,min(2836,bottom))) | dict(parent=0)
+            ui = Mock()
+            ui.nodes.return_value=[btn,label]
+            journey=app.Journey(ui,None)
+            journey.screen=PRIMARY
+            with patch.object(app,'findtap') as tap:
+                if bottom==2790:
+                    with self.assertRaisesRegex(AssertionError,'clipped'):
+                        journey.tap('应用条件')
+                    tap.assert_not_called()
+                else:
+                    journey.tap('应用条件')
+                    tap.assert_called_once_with(ui,'应用条件')
+
     def test_first_card_needs_matching_visible_price_and_hit_area(self):
         nodes = [node(0,FIXTURE[0][0],(100,900,400,980)),node(1,'¥10',(1120,900,1320,980)),
                  node(2,'就吃这个',(80,1350,710,1525),True),node(3,'换一道',(730,1350,1360,1525),True),

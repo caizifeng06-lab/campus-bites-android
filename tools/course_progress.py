@@ -4,6 +4,7 @@ docs/delivery/batches.json is the batch index. A line in observed beginning with
 "USxx-yy " supplies a condition observation. For devices, defects and named
 server reruns add one reviewed row per batch/condition in 开发实测.csv instead.
 The formal verdict, reviewer, field, interview and round tables are never filled.
+Formal P0/R01-style entries are validated alongside batches, then excluded from development updates.
 """
 import argparse
 import csv
@@ -20,6 +21,7 @@ BATCH = "id date title head stories changes tests observed pending evidence issu
 FORMS = ("用户故事登记","逐项验收","迭代评审","修订记录","设备验收","缺陷复测","服务端复测明细")
 ISSUES = "https://github.com/caizifeng06-lab/campus-bites-android/issues/"
 SHA = r"[a-f0-9]{7,40}"
+ROUND = r"P[012]/R(?:0[1-9]|[1-9][0-9]+)"
 
 
 def require(value, msg):
@@ -47,27 +49,35 @@ def evidence(root, location):
 
 def safe(value):
     require(isinstance(value,str) and not value.lstrip().startswith(("=","+","-","@"))
+            and not re.search(r"/Users/|/home/",value)
             and not re.search(r"(?i)bearer\s+|github_pat_|gh[pousr]_[a-z0-9]{20}|private key|[A-Z]:[\\/]",value),
             "请检查表格公式、个人路径或未脱敏字段")
 
 
 def batches(root, stories):
+    """Validate the complete ledger, returning only development batches for projection."""
     source = root/"docs/delivery/batches.json"
     all_entries = json.loads(source.read_text(encoding="utf-8-sig"))
     require(isinstance(all_entries,list) and all_entries,"批次必须是非空数组")
     result = {}
+    seen = set()
     for b in all_entries:
         require(isinstance(b,dict) and set(b)==set(BATCH),"批次字段与约定不符")
         for key in set(BATCH)-{"stories","issues"}:
             safe(b[key])
             require(b[key].strip(), f"批次缺少 {key}")
         key = b["id"]
-        require(re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,31}",key) and key not in result, "无效或重复批号")
+        formal = re.fullmatch(ROUND,key)
+        require((formal or re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,31}",key)) and key not in seen,
+                "无效或重复批号")
+        seen.add(key)
         require(date.fromisoformat(b["date"]).isoformat()==b["date"] and re.fullmatch(SHA,b["head"]),key+" 日期或提交无效")
-        require(isinstance(b["stories"],list) and b["stories"] and all(s in stories for s in b["stories"])
+        require(isinstance(b["stories"],list) and b["stories"] and all(isinstance(s,str) and s in stories for s in b["stories"])
                 and len(set(b["stories"]))==len(b["stories"]), key+" 故事不符")
         require(isinstance(b["issues"],list) and all(type(v) is int and v>0 for v in b["issues"]),key+" Issue 无效")
-        result[key] = dict(b, link=evidence(root,b["evidence"]))
+        link = evidence(root,b["evidence"])
+        if not formal:
+            result[key] = dict(b,link=link)
     return result
 
 
@@ -134,6 +144,8 @@ def sync(root=ROOT,apply=False):
             list(criteria)==[s+f"-0{i}" for s in stories for i in range(1,5)],"故事索引不符")
     index = batches(root,stories)
     facts = observations(root,forms,index,criteria)
+    if not index:
+        return []
     for bid,b in index.items():
         label = "开发批次 "+bid
         title = b["title"]

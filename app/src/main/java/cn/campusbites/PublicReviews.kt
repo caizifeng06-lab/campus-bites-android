@@ -12,6 +12,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -279,6 +281,12 @@ private fun MyReview(b:Bites,page:J,path:String,editor:Boolean,toggle:(Boolean)-
 }
 
 @Composable
+private fun ReviewLoading(){
+    Text("正在加载评价…", Modifier.semantics { liveRegion=LiveRegionMode.Polite }
+        .padding(vertical=12.dp), color=Muted, style=MaterialTheme.typography.bodyMedium)
+}
+
+@Composable
 internal fun PublicReviews(b:Bites){
     val id=b.target.id
     val kind=if(b.route==Route.OfferReviews || b.route==Route.WriteOffer)"offer" else "place"
@@ -306,6 +314,7 @@ internal fun PublicReviews(b:Bites){
             TextButton({load()},enabled=!b.busy){Text("刷新评价")}
         }
         if(notice.isNotBlank())Text(notice,color=Jade)
+        if(page==null && b.busy)ReviewLoading()
         page?.let{p->
             val target=p.o("target")
             Text(target.s("campus")+" · "+target.s("name"),style=MaterialTheme.typography.titleMedium)
@@ -384,6 +393,7 @@ internal fun MyReviews(b:Bites){
                     FilterChip(selected=kind==key,onClick={load(key)},enabled=!b.busy,label={Text(label)})
                 }
             }
+            if(page==null && b.busy)ReviewLoading()
             if(page?.rows()?.isEmpty()==true)Text("暂无评价",Modifier.padding(vertical=18.dp))
         }
         items(page?.rows().orEmpty(),key={it.id()}){row->
@@ -432,6 +442,7 @@ internal fun RatingQueue(b:Bites){
                 TextButton({load()},enabled=!b.busy){Text("刷新评价")}
             }
             Text("$campus · 低分本身不违规，申诉由另一位维护者复核。",style=MaterialTheme.typography.bodySmall,color=Muted)
+            if(page==null && b.busy)ReviewLoading()
             if(page?.rows()?.isEmpty()==true)Text("暂无待处理评价",Modifier.padding(vertical=18.dp))
         }
         items(page?.rows().orEmpty(),key={it.id()}){row->
