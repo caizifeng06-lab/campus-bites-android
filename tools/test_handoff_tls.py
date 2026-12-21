@@ -55,9 +55,24 @@ class ServiceHandoff(unittest.TestCase):
             empty = call('DIRECTORY',body=dict(scope,q='隔离无此店铺'))
             self.assertEqual([empty[k] for k in ('items','total','nextCursor','state')],[[],0,'','empty'])
             call('DIRECTORY',body=dict(scope,limit=101),status=400)
+            def store_card():
+                cards = call('DIRECTORY',body=dict(scope,q=first['name']))
+                card, = [i for i in cards['items'] if i['placeId']==first['placeId']]
+                store = call('DIRECTORY',body=dict(scope,placeId=first['placeId']))['store']
+                for k in ('closed','unavailable','closedOffers','pausedWindowOffers','soldOut','pausedOffers'):
+                    self.assertIs(type(card[k]),int)
+                    self.assertGreaterEqual(card[k],0)
+                    self.assertEqual(card[k],store[k])
+                self.assertEqual(card['closedOffers']+card['pausedWindowOffers'],card['closed'])
+                self.assertEqual(card['soldOut']+card['pausedOffers'],card['unavailable'])
+                self.assertTrue(card['locationHint'])
+                self.assertEqual(card['locationHint'],store['locationHint'])
+                return card
+            original = store_card()
             proposal = dict(id=str(uuid4()),item=first,operation='窗口暂停',proof='临时库窗口演练')
             call('WINDOW',body=proposal,status=401)
             self.assertEqual(call('WINDOW','studenta',proposal)['result'],'待审核')
+            self.assertEqual(store_card(),original)
             self.assertEqual(call('OFFER',uid=first['id'],query=m.QUERY)['item'],first)
 
             call('GAPS',query=campus,status=401)

@@ -397,19 +397,40 @@ private fun StoreSummary(place:J){
     val total=place.i("total")
     val available=place.i("available")
     val matched=place.i("matched")
-    val label=if(available>0)"本餐 $available 道 · 符合条件 $matched 道" else "参考菜单 · 共 $total 道"
+    val label=if(available>0)"本餐已核实 $available 道 · 符合条件 $matched 道" else "参考菜单 · 共 $total 道"
     FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
         Text(label,color=Muted,style=MaterialTheme.typography.bodySmall)
         priceRange(place).takeIf{it.isNotBlank()}?.let{Text(it,color=Ink,style=MaterialTheme.typography.titleSmall)}
     }
-    RatingLabel(place.optJSONObject("ratingSummary"))
+    val summary=place.optJSONObject("ratingSummary")
+    val campus=place.s("campus")+if(place.s("kind")=="周边")"周边" else ""
+    val location=place.s("locationHint").ifBlank{if(place.s("kind")=="周边")"地址待核实" else "校内"}
+    FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        Caption("$campus · $location")
+        if(summary!=null){
+            Caption(if(summary.opt("count")==0)"店铺 0 人评价" else "店铺")
+            RatingLabel(summary)
+        }else Caption("店铺评分暂不可用")
+    }
     val details=buildList{
-        if(available>0 && total!=available)add("共 $total 道")
-        for((key,status) in listOf("pending" to "待核实","expired" to "已过期","conflict" to "核实冲突",
-            "closed" to "停业","unavailable" to "暂停供应")){
-            val count=place.i(key)
-            if(count>0)add("$status $count")
+        fun count(label:String,n:Int){if(n>0)add("$label $n 道")}
+        fun split(totalKey:String,aKey:String,aLabel:String,bKey:String,bLabel:String,fallback:String){
+            val n=place.i(totalKey)
+            val a=place.opt(aKey) as? Int
+            val b=place.opt(bKey) as? Int
+            // Older directories return only the totals. Do not infer the specific reason.
+            if(a==null || b==null || a !in 0..n || b!=n-a)count(fallback,n)
+            else{
+                count(aLabel,a)
+                count(bLabel,b)
+            }
         }
+        if(available>0 && total!=available)count("共",total)
+        count("待核实",place.i("pending"))
+        count("已过期",place.i("expired"))
+        count("核实冲突",place.i("conflict"))
+        split("closed","closedOffers","窗口停业","pausedWindowOffers","窗口暂停","窗口暂停或停业")
+        split("unavailable","soldOut","售罄","pausedOffers","暂停供应","暂不可选")
     }
     if(details.isNotEmpty())Text(details.joinToString(" · "),color=Muted,style=MaterialTheme.typography.labelSmall)
 }

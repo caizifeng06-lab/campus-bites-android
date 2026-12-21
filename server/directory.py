@@ -71,9 +71,25 @@ def _window_key(item):
     return item["windowId"] is None, item["stall"], item["windowId"] or ""
 
 
+def _location_hint(items, windows):
+    """Only repeat a common address/floor or a known counter from this branch."""
+    if items[0]["kind"] == "周边":
+        addresses = {r["stall"].strip() for r in items}
+        return addresses.pop() if len(addresses) == 1 else ""
+    floors = {r.get("floor", "").strip() for r in items}
+    if len(floors) == 1 and "" not in floors:
+        return floors.pop()
+    active = any(w["available"] for w in windows.values())
+    names = sorted({w["stall"] for w in windows.values()
+                    if w["windowId"] and (not active or w["available"])})
+    return names[0] + ("等" if len(names) > 1 else "") if names else ""
+
+
 def _card(items, hits, summary):
     first = items[0]
     counts = Counter(row["supplyState"] for row in items)
+    # A whole-window action can affect several offers. Count offers throughout.
+    reasons = Counter((row["supplyState"], row["status"]) for row in items)
     prices = [row["priceCents"] for row in items if row["supplyState"] == "verified"]
     windows = {}
     for row in items:
@@ -96,6 +112,9 @@ def _card(items, hits, summary):
                 total=len(items), available=counts["verified"], matched=sum(r["matches"] for r in items),
                 pending=counts["pending"], expired=counts["expired"], closed=counts["closed"],
                 unavailable=counts["unavailable"], conflict=counts["conflict"],
+                closedOffers=reasons["closed", "窗口关闭"], pausedWindowOffers=reasons["closed", "窗口暂停"],
+                soldOut=reasons["unavailable", "售罄"], pausedOffers=reasons["unavailable", "暂停供应"],
+                locationHint=_location_hint(items, windows),
                 minPriceCents=min(prices,default=None), maxPriceCents=max(prices,default=None),
                 verifiedAt=max(r["verifiedAt"] for r in items),
                 windows=[windows[k] for k in sorted(windows)], media=covers[0] if covers else None,
