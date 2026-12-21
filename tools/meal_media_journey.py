@@ -66,11 +66,12 @@ def check_ledger(api,photo):
     assert (meal['name'],meal['offer'],meal['location'],meal['spec'],meal['priceCents'],
             meal['source'],meal['day'],meal['period'])==(
             DISH,api.uid,PLACE,'单份',1500,'推荐',NOON_SCOPE['day'],'午餐')
-    assert not any(k in meal for k in ('media','media_version'))
+    assert not any(k in meal for k in ('media','media_version','placeId'))
+    assert api.item['id']==api.uid and api.item['placeId']!=api.peer['placeId']
     for path in (ME,MEALS):
         result=api.req(path,STUDENT)
         row,=result['meals']
-        assert row==dict(meal,media=photo,media_version=result['media_version'])
+        assert row==dict(meal,media=photo,media_version=result['media_version'],placeId=api.item['placeId'])
         assert result['revision']==state['revision']
     assert not api.req(ME,'studentb')['meals']
     return state

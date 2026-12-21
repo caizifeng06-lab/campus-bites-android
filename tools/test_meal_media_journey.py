@@ -53,7 +53,12 @@ class MealMediaTest(unittest.TestCase):
             context['revision']=api.item['revision']
             req=dict(requestId=uuid4().hex,base=0,data=dict(offer=api.uid,context=context))
             api.req(j.MEALS,j.STUDENT,req)
+            self.assertNotEqual(api.item['placeId'],api.peer['placeId'])
+            for endpoint in (j.ME,j.MEALS):
+                self.assertEqual(api.req(endpoint,j.STUDENT)['meals'][0]['placeId'],api.item['placeId'])
             baseline=j.check_ledger(api,photo)
+            with patch.dict(api.item,placeId=api.peer['placeId']),self.assertRaises(AssertionError):
+                j.check_ledger(api,photo)
             self.assertTrue(api.req(j.MEALS,j.STUDENT)['meals'][0]['media'])
             point=j.Watch(api.uid)
             proxy.inject=point
@@ -80,6 +85,7 @@ class MealMediaTest(unittest.TestCase):
             manual,=[r for r in api.req(j.ME,j.STUDENT)['meals'] if not r['offer']]
             self.assertNotIn('media',manual)
             self.assertNotIn('media_version',manual)
+            self.assertNotIn('placeId',manual)
 
     def test_protection(self):
         with patch.object(j,'devices') as avds, patch.object(j,'adb') as adb:

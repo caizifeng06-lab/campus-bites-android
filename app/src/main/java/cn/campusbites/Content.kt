@@ -14,8 +14,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -37,12 +40,44 @@ fun Content(b:Bites){
     }
 }
 
+// A meal's own id identifies its receipt, while a directory row's id identifies the offer.
+internal fun J.recallPhoto(offer: String, now: Long): J? {
+    val boundOffer = if (has("offer")) receiptOfferId() else id()
+    if (now <= 0 || offer.isBlank() || boundOffer != offer) return null
+    return optJSONObject("media")?.takeIf {
+        it.s("status") == "approved" && it.s("offerId") == offer && CloudApi.photoRef(it, now = now) != null
+    }
+}
+
+@Composable
+internal fun RecallThumbnail(row: J, offer: String, size: Dp = 76.dp) {
+    if (offer.isBlank()) return
+    val photo = row.recallPhoto(offer, LocalServerTime.current)
+    if (photo != null) {
+        VisibleThumbnail(size) { CloudPhoto(photo, Modifier.fillMaxSize()) }
+    } else MissingMealPhoto()
+}
+
+// These scrolling columns keep every row composed. Reserve its space without requesting offscreen photos.
+@Composable
+internal fun VisibleThumbnail(size: Dp, content: @Composable () -> Unit) {
+    var visible by remember { mutableStateOf(false) }
+    Box(Modifier.size(size).onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }) {
+        if (visible) content()
+    }
+}
+
 @Composable
 private fun AccountLine(label:String,icon:ImageVector,detail:String="",action:()->Unit){
+    AccountLine(label, detail, { Icon(icon,null,Modifier.size(21.dp),tint=Jade) }, action)
+}
+
+@Composable
+private fun AccountLine(label:String,detail:String,leading:@Composable ()->Unit,action:()->Unit){
     Row(Modifier.fillMaxWidth().heightIn(min=56.dp).clickable(role=Role.Button,onClick=action)
         .padding(vertical=12.dp,horizontal=4.dp),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(12.dp)){
-        Icon(icon,null,Modifier.size(21.dp),tint=Jade)
+        leading()
         Column(Modifier.weight(1f)){
             Text(label,style=MaterialTheme.typography.titleMedium,color=Ink)
             if(detail.isNotBlank())Text(detail,style=MaterialTheme.typography.bodySmall,color=Muted)
@@ -116,8 +151,8 @@ private fun CollectionPage(b:Bites){
                 Text(h.s("day")+" · "+h.s("period"),color=Muted,style=MaterialTheme.typography.bodySmall)
                 for(id in h.strings("ids")){
                     val row=index[id]
-                    if(row!=null) AccountLine(row.s("name"),if(h.s("chosen")==id)Icons.Outlined.CheckCircle else Icons.Outlined.Restaurant,
-                        if(h.s("chosen")==id)"当时选定" else "当时备选"){b.go(Route.Detail,row)}
+                    if(row!=null) AccountLine(row.s("name"),if(h.s("chosen")==id)"当时选定" else "当时备选",
+                        { RecallThumbnail(row,id) }){b.go(Route.Detail,row)}
                     else Text("其他校区或已下架",color=Muted)
                 }
                 HorizontalDivider()
@@ -130,7 +165,7 @@ private fun CollectionPage(b:Bites){
             for(id in names){
                 val x=index[id]
                 if(x!=null){
-                    AccountLine(x.s("name"),Icons.Outlined.Restaurant,x.location()){b.go(Route.Detail,x)}
+                    AccountLine(x.s("name"),x.location(),{ RecallThumbnail(x,id) }){b.go(Route.Detail,x)}
                     Secondary(if(favorite)"取消收藏" else "解除避雷"){b.go(if(favorite)Route.Favorite else Route.Block,x)}
                 }else{
                     Text("其他校区或已下架 · "+id.takeLast(6),color=Muted)

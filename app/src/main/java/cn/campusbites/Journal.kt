@@ -83,26 +83,29 @@ private fun Receipt(row: J, detail: Boolean = false) {
     }
 }
 
+internal fun J.receiptOfferId(): String = when (s("source")) {
+    "推荐", "公开目录" -> s("offer")
+    else -> ""
+}
+
+@Composable
+private fun IllustratedReceipt(row: J, modifier: Modifier, detail: Boolean = false) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        RecallThumbnail(row, row.receiptOfferId(), if (detail) 96.dp else 76.dp)
+        Receipt(row, detail)
+    }
+}
+
 @Composable
 private fun Receipts(rows: List<J>, open: (String) -> Unit) {
     if (rows.isEmpty()) {
         Text("还没有符合条件的就餐记录。",Modifier.fillMaxWidth().background(Mint, corners).padding(16.dp))
     }
     for (row in rows) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(corners)
+        IllustratedReceipt(row, Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(corners)
             .clickable(role = Role.Button, onClickLabel = "查看记录") { open(row.id()) }
-            .padding(horizontal = 4.dp, vertical = 8.dp),verticalAlignment=Alignment.CenterVertically) {
-            val picture=row.optJSONObject("media")
-            if(row.s("offer").isNotBlank() && picture?.s("offerId")==row.s("offer") &&
-                CloudApi.photoRef(picture,now=LocalServerTime.current)!=null){
-                CloudPhoto(picture,Modifier.size(76.dp))
-                Spacer(Modifier.width(12.dp))
-            }else if(row.s("offer").isNotBlank()){
-                MissingMealPhoto()
-                Spacer(Modifier.width(12.dp))
-            }
-            Receipt(row)
-        }
+            .padding(horizontal = 4.dp, vertical = 8.dp))
         HorizontalDivider()
     }
 }
@@ -254,7 +257,7 @@ private fun FeedbackLog(b: Bites, open: (String) -> Unit) {
 private fun ReviewRow(b: Bites, row: J, edit: () -> Unit, close: () -> Unit) {
     var confirm by remember { mutableStateOf("") }
     Heading("记录详情")
-    Column(Modifier.fillMaxWidth().background(Mint,corners).padding(16.dp)) { Receipt(row,true) }
+    IllustratedReceipt(row, Modifier.fillMaxWidth().background(Mint,corners).padding(16.dp), detail = true)
     if (row.s("offer").isNotBlank()) Caption("菜名、规格和金额保留确认当时的快照。")
     if (confirm.isNotBlank()) {
         val remove = confirm=="meals"
