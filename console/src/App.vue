@@ -46,7 +46,7 @@ import {
   site,
   meal,
   periods,
-  lab,
+  photos,
   users,
   login,
   signOut,
@@ -74,7 +74,6 @@ import {
   demoReset,
 } from './store'
 import { time, price, describe, reviewType, photoOp, reviewable, clone, type Change } from './domain'
-import { photos } from './demo'
 import Spark from './Spark.vue'
 import Photo from './Photo.vue'
 import Dialogs from './Dialogs.vue'
@@ -83,6 +82,7 @@ import AdminQueue from './AdminQueue.vue'
 import AdminConfig from './AdminConfig.vue'
 import Management from './Management.vue'
 
+const usesService = __SERVICE__ === true
 const collapsed = ref(false),
   profile = ref(false),
   navOpen = ref(false)
@@ -97,17 +97,17 @@ const nav = [
     group: '概览',
     links: [
       { label: '工作台', icon: LayoutDashboard },
-      ...(lab ? [{ label: '窗口热度', icon: ChartColumn }] : []),
+      ...(usesService ? [{ label: '窗口热度', icon: ChartColumn }] : []),
     ],
   },
   {
     group: '菜单管理',
     links: [
       { label: '食堂与窗口', icon: Store },
-      ...(lab ? [{ label: '目录层级', icon: Network }] : []),
+      ...(usesService ? [{ label: '目录层级', icon: Network }] : []),
       { label: '菜品管理', icon: Utensils },
       { label: '当餐供应', icon: ChefHat },
-      ...(lab ? [{ label: '周边商家', icon: Store }] : []),
+      ...(usesService ? [{ label: '周边商家', icon: Store }] : []),
     ],
   },
   {
@@ -115,7 +115,7 @@ const nav = [
     links: [
       { label: '纠错审核', icon: ClipboardCheck },
       { label: '图片管理', icon: ImageIcon },
-      ...(lab ? [{ label: '评价审核', icon: MessageSquareText }] : []),
+      ...(usesService ? [{ label: '评价审核', icon: MessageSquareText }] : []),
     ],
   },
   {
@@ -134,7 +134,7 @@ const navigation = computed(() =>
       links: group.links.filter((l) =>
         isAdmin.value
           ? ['操作日志', '用户权限'].includes(l.label)
-          : l.label !== '用户权限' || !lab || managesUsers.value,
+          : l.label !== '用户权限' || !usesService || managesUsers.value,
       ),
     }))
     .filter((g) => g.links.length),
@@ -219,7 +219,7 @@ const isReview = computed(() => page.value === '纠错审核')
 const onMenu = computed(() => ['菜品管理', '当餐供应'].includes(page.value))
 const tabs = computed(() =>
   isHome.value
-    ? ['全部', '价格纠错', ...(lab ? ['窗口变更', '新增菜品'] : ['图片审核']), '供应变更']
+    ? ['全部', '价格纠错', ...(usesService ? ['窗口变更', '新增菜品'] : ['图片审核']), '供应变更']
     : isReview.value
       ? ['全部', '待审核', '已采纳', '已驳回', '版本冲突']
       : ['全部', '供应', '待核实', '售罄', '暂停供应'],
@@ -256,6 +256,7 @@ watch(actor, () => {
   username.value = ''
 })
 async function submitLogin(name: string) {
+  if (logging.value) return
   logging.value = true
   loginError.value = ''
   try {
@@ -263,12 +264,13 @@ async function submitLogin(name: string) {
   } catch (e) {
     loginError.value = (e as Error).message
   } finally {
+    visible.value = false
     logging.value = false
     password.value = ''
   }
 }
 async function openReview(x: Change) {
-  if (!lab) return dialogs.value?.inspect(clone(x))
+  if (!usesService) return dialogs.value?.inspect(clone(x))
   if (busy.value) return
   const who = actor.value,
     where = site.value,
@@ -310,7 +312,7 @@ function badge(s: string) {
   return 'blue'
 }
 function env() {
-  if (lab) return show('help')
+  if (usesService) return show('help')
   show('identity')
 }
 const dateLabel = computed(() => {
@@ -322,6 +324,7 @@ function toggleSide() {
   else collapsed.value = !collapsed.value
 }
 function fakeOffline() {
+  if (usesService) return
   show('')
   error.value = '模拟网络中断，无法获取最新数据。'
 }
@@ -338,6 +341,7 @@ function viewStatus(i: number) {
   filter.value = ['供应', '售罄', '待核实', '暂停供应'][i]
 }
 function expireDemo() {
+  if (usesService) return
   signOut()
   error.value = '模拟会话已过期，请重新登录'
 }
@@ -389,8 +393,10 @@ function expireDemo() {
             >管理控制台 <ChevronRight :size="14" /> {{ currentGroup }} <ChevronRight :size="14" /></span
           ><b>{{ page }}</b>
           <div class="spacer" />
-          <button class="environment" :class="{ lab }" @click="env">
-            <FlaskConical :size="14" />{{ lab ? '校区管理' : '模拟数据' }}
+          <button class="environment" :class="{ lab: usesService }" @click="env">
+            <MapPin v-if="usesService" :size="14" /><FlaskConical v-else :size="14" />{{
+              usesService ? '校区管理' : '模拟数据'
+            }}
           </button>
           <button
             v-if="!isAdmin"
@@ -408,7 +414,7 @@ function expireDemo() {
               ><ChevronDown :size="15" />
             </button>
             <div v-if="profile" class="popover">
-              <button v-if="!lab" @click="show('identity')"><UsersRound />切换模拟角色</button>
+              <button v-if="!usesService" @click="show('identity')"><UsersRound />切换模拟角色</button>
               <button @click="show('help')"><CircleHelp />使用帮助</button>
               <button :disabled="busy" @click="signOut"><LogOut />退出登录</button>
             </div>
@@ -439,12 +445,16 @@ function expireDemo() {
               >
                 <RefreshCw :size="16" :class="{ spin: busy }" />
               </button>
-              <button v-if="(isHome || isReview) && !lab" class="btn solid" @click="dialogs?.mobile()">
+              <button
+                v-if="(isHome || isReview) && !usesService"
+                class="btn solid"
+                @click="dialogs?.mobile()"
+              >
                 <Smartphone :size="16" />手机端模拟
               </button>
               <button
                 v-if="page === '菜品管理'"
-                :disabled="lab && meal !== boot?.currentPeriod"
+                :disabled="usesService && meal !== boot?.currentPeriod"
                 class="btn solid"
                 @click="dialogs?.edit()"
               >
@@ -457,7 +467,7 @@ function expireDemo() {
           </div>
           <div v-else-if="!boot" class="card empty"><RefreshCw class="spin" />正在加载</div>
           <template v-else>
-            <p class="notice" v-if="lab && meal !== boot.currentPeriod">
+            <p class="notice" v-if="usesService && meal !== boot.currentPeriod">
               当前餐次为{{ boot.currentPeriod }}，其他餐次仅供查看。切换至当前餐次后再提交变更。
             </p>
             <div v-if="isHome" class="metrics">
@@ -468,7 +478,7 @@ function expireDemo() {
                   >{{ m.text }}
                 </div>
                 <strong>{{ m.value }}</strong>
-                <small v-if="!lab"
+                <small v-if="!usesService"
                   >{{ m.hint }}
                   <b :class="{ down: i === 2 }"
                     ><component v-if="i !== 1" :is="i === 2 ? ArrowDownRight : ArrowUpRight" :size="14" />{{
@@ -477,7 +487,7 @@ function expireDemo() {
                   ></small
                 >
                 <small v-else>{{ ['校内供给', '当餐已核实', '本餐待处理', '本校区待处理'][i] }}</small>
-                <Spark v-if="!lab" :color="m.color" :series="m.series" />
+                <Spark v-if="!usesService" :color="m.color" :series="m.series" />
               </button>
             </div>
             <div :class="{ workspace: isHome }" v-if="isHome || isReview || onMenu">
@@ -594,7 +604,7 @@ function expireDemo() {
                         <td>
                           <button
                             class="link"
-                            :disabled="lab && meal !== boot.currentPeriod"
+                            :disabled="usesService && meal !== boot.currentPeriod"
                             @click="dialogs?.edit(o, page === '当餐供应')"
                           >
                             {{ page === '菜品管理' ? '提交变更' : '调整供应' }}
@@ -697,13 +707,15 @@ function expireDemo() {
               </div>
             </div>
             <NearbyOffers
-              v-else-if="lab && page === '周边商家'"
+              v-else-if="usesService && page === '周边商家'"
               @detail="dialogs?.detail($event)"
               @edit="dialogs?.edit($event)"
             />
-            <AdminConfig v-else-if="lab && page === '运营配置'" />
+            <AdminConfig v-else-if="usesService && page === '运营配置'" />
             <AdminQueue
-              v-else-if="lab && ['窗口热度', '目录层级', '评价审核', '用户权限', '操作日志'].includes(page)"
+              v-else-if="
+                usesService && ['窗口热度', '目录层级', '评价审核', '用户权限', '操作日志'].includes(page)
+              "
               :key="page"
             />
             <Management
@@ -719,7 +731,7 @@ function expireDemo() {
                 boot.config_version
               }}
               <span>{{
-                lab
+                usesService
                   ? '当餐缺图 ' + summary?.missingImages + ' 道 · 全校区待审纠错 ' + summary?.pending + ' 项'
                   : '模拟数据 · 图片为同款参考 · 刷新浏览器恢复初始状态'
               }}</span>
@@ -731,7 +743,9 @@ function expireDemo() {
       <ElDrawer
         :model-value="['help', 'identity', 'notifications'].includes(drawer)"
         @close="show('')"
-        :title="drawer === 'identity' ? '模拟环境' : drawer === 'help' ? '使用帮助' : '待办提醒'"
+        :title="
+          !usesService && drawer === 'identity' ? '模拟环境' : drawer === 'help' ? '使用帮助' : '待办提醒'
+        "
         size="min(440px, 100%)"
       >
         <template v-if="drawer === 'notifications'">
@@ -740,7 +754,7 @@ function expireDemo() {
           </button>
           <p v-if="!pending.length">暂无待办</p>
         </template>
-        <template v-if="drawer === 'identity'">
+        <template v-if="!usesService && drawer === 'identity'">
           <p class="notice">此站仅用合成数据演示。切换角色保留本次演示进度，刷新浏览器将重置。</p>
           <h3>切换演示身份</h3>
           <button
@@ -763,7 +777,7 @@ function expireDemo() {
         </template>
         <template v-if="drawer === 'help'">
           <h3>价格纠错</h3>
-          <p v-if="!lab">
+          <p v-if="!usesService">
             点击「手机端模拟」提交价格纠错。在工作台找到新申请，核对原价、申请价和凭证，填写依据并确认。再次进入手机端模拟，点击刷新，比较目录与历史快照。
           </p>
           <p v-else>
@@ -772,8 +786,8 @@ function expireDemo() {
           <p>
             本人不能审核自己的申请。目录维护与账号授权分别由不同角色负责。审核发生冲突时保留旧申请，重读后重新提交。
           </p>
-          <button v-if="!lab" class="btn" @click="show('identity')">切换角色与异常演练</button>
-          <template v-if="!lab"
+          <button v-if="!usesService" class="btn" @click="show('identity')">切换角色与异常演练</button>
+          <template v-if="!usesService"
             ><h3>演示照片与授权</h3>
             <p>同款参考，来自 Wikimedia Commons，未表示实际供餐。</p>
             <p v-for="p in photos" :key="p.url">
@@ -788,9 +802,9 @@ function expireDemo() {
       <form class="card" @submit.prevent="submitLogin(username)">
         <img src="/brand.svg" width="50" alt="" />
         <h1>食间管理控制台</h1>
-        <p>{{ lab ? '仅限授权维护者' : '模拟登录 · 选择身份即可体验，无需账号口令' }}</p>
+        <p>{{ usesService ? '仅限授权维护者' : '模拟登录 · 选择身份即可体验，无需账号口令' }}</p>
         <p class="warning" v-if="loginError || error">{{ loginError || error }}</p>
-        <template v-if="lab">
+        <template v-if="usesService">
           <label>维护账号<input v-model="username" required autocomplete="off" /></label>
           <label
             >登录口令

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { ElDrawer } from 'element-plus'
-import { HttpError, type Summary, type Batch } from './api'
+import { HttpError, mediaUrl, type Summary, type Batch } from './api'
 import { usePanel, label, when, type Diff } from './operations'
 import {
   confirmAction,
@@ -256,8 +256,8 @@ function inspect(x: Line) {
             images.push(
               ...[g.photo.jpeg, ...(g.photo.variants || [])].map((raw) => 'data:image/jpeg;base64,' + raw),
             )
-          if (g.currentMedia && /^\/v2\/media\/[\w-]+\/\d+\/[a-f0-9]{64}$/.test(g.currentMedia.url))
-            images.push('/_lab' + g.currentMedia.url)
+          const current = mediaUrl(g.currentMedia?.url)
+          if (current) images.push(current)
           try {
             await Promise.all(
               images.map((src) => {

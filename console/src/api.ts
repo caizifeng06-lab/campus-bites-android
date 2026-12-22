@@ -1,4 +1,17 @@
 import type { Account, Boot, Change, Offer } from './domain'
+import { allowedImage, allowedJson } from './routes'
+
+const prefix = __CONNECTED__ ? '/console-api' : '/_lab'
+
+export function mediaUrl(path?: string) {
+  return path && allowedImage.test(path) ? prefix + path : undefined
+}
+
+function bindMedia(o: Offer) {
+  if (!o.media) return
+  const url = mediaUrl(o.media.url)
+  o.media = url ? { ...o.media, url } : null
+}
 
 export class HttpError extends Error {
   constructor(
@@ -49,15 +62,17 @@ interface Session {
   authRevision: number
 }
 type Login = Account & { token: string; expires: number }
-export class LabApi {
+export class ServiceApi {
   private token = ''
   private async request<T>(path: string, body?: unknown, auth = true): Promise<T> {
+    if (!allowedJson.test(path)) throw new HttpError(400, 'invalid_path')
     const headers: Record<string, string> = {}
     if (auth && this.token) headers.Authorization = 'Bearer ' + this.token
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     let res: Response
     try {
-      res = await fetch('/_lab' + path, {
+      res = await fetch(prefix + path, {
+        mode: 'same-origin',
         method: body === undefined ? 'GET' : 'POST',
         body: JSON.stringify(body),
         cache: 'no-store',
@@ -95,6 +110,7 @@ export class LabApi {
   }
   async login(user: string, password: string): Promise<Account> {
     const data = await this.request<Login>('/v1/login', { user, password }, false)
+    if (typeof data.token !== 'string' || !data.token) throw new HttpError(0, 'invalid_session')
     this.token = data.token
     if (data.role !== 'maintainer' || !data.scopes?.length) {
       await this.logout()
@@ -132,11 +148,7 @@ export class LabApi {
       undefined,
       false,
     )
-    for (const o of result.items)
-      if (o.media)
-        o.media = /^\/v2\/media\/[\w-]+\/\d+\/[a-f0-9]{64}$/.test(o.media.url)
-          ? { ...o.media, url: '/_lab' + o.media.url }
-          : null
+    result.items.forEach(bindMedia)
     return result
   }
   async load(campus: string, requested: string) {
@@ -177,17 +189,10 @@ export class LabApi {
     }
     if (new Set(queue.items.map((x) => x.id)).size !== queue.total || list.items.length !== summary.total)
       throw new HttpError(409, 'changed')
-    const clean = (o: Offer) => {
-      if (o.media) {
-        o.media = /^\/v2\/media\/[\w-]+\/\d+\/[a-f0-9]{64}$/.test(o.media.url)
-          ? { ...o.media, url: '/_lab' + o.media.url }
-          : null
-      }
-    }
-    list.items.forEach(clean)
+    list.items.forEach(bindMedia)
     for (const x of queue.items) {
-      clean(x.item)
-      if (x.old) clean(x.old)
+      bindMedia(x.item)
+      if (x.old) bindMedia(x.old)
     }
     return {
       boot: b,
