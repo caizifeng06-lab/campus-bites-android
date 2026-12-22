@@ -33,11 +33,16 @@ def update(rows,write=False):
             if case['结论'] in ('通过','未通过','PASS','FAIL'):
                 progress[case['级别']]+=1
     status=' · '.join(f"{level} 已记录 {progress[level]} 轮" for level in ('P0','P1','P2'))
+    integration=any(row['evidence']=='docs/reviews/P1-integration.md' for row in rows)
+    if integration:
+        status+=' · P1 整体验证通过（单列）'
     lines=['# 食间 0.6.0 开发与复验证据','',LIVE+' · [P0 定向复验](../reviews/P0-targeted.md)','',
            status+'。只统计已有结论的轮次，含未通过的轮次。进行中的实测见上方进度记录。','',
            '这里记录分支开发进展。已实现、单测通过、真机或模拟器实测和正式验收分别记录。历史 0.5.0 的结果只作对照。各批次所列提交为功能修订，实测包摘要以对应复核记录为准。','',
            '[逐项索引与执行命令](trace.md) · [128 项条件](trace.csv) · [课程验收表](../course/forms/逐项验收.csv) · [轮次](../course/forms/分级迭代.csv) · [隔离演示](demo.md) · [试点与演练](field.md) · [接口变更](api.md) · [供给与配料](supply-contract.md) · [推荐重放](rank-replay.md) · [记餐回执](receipt-api.md) · [反馈](feedback-api.md) · [会话恢复](account-recovery.md) · [维护小组](group-api.md) · [店铺和菜品评价](reviews-api.md) · [跨端交接](web-api.md) · [逐项接口验收](web-api.csv) · [课程稿同步](课程稿同步.md)','',
            '实地核价与真人部分保留 FIELD_PENDING。暂缓的外部调用保留 DEFERRED_EXTERNAL。生产未发布，管理网页由独立协作者开发。','']
+    if integration:
+        lines.extend(['[P1 整体验证](../reviews/P1-integration.md) · [32 项验收](../reviews/P1-acceptance.csv) · [实测摘要](../reviews/P1-evidence.csv) · [P1 服务接口](P1-api.md)',''])
     for row in reversed(rows):
         evidence=Path('..','..',row['evidence']).as_posix()
         links='、'.join(f'[#{i}]({GITHUB}{i})' for i in row['issues'])

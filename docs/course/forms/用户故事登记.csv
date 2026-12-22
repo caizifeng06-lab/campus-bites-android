@@ -17,14 +17,14 @@ US05,P0,第一阶段,目录维护,审核菜价纠错和窗口营业变更,跨端
 US25,P0,第一阶段,店铺评价,评价每一家门店并查看口碑,待实现 ｜ 〔开发 D13〕分店口碑与举报申诉，待分级复验 ｜ 〔开发 D14〕菜品评价与跨端冲突，待分级复验 ｜ 〔P0 定向〕隔离条件 4/4，沿用 4 项，定向通过 0 项。,US26、US28,,,,,隔离通过，整版签发暂停,〔开发 D13〕../../reviews/development-place-reviews.md ｜ 〔开发 D14〕../../reviews/development-offer-reviews.md ｜ 〔P0 定向〕../../reviews/P0-targeted.csv US25,https://github.com/caizifeng06-lab/campus-bites-android/issues/59
 US26,P0,第一阶段,菜品评价,评价具体门店下的每道菜,待实现 ｜ 〔开发 D14〕菜品评价与跨端冲突，待分级复验 ｜ 〔P0 定向〕隔离条件 4/4，沿用 3 项，定向通过 1 项。,US25、US08,,,,,隔离通过，整版签发暂停,〔开发 D14〕../../reviews/development-offer-reviews.md ｜ 〔P0 定向〕../../reviews/P0-targeted.csv US26,https://github.com/caizifeng06-lab/campus-bites-android/issues/60
 US10,P0,第一阶段,试用验收,验证选餐流程和菜单维护成本,待真人试点 ｜ 〔开发 D15〕高清演示与交叉试用演练，待分级复验 ｜ 〔P0 定向〕隔离条件 4/4，沿用 4 项，定向通过 0 项。,US01、US02、US03、US04、US05、US07、US08、US09,,,,,隔离通过，现场待验,〔开发 D15〕../../reviews/development-pilot.md ｜ 〔P0 定向〕../../reviews/P0-targeted.csv US10,https://github.com/caizifeng06-lab/campus-bites-android/issues/10
-US11,P1,第二阶段,探索推荐,切换熟悉口味和渐进式尝鲜,待实现,US02、US08,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/11
-US20,P1,第二阶段,智能输入,将口语需求转成可核对的条件,待实现,US02、US07、US08,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/20
-US13,P1,第二阶段,个人报表,查看可追溯的口味报表,可回查，待扩展来源,US08,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/13
-US14,P1,第二阶段,爱吃清单,分享爱吃清单并独立复制,待实现,US08、US09,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/14
-US15,P1,第二阶段,菜单计划,生成和套用可编辑的每日菜单,待实现,US02、US14,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/15
-US19,P1,第二阶段,熟人合餐,同桌不同菜并求共同食堂,待实现,US02、US09,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/19
-US16,P1,第二阶段,窗口热度,分别展示浏览热度和自愿就餐热度,待实现,US05、US08、US09,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/16
-US31,P1,第二阶段,管理控制台,在隔离控制台跨端审核,已有网页原型，待真机联合复验,US05、US30,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/42
+US11,P1,第二阶段,探索推荐,切换熟悉口味和渐进式尝鲜,待实现 ｜ 〔开发 D19〕换口味与一句话选餐，待分级复验 ｜ 〔P1 整体验证〕4/4 条隔离条件已核对，正式分级轮次另计。,US02、US08,,,,,隔离通过（整体验证）,〔开发 D19〕../../reviews/P1-integration.md ｜ 〔P1 整体验证〕../../reviews/P1-acceptance.csv US11,https://github.com/caizifeng06-lab/campus-bites-android/issues/11
+US20,P1,第二阶段,智能输入,将口语需求转成可核对的条件,待实现 ｜ 〔开发 D19〕换口味与一句话选餐，待分级复验 ｜ 〔P1 整体验证〕4/4 条隔离条件已核对，正式分级轮次另计。,US02、US07、US08,,,,,隔离通过（整体验证）,〔开发 D19〕../../reviews/P1-integration.md ｜ 〔P1 整体验证〕../../reviews/P1-acceptance.csv US20,https://github.com/caizifeng06-lab/campus-bites-android/issues/20
+US13,P1,第二阶段,个人报表,查看可追溯的口味报表,可回查，待扩展来源 ｜ 〔开发 D20〕口味报表与私密清单，待分级复验 ｜ 〔P1 整体验证〕4/4 条隔离条件已核对，正式分级轮次另计。,US08,,,,,隔离通过（整体验证）,〔开发 D20〕../../reviews/P1-integration.md ｜ 〔P1 整体验证〕../../reviews/P1-acceptance.csv US13,https://github.com/caizifeng06-lab/campus-bites-android/issues/13
+US14,P1,第二阶段,爱吃清单,分享爱吃清单并独立复制,待实现 ｜ 〔开发 D20〕口味报表与私密清单，待分级复验 ｜ 〔P1 整体验证〕4/4 条隔离条件已核对，正式分级轮次另计。,US08、US09,,,,,隔离通过（整体验证）,〔开发 D20〕../../reviews/P1-integration.md ｜ 〔P1 整体验证〕../../reviews/P1-acceptance.csv US14,https://github.com/caizifeng06-lab/campus-bites-android/issues/14
+US15,P1,第二阶段,菜单计划,生成和套用可编辑的每日菜单,待实现 ｜ 〔开发 D21〕每日菜单、共同食堂和热度，待分级复验 ｜ 〔P1 整体验证〕4/4 条隔离条件已核对，正式分级轮次另计。,US02、US14,,,,,隔离通过（整体验证）,〔开发 D21〕../../reviews/P1-integration.md ｜ 〔P1 整体验证〕../../reviews/P1-acceptance.csv US15,https://github.com/caizifeng06-lab/campus-bites-android/issues/15
+US19,P1,第二阶段,熟人合餐,同桌不同菜并求共同食堂,待实现 ｜ 〔开发 D21〕每日菜单、共同食堂和热度，待分级复验 ｜ 〔P1 整体验证〕4/4 条隔离条件已核对，正式分级轮次另计。,US02、US09,,,,,隔离通过（整体验证）,〔开发 D21〕../../reviews/P1-integration.md ｜ 〔P1 整体验证〕../../reviews/P1-acceptance.csv US19,https://github.com/caizifeng06-lab/campus-bites-android/issues/19
+US16,P1,第二阶段,窗口热度,分别展示浏览热度和自愿就餐热度,待实现 ｜ 〔开发 D21〕每日菜单、共同食堂和热度，待分级复验 ｜ 〔P1 整体验证〕4/4 条隔离条件已核对，正式分级轮次另计。,US05、US08、US09,,,,,隔离通过（整体验证）,〔开发 D21〕../../reviews/P1-integration.md ｜ 〔P1 整体验证〕../../reviews/P1-acceptance.csv US16,https://github.com/caizifeng06-lab/campus-bites-android/issues/16
+US31,P1,第二阶段,管理控制台,在隔离控制台跨端审核,已有网页原型，待真机联合复验 ｜ 〔开发 D22〕P1 整体验证与跨端改价，待分级复验 ｜ 〔P1 整体验证〕4/4 条隔离条件已核对，正式分级轮次另计。,US05、US30,,,,,隔离通过（整体验证）,〔开发 D22〕../../reviews/P1-integration.md ｜ 〔P1 整体验证〕../../reviews/P1-acceptance.csv US31,https://github.com/caizifeng06-lab/campus-bites-android/issues/42
 US17,P2,第三阶段,个人导入,订单截图转确认草稿,本期隔离验证，外接待补,US08、US13,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/17
 US18,P2,第三阶段,菜单维护,从价牌生成菜单差异草稿,本期隔离验证，外接待补,US01、US05,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/18
 US21,P2,第三阶段,云端识别,预留云端模型识别适配接口,本期隔离验证，外接待补,US09、US17、US18,,,,,,,https://github.com/caizifeng06-lab/campus-bites-android/issues/21
