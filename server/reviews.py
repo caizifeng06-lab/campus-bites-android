@@ -301,8 +301,20 @@ def _offer_hint(conn,target):
     return _branch_hint(conn,place,code)
 
 
+# SQLite's one-argument trim only removes ASCII spaces. Earlier imports may
+# contain additional whitespace even though writes now use str.strip().
+_WHITESPACE = " \t\n\r\v\f\x1c\x1d\x1e\x1f\x85\xa0\u1680\u2028\u2029\u202f\u205f\u3000" + \
+              "".join(chr(n) for n in range(0x2000,0x200b))
+
+
 def _read(conn,user,target,params):
-    _need(not params.keys()-{"sort","cursor","limit"},"bad_query")
+    _need(not params.keys()-{"sort","cursor","limit","hasText","preview"},"bad_query")
+    _need(all(params.get(k,"false") in ("true","false") for k in ("hasText","preview")),"bad_query")
+    preview = params.get("preview")=="true"
+    has_text = params.get("hasText","true" if preview else "false")=="true"
+    if preview:
+        _need(has_text and params.get("limit","1")=="1" and "cursor" not in params,"bad_query")
+        params = dict(params,limit="1")
     sort = params.get("sort","recent")
     orders = {"low":"stars ASC,","recent":"","related":"(comment<>'') DESC,self_reported DESC,length(tags) DESC,"}
     _need(sort in orders,"bad_query")
@@ -313,20 +325,31 @@ def _read(conn,user,target,params):
     column = TARGET_COLUMN[target["kind"]]
     target["branchHint"] = (_offer_hint(conn,target) if target["kind"]=="offer"
                             else _branch_hint(conn,target,totals.get("branchCode")))
-    offset,limit,stamp = _page(params,[target,sort,epoch,meta["config_version"],totals["trend"]])
     uid = user["uid"] if user else None
+    offset,limit,stamp = _page(params,[target,sort,has_text,preview,uid,epoch,meta["config_version"],totals["trend"]])
+    # Keep the aggregate for all visible ratings. Apply list constraints in
+    # the query, before LIMIT, so a page of star-only entries cannot hide text.
+    conditions = [f"r.{column}=?", "r.status='visible'"]
+    args = [uid,key]
+    if has_text:
+        conditions.append("trim(r.comment,?)<>''")
+        args.append(_WHITESPACE)
+    if preview and uid is not None:
+        conditions.append("r.author<>?")
+        args.append(uid)
     rows = conn.execute(f"""SELECT r.*, EXISTS(SELECT 1 FROM review_reports p
         WHERE p.review_id=r.id AND p.actor=? AND p.revision=r.revision) reported
-        FROM reviews r WHERE {column}=? AND status='visible' ORDER BY """+orders[sort]+
-        "at DESC,updated DESC,id LIMIT ? OFFSET ?",(uid,key,limit+1,offset)).fetchall()
+        FROM reviews r WHERE {' AND '.join(conditions)} ORDER BY """+orders[sort]+
+        "at DESC,updated DESC,id LIMIT ? OFFSET ?",(*args,limit if preview else limit+1,offset)).fetchall()
     items = []
     for row in rows[:limit]:
         item = _entry(row,user)
         item["canReport"] = bool(user and user["role"]=="student" and not item["mine"] and not row["reported"])
         items.append(item)
     mine = conn.execute(f"SELECT * FROM reviews WHERE {column}=? AND author=?",(key,uid)).fetchone() if uid else None
-    return dict(meta,target=target,summary=totals,items=items,
-                mine=_entry(mine,user,private=True) if mine else None,tags=list(LABELS[target["kind"]]),
+    return dict(meta,target=target,summary=totals,items=items,sort=sort,hasText=has_text,preview=preview,
+                mineVisible=bool(mine and mine["status"]=="visible"),
+                mine=_entry(mine,user,private=True) if mine and not preview else None,tags=list(LABELS[target["kind"]]),
                 next=f"{stamp}.{offset+limit}" if len(rows)>limit else "",rating_version=epoch)
 
 

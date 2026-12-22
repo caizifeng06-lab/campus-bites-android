@@ -132,6 +132,24 @@ class Directory(unittest.TestCase):
         self.assertFalse(hit["hits"][0]["matches"])
         self.assertEqual(self.send(q="清淡",onlyActive=True)["items"][0]["hitCount"],4)
 
+    def test_qualified_floor_and_third_cover_are_distinct_from_legacy_projection(self):
+        with self.c:
+            seed(self.c)
+        first = self.send(onlyActive=True,skipped=[uid(1)])["items"][0]
+        self.assertEqual((first["minPriceCents"],first["matchedMinPriceCents"]), (1000,1200))
+        none = self.send(onlyActive=True,budget=9)["items"][0]
+        self.assertEqual(none["matched"],0)
+        self.assertIsNone(none["matchedMinPriceCents"])
+        cards = self.pages(onlyImages=True)
+        full = next(c for c in cards if c.get("thirdCover"))
+        photos = full["covers"] + [full["thirdCover"]]
+        self.assertEqual(len({p["sha256"] for p in photos}),3)
+        rows = self.pages(placeId=full["placeId"])
+        for p in photos:
+            self.assertIn(p["offerId"],{x["id"] for x in rows})
+            self.assertEqual(media.lookup(self.c,p["offerId"]),p)
+        self.assertTrue(all(c["thirdCover"] is None for c in cards if c["hitCount"]<3))
+
     def test_expired_closed_and_cursor_conflicts(self):
         with self.c:
             seed(self.c)

@@ -106,7 +106,7 @@ def _card(items, hits, summary):
     for row in candidates:
         if not any(photo["sha256"]==row["media"]["sha256"] for photo in covers):
             covers.append(row["media"])
-        if len(covers) == 2:
+        if len(covers) == 3:
             break
     return dict(placeId=first["placeId"], place=first["place"], campus=first["campus"], kind=first["kind"],
                 total=len(items), available=counts["verified"], matched=sum(r["matches"] for r in items),
@@ -116,9 +116,12 @@ def _card(items, hits, summary):
                 soldOut=reasons["unavailable", "售罄"], pausedOffers=reasons["unavailable", "暂停供应"],
                 locationHint=_location_hint(items, windows),
                 minPriceCents=min(prices,default=None), maxPriceCents=max(prices,default=None),
+                matchedMinPriceCents=min((r["priceCents"] for r in items if r["matches"]),default=None),
                 verifiedAt=max(r["verifiedAt"] for r in items),
                 windows=[windows[k] for k in sorted(windows)], media=covers[0] if covers else None,
-                covers=covers, hitCount=len(hits), hits=hits[:2], ratingSummary=summary)
+                # Keep the original two-photo contract for older clients.
+                covers=covers[:2], thirdCover=covers[2] if len(covers)>2 else None,
+                hitCount=len(hits), hits=hits[:2], ratingSummary=summary)
 
 
 def _place_order(card, sort):
