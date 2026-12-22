@@ -205,7 +205,7 @@ class Plans(Fixture):
         self.clock.return_value=NOON+86400
         old=self.call('read',id=item['id'])
         self.assertEqual(old['available'],0)
-        self.assertTrue(old['slots'][1]['reason'])
+        self.assertIn('过期',old['slots'][1]['reason'])
         self.assertFalse(ledger.personal_state(self.c,'a')['meals'])
 
     def test_future_empty_unfillable_and_bad_payloads(self):
@@ -241,3 +241,30 @@ class Plans(Fixture):
         self.call('delete',**req(id=item['id'],baseRevision=1))
         self.call('open',who='b',code=code,expected=410)
         self.assertEqual(self.call('read',who='b',id=copy['id'])['revision'],1)
+
+    def test_approved_price_change_and_unknown_results_recheck_on_copy(self):
+        item=self.call('save',**req(baseRevision=0,document=self.daily(dict(period='午餐',offer=uid(1)))))
+        old=self.share(item)['code']
+        view=self.call('open',who='b',code=old,scope=dict(SCOPE,budget=10))
+        self.assertEqual(view['totalCents'],1000)
+        dish=next(store.select_items(self.c,**SCOPE,uid=uid(1)))
+        with self.c:
+            change=store.create(self.c,dict(name='rankauthor',role='maintainer'),
+                                dict(operation='价格变更',item=dict(dish,price=11,priceCents=1100),
+                                     proof='隔离改价',id=str(uuid4())))
+            result=store.review(self.c,dict(name='rankreviewer',role='maintainer'),change['id'],
+                                dict(ok=True,reason='隔离复核'))
+            self.assertEqual(result['result'],'已采纳')
+        saved=self.call('copy',who='b',**req(code=old,scope=dict(SCOPE,budget=10)))
+        self.assertFalse(self.call('read',who='b',id=saved['id'])['slots'][0]['offer'])
+        self.assertEqual(self.call('read',id=item['id'])['totalCents'],1100)
+        self.assertEqual(self.call('open',who='b',code=old,scope=SCOPE)['totalCents'],1100)
+
+    def test_live_labels_after_venue_correction_and_approved_rename(self):
+        item=self.call('save',**req(baseRevision=0,document=self.daily(dict(period='午餐',offer=uid(1)))))
+        source=self.call('save',kind='lists',**req(baseRevision=0,document=self.lists()))
+        with self.c:
+            self.c.execute("UPDATE menu_places SET name='新食堂'")
+        observed=self.call('read',id=item['id'])['slots'][0]
+        self.assertEqual(observed['place'],observed['detail']['place'])
+        self.assertEqual(self.call('read',kind='lists',id=source['id'])['entries'][0]['place'],'新食堂')

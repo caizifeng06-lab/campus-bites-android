@@ -20,10 +20,10 @@ from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 if __package__:
     from . import catalog_store, import_schema, media, policy, public_api, venue, ledger, legacy, ranking
-    from . import media_changes, directory, maintenance_groups, reviews, collections_api, companions
+    from . import media_changes, directory, maintenance_groups, reviews, collections_api, companions, admin_api
 else:
     import catalog_store, import_schema, media, policy, public_api, venue, ledger, legacy, ranking
-    import media_changes, directory, maintenance_groups, reviews, collections_api, companions
+    import media_changes, directory, maintenance_groups, reviews, collections_api, companions, admin_api
 
 Problem = catalog_store.Problem
 
@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS users (
 );
 CREATE TABLE IF NOT EXISTS sessions (
     digest BLOB PRIMARY KEY, owner TEXT NOT NULL REFERENCES users(name), expires INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS admin_access(
+    uid TEXT PRIMARY KEY REFERENCES users(uid), enabled INTEGER NOT NULL, revision INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_by_expiry ON sessions(expires);
 CREATE TABLE IF NOT EXISTS receipts (
@@ -68,6 +71,7 @@ def initialize(path):
         reviews.migrate_targets(conn)
         collections_api.install(conn)
         companions.install(conn)
+        admin_api.install(conn)
 
 
 def credentials(name, password):
@@ -105,6 +109,8 @@ def login(conn, name, password):
     actual = derive(password, row["salt"] if row else bytes(16))
     if not row or not secrets.compare_digest(row["password_hash"], actual):
         raise Problem(401, "login_failed")
+    if not admin_api.access(conn,row["uid"])[0]:
+        raise Problem(401,"login_failed")
     ready(conn,row)
     secret = secrets.token_urlsafe(32)
     expires = int(time.time()) + SESSION_SECONDS
@@ -181,10 +187,10 @@ def route(conn, method, path, auth, body, query=""):
     if not auth.startswith("Bearer "):
         raise Problem(401, "session_expired")
     digest = hashlib.sha256(auth[7:].encode()).digest()
-    user = conn.execute("""SELECT users.* FROM sessions JOIN users ON sessions.owner=users.name
+    user = conn.execute("""SELECT users.*,sessions.expires AS session_expiry FROM sessions JOIN users ON sessions.owner=users.name
                            WHERE digest=? AND typeof(expires)='integer' AND expires>?""",
                         (digest, int(time.time()))).fetchone()
-    if user is None:
+    if user is None or not admin_api.access(conn,user["uid"])[0]:
         raise Problem(401, "session_expired")
     if method == "POST" and path == "/v1/logout":
         require_fields(body)
@@ -195,6 +201,8 @@ def route(conn, method, path, auth, body, query=""):
             raise Problem(403,"forbidden")
         raise Problem(410,"upgrade_required")
     ready(conn,user)
+    if path.startswith("/v2/admin/"):
+        return admin_api.route(conn,user,method,path,body,query,user["session_expiry"])
     area=path.split("/")[:3]
     if area[:2]==["","v2"] and len(area)==3:
         if area[2] in ("lists","plans"):

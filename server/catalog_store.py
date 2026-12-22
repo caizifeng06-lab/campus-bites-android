@@ -37,6 +37,9 @@ CREATE TABLE IF NOT EXISTS menu_offers (
   seed TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS menu_lookup ON menu_offers(window_id,dish_id,spec);
+CREATE TABLE IF NOT EXISTS admin_venue_reset(
+  offer_id TEXT PRIMARY KEY REFERENCES menu_offers, version INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS menu_ids (
   legacy TEXT PRIMARY KEY, offer_id TEXT NOT NULL REFERENCES menu_offers
 );
@@ -239,6 +242,8 @@ def select_items(conn, campus, day, period, uid=None, include_nearby=False):
         FROM menu_offers o JOIN menu_windows w ON o.window_id=w.id
         JOIN menu_places p ON w.place_id=p.id JOIN menu_dishes d ON o.dish_id=d.id
         LEFT JOIN menu_checks c ON c.offer_id=o.id AND c.epoch=w.epoch AND c.day=? AND c.period=?
+          AND NOT EXISTS (SELECT 1 FROM admin_venue_reset v LEFT JOIN menu_changes prior ON prior.id=c.evidence_id
+                          WHERE v.offer_id=o.id AND (prior.version IS NULL OR prior.version<=v.version))
         LEFT JOIN menu_changes a ON a.id=c.evidence_id
         LEFT JOIN menu_retired r ON r.offer_id=o.id
         WHERE r.offer_id IS NULL"""
