@@ -264,8 +264,12 @@ def reselect(ui,db,name,difference,sign):
     ui.wait('详情',exact=True,timeout=20)
     expected=(name,'一食堂 · 03 号窗口')
     assert {*expected,'¥11 · 份'}<=_visible(ui)
-    assert any(r['path']=='/v2/offers/'+key and r['method']=='GET' and
-               r['auth'] and r['status']==200 for r in requests[start:])
+    # Public offer data never carries a user token. Only the following
+    # preference check can prove that the signed-in session was restored.
+    reads=[(r['method'],r['path'],r['auth'],r['status']) for r in requests[start:]
+           if r['path'].startswith('/v2/offers/') or r['path']=='/v2/selection/inspect']
+    assert reads==[('GET','/v2/offers/'+key,False,200),
+                   ('POST','/v2/selection/inspect',True,200)]
     rendered_shot(ui,'guest-updated-detail',expected)
     findtap(ui,'收藏')
     ui.wait('确认收藏',exact=True,timeout=20)

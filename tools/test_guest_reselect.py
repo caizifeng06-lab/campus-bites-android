@@ -7,7 +7,8 @@ import entry_ui as entry
 
 class ChangedOffer(unittest.TestCase):
     def exercise(self, *, detail='¥11 · 份', confirm='¥11 · 份 · 供应',
-                 account_writes=False, cached=False):
+                 account_writes=False, cached=False, offer_auth=False, inspect_auth=True,
+                 missing_inspect=False, wrong_order=False, duplicate=False):
         name=entry.FIXTURE[0][0]
         ui=Mock()
         calls=[]
@@ -20,7 +21,14 @@ class ChangedOffer(unittest.TestCase):
                 ui.screen='detail'
                 if not cached:
                     calls.append(dict(method='GET',path='/v2/offers/'+entry.OFFER_IDS[name],
-                                      auth=True,status=200))
+                                      auth=offer_auth,status=200))
+                if not missing_inspect:
+                    calls.append(dict(method='POST',path='/v2/selection/inspect',
+                                      auth=inspect_auth,status=200))
+                if wrong_order:
+                    calls.reverse()
+                if duplicate:
+                    calls.extend(calls[:])
             elif target=='收藏':
                 ui.screen='mark'
             elif target=='取消':
@@ -38,6 +46,13 @@ class ChangedOffer(unittest.TestCase):
 
     def test_fresh_price_then_cancel(self):
         self.exercise()
+
+    def test_wrong_auth_scope_missing_and_repeated_reads_are_rejected(self):
+        for override in (dict(offer_auth=True),dict(inspect_auth=False),
+                         dict(offer_auth=True,missing_inspect=True),
+                         dict(wrong_order=True),dict(duplicate=True),dict(missing_inspect=True)):
+            with self.subTest(override=override),self.assertRaises(AssertionError):
+                self.exercise(**override)
 
     def test_stale_or_missing_target_blocks_evidence(self):
         for override in (dict(detail='¥10 · 份'),dict(confirm='¥10 · 份 · 供应'),
