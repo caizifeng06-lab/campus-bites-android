@@ -12,7 +12,7 @@ from unittest.mock import patch
 from verify import ROOT, EV, Blocked, environment, guard, gate
 from lab import PRIMARY, _private_home, adb, device
 from client_lab import APK, sandbox
-from review import certificate, current_candidate, launch
+from review import certificate, current_candidate, launch, smoke
 from verify_android import build
 
 sys.path.append(str(ROOT / "console"))
@@ -38,8 +38,14 @@ def student_accounts():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--deepseek", action="store_true", help="Allow consent-only DeepSeek suggestions")
+    parser.add_argument("--smoke", type=Path, metavar="PRIVATE_DIR",
+                        help="Start both services and verify the guest screen without printing credentials")
     args = parser.parse_args()
-    if not sys.stdout.isatty():
+    if args.smoke:
+        out = args.smoke.resolve()
+        if args.deepseek or out == ROOT or ROOT in out.parents or out.exists():
+            parser.error("use a new private directory outside the repository, without --deepseek")
+    elif not sys.stdout.isatty():
         raise Blocked("请在本机交互终端启动，避免将临时凭据写入日志。")
     os.chdir(ROOT)
     guard(os.environ)
@@ -59,13 +65,18 @@ def main():
 
     sdk = Path(os.environ["ANDROID_HOME"])
     log = ROOT / "build/lab/dual-avd.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
     with _private_home(sdk.parent) as home, log.open("wb") as output, \
-            device(sdk, home, EMULATOR_PORT, output, visible=True, screen=PRIMARY) as serial:
+            device(sdk, home, EMULATOR_PORT, output, visible=not args.smoke, screen=PRIMARY) as serial:
         if "Success" not in adb(serial, "install", str(candidate)):
             raise Blocked("临时设备安装失败")
         with student_accounts() as students, sandbox([serial], catalog="demo") as (db, _, _, _):
             accounts = credentials(db)
             with web(db) as url:
+                if args.smoke:
+                    out.mkdir(parents=True, exist_ok=False)
+                    smoke(serial, db, "demo", out, candidate)
+                    return
                 launch(serial)
                 print(f"已打开独立设备 {serial} 和本机同库控制台 {url}")
                 print("仅使用临时账号。请勿录制或分享下方口令。")

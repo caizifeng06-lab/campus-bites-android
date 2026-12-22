@@ -49,3 +49,9 @@
 | nearby.png | ae8702aa66a63d8c34fa27ac887fb7b5dfca47c3df2cbed1cb128e120d0ce2c2 |
 | price.png | b32c020bc4aaf4d58619ea731746a3ba3e1167ddcc241a84768d0f5372f3ed54 |
 | supply.png | 4584c26664f6c0b22747e555153c892891b46dbc0e6179cc92d6d239826cdae4 |
+
+## 手机和网页实装补证
+
+过渡构建 a03c31e2 的 final/tests/cross-device.json 与 final/screens/web-diff.png、web-updated.png 配套。实际 APK 按 10 元记录番茄滑蛋饭，提交 11 元更正。Edge 审核差异，手机重查已采纳，新详情 11 元。历史详情 10 元，SQLite 相应 1000 分，目录只增加一个版本，审计可查。总计手机端 12 次点按和一次滑动。此前端口 5191 被另一轮测试占用的中止保留在 pilot2，未计入成功。
+
+交付构建 f7095b18 通过 tools/dual_demo.py --smoke 的同库启动自检。网页服务返回成功后，实际进入游客首页。dual/screens/launch-guest-first.png 可见默认主菜与首个备选，图片请求分别为 1920 与 500 像素宽，均返回 200。本次入口检查不等同于在该包重跑所有改价步骤。

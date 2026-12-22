@@ -388,7 +388,7 @@ def journey(ui,db,out,key,proxy):
                     assert conn.execute("SELECT price_cents FROM meals").fetchall()[0][0]==1000
                     audit=c.server.route(conn,"GET","/v2/admin/audit","Bearer "+c.server.login(conn,"reviewer",c.PASSWORD)["token"],{},"campus=粤海")
                     assert any(e["reason"]=="窗口价签已核实" and e["result"]=="已采纳" for e in audit["items"])
-            elif key=="heat":
+            elif key in ("heat","heatRetry"):
                 home()
                 tap("我的")
                 tap("食堂热度")
@@ -399,9 +399,29 @@ def journey(ui,db,out,key,proxy):
                 wait("撤回吃过统计")
                 shot("both")
                 tap("撤回浏览统计")
+                wait("允许浏览统计")
+                wait("撤回吃过统计")
+                if key=="heatRetry":
+                    def lost_ack(app,env,start):
+                        if env["PATH_INFO"]=="/v2/heat/read":
+                            start("503 Service Unavailable",[("Content-Type","application/json"),("Cache-Control","no-store")])
+                            return [b'{"error":"temporary"}']
+                        return app(env,start)
+                    proxy.inject=lost_ack
                 tap("撤回吃过统计")
+                if key=="heatRetry":
+                    wait("重新读取")
+                    shot("check")
+                    proxy.inject=None
+                    tap("重新读取")
                 wait("允许吃过统计")
+                wait("允许浏览统计")
                 shot("off")
+                calls=[e for e in c.requests if e["path"]=="/v2/heat/consent"]
+                assert len(calls)==4 and all(r["auth"] and r["status"]==200 for r in calls)
+                with closing(c.server.connect(db)) as conn:
+                    rows=conn.execute("SELECT views,meals,version FROM heat_consent").fetchall()
+                    assert [tuple(row) for row in rows]==[(0,0,4)],"consent was replayed or not withdrawn"
             else:
                 raise ValueError(key)
         except Exception:
@@ -444,10 +464,14 @@ def main():
                         status="FAIL"
                     lab.adb(serial,"shell","am","force-stop",c.PACKAGE)
                     errors=[r.get("status") for r in c.requests if r.get("status")!=200]
-                    if errors!=([503] if key=="retry" else [410] if key=="share" else []):
+                    if errors!=([503] if key in ("retry","heatRetry") else [410] if key=="share" else []):
                         status="FAIL"
                     summary["cases"][key]=dict(status=status,calls=len(c.requests),
                         errors=[r.get("status") for r in c.requests if r.get("status")!=200])
+                    if key in ("heat","heatRetry"):
+                        summary["cases"][key]["heatOperations"]=[
+                            [r["path"].split("/")[-1],r["status"]] for r in c.requests
+                            if r["path"] in ("/v2/heat/read","/v2/heat/consent")]
                     save(out/"result.json",summary)
     return int(any(v["status"]!="PASS" for v in summary["cases"].values()))
 

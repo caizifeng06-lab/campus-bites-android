@@ -84,3 +84,7 @@ python tools/audit_ocr.py "$work/actual"
 ~~~
 
 只有获准的本机资料才可单独执行 `& $env:CB_ORDER_PYTHON tools/check_order_samples.py $approvedFolder`。该参数指定只含已获授权 JPG 的文件夹，不递归子目录。输出匿名汇总。本次 recheck.json 的 SHA-256 为 `864716a31c24ad5be5a85d2c7c3d6c0953ff4f3b85e5b232cfc200e16b53f967`。
+
+## 交付包复验
+
+f7095b18 的 ocr-final/result.json 为 PASS。独立模拟器实际发出 18 个请求，含两次识别。先取消选图与裁剪，后导入三笔，复扫没有多记，删除后两笔、吃过零餐。ocr-final/screens/orders-review.png、orders-duplicate.png、orders-deleted.png 分别展示三种状态。仅使用生成的测试 JPEG。

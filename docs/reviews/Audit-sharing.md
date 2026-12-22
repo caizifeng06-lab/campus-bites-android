@@ -25,3 +25,9 @@
 独立 HTTP 演练先让三人同意去乙食堂。C 在首页把临时预算从 12 元降为 11.99 元后回房，旧提议和确认数清空，旧预览失效。只有 C 收到重新核对提示，其他两人看不到其条件。C 主动确认新地点后重新求交集。恢复 12 元后重新选乙，再添加避开花生，同样触发核对。直接用不匹配条件提议或确认均返回 409。旧菜单版本遇到变更时隐藏候选，仍可退出。
 
 私有失败日志 adjust/room-return-red.log 和 adjust/room-stale-red.log 分别记录旧接口不识别新条件、菜单变更后无法读取退出入口。修复后 adjust/room-return-green.log 的 `test_companions` 和 `test_decision_clients` 共 13/13 通过。客户端新增 RoomHeatTest 的请求断言。此段记录不包含三台 Android 设备的联动实测。
+
+## 修复后定向实装
+
+以上“需改进”保留初次实装时的判断。过渡构建 a03c31e2 的 final/tests/share-device.json 已补验修复。49 次请求仅已撤回链接返回 410。final/screens/share-rejected.png 显示“换一条分享”，不再提示重读或重复复制。final/screens/share-retained.png 中独立副本仍名为“明天再吃”。该缺陷定向通过。
+
+交付构建 f7095b18 新增 head/tests/revisit-device.json，17 次点按与一次系统返回确认两人已达成一致后改个人上限为 9.49 元。回到同一房间，旧提议和确认入口消失。head/screens/revisit-new.png 显示此时没有合规菜，允许取消修改、单独选餐。
