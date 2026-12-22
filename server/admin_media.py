@@ -49,16 +49,8 @@ def _page(c, sql, args, q, salt):
     return dict(total=total,nextCursor=f"{end}-{digest}" if end<total else None),rows
 
 
-def _independent(c,user,row,target):
-    # The same photo may also be addressed by its original grant or a second report.
-    # An interested reviewer must not bypass the check by changing only the request ID.
-    return media_changes._can_review(c,user,row,target) and not c.execute("""
-        SELECT 1 FROM media_changes WHERE offer=? AND asset=? AND operation='report'
-        AND owner=? LIMIT 1""",(row["offer"],row["asset"],user["name"])).fetchone()
-
-
 def _actions(c,user,row,target,bound,version,now):
-    if not _independent(c,user,row,target):
+    if not media_changes._can_review(c,user,row,target):
         return []
     if row["state"]=="pending":
         grant = (media.valid_grant_time(row["captured"],row["at"],row["expires"])
@@ -136,7 +128,7 @@ def _action(c,user,key,data):
     _require(row,404,"unknown_request")
     target = media_changes._target(c,row["offer"])
     store._scope(c,user["name"],target["campus"])
-    _require(_independent(c,user,row,target),403,"forbidden")
+    _require(media_changes._can_review(c,user,row,target),403,"forbidden")
     _require(row["offer"]==offer,409,"changed")
     base = data["base"]
     binding = media.inventory(c,offer)

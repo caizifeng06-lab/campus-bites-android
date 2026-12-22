@@ -194,6 +194,30 @@ class MediaChanges(unittest.TestCase):
         self.assertIsNone(reference["validUntil"])
         self.assertIsNotNone(media.fetch(self.c, reference["url"])[1])
 
+    def test_reporting_maintainer_cannot_decide_another_report_on_the_same_binding(self):
+        _, photo = self.publish()
+        first = self.send("approver", body=self.proposal(report=True))
+        second = self.send("other", body=self.proposal(report=True))
+        unrelated = self.send("author", body=self.proposal(self.covered, report=True))
+        path = PATH+"/"+second["id"]
+        version = media.version(self.c)
+        self.send("approver", path+"/review", self.vote, 403)
+        self.send("approver", path+"/review", dict(self.vote,ok=False), 403)
+        self.send("approver", path, status=404)
+        visible = {r["id"]:r for r in self.send("approver")["items"]}
+        self.assertNotIn(second["id"],visible)
+        self.assertFalse(visible[first["id"]]["canReview"])
+        self.assertTrue(visible[unrelated["id"]]["canReview"])
+        # Cancelling one's own report must not grant the ability to adjudicate the other.
+        self.send("approver", PATH+"/"+first["id"]+"/withdraw", self.pull)
+        self.send("approver", path+"/review", self.vote, 403)
+        self.assertEqual(version,media.version(self.c))
+        self.assertEqual("pending",self.send("other",path)["state"])
+        self.assertEqual(photo,media.lookup(self.c,self.item["id"]))
+        self.send("editor", path+"/review", self.vote)
+        for image in photo["variants"]:
+            self.send("",image["url"],status=404)
+
     def test_hidden_media_and_expired_paginated_snapshot(self):
         _, photo = self.publish()
         query = "campus=粤海&day=2026-12-21&period=午餐&limit=1"

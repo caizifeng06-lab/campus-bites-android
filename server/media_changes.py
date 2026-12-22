@@ -142,9 +142,11 @@ def _can_review(c, user, row, target):
     if not c.execute("SELECT 1 FROM menu_scopes WHERE owner=? AND campus=?",
                      (user["name"],target["campus"])).fetchone():
         return False
-    # Do not let the original photographer moderate reports of their own image.
-    return not c.execute("""SELECT 1 FROM media_changes WHERE asset=? AND operation='submit'
-                            AND owner=?""", (row["asset"], user["name"])).fetchone()
+    # Different request IDs can address the same binding. Neither the photographer
+    # nor a reporter may decide it, even after withdrawing their own report.
+    return not c.execute("""SELECT 1 FROM media_changes WHERE asset=? AND owner=?
+                            AND (operation='submit' OR (operation='report' AND offer=?)) LIMIT 1""",
+                         (row["asset"],user["name"],row["offer"])).fetchone()
 
 
 def _view(c, user, row, *, detail=False):
