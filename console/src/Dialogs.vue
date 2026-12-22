@@ -38,6 +38,7 @@ import {
   type Media,
 } from './domain'
 import { photos, type Entry } from './demo'
+import { when } from './operations'
 import Photo from './Photo.vue'
 const x = ref<Change>(),
   o = ref<Offer>(),
@@ -51,6 +52,11 @@ const why = ref(''),
   photoIndex = ref(0),
   taken = ref(''),
   evidence = ref('')
+const staple = ref('')
+const ingredients = ref<'verify' | 'clear' | 'omit'>('omit')
+const checkedTags = ref<string[]>([]),
+  checkedFree = ref<string[]>([]),
+  source = ref('')
 const names = [
   '申请详情',
   '手机端模拟',
@@ -110,9 +116,15 @@ function edit(item?: Offer, supply = false) {
       price: null,
       status: '供应',
     }
+  ingredients.value = 'omit'
+  staple.value = ''
+  checkedTags.value = []
+  checkedFree.value = []
+  source.value = ''
   mode.value = supply
   venue.value = 0
   op.value = item ? (supply ? (item.status === '供应' ? '暂停供应' : '重新供应') : '价格变更') : '新增'
+  if (lab && item?.kind === '周边') op.value = '周边纠错'
   why.value = ''
   val.value = String(item?.price ?? '')
   show(!item ? '新增菜品' : supply ? '调整供应' : '提交变更')
@@ -163,10 +175,22 @@ function send() {
     if (offers.value.some((t) => t.windowId === row.windowId && t.spec === row.spec && t.name === row.name))
       return invalid('同窗口已有该菜品规格')
   }
-  if (['新增', '价格变更', '核实供应', '重新供应'].includes(operation)) {
+  if (['新增', '价格变更', '核实供应', '重新供应', '周边纠错'].includes(operation)) {
     const n = amount(val.value)
     if (n == null) return invalid('价格须在 0 至 999.99 元之间，最多两位小数')
-    if (operation === '价格变更' && n === row.price) return invalid('申请价格应与当前价格不同')
+    if (['价格变更', '周边纠错'].includes(operation) && n === row.price)
+      return invalid('申请价格应与当前价格不同')
+    if (lab && !student && operation !== '周边纠错') {
+      row.ingredientMode = ingredients.value
+      if (ingredients.value === 'verify') {
+        if (!source.value.trim() || !(checkedTags.value.length || checkedFree.value.length || staple.value))
+          return invalid('请选择核实项并填写独立配料依据')
+        row.stapleDeclaration = staple.value || undefined
+        row.ingredientProof = source.value.trim()
+        row.tags = [...checkedTags.value]
+        row.knownFree = [...checkedFree.value]
+      }
+    }
     row.price = n
     row.status = '供应'
   } else row.status = operation
@@ -244,9 +268,11 @@ function conflict() {
   report('已产生另一项修订，尝试通过可验证冲突')
 }
 const actions = computed(() =>
-  mode.value
-    ? ['核实供应', '暂停供应', '重新供应', ...(lab ? [] : ['售罄'])]
-    : ['价格变更', '核实供应', '暂停供应'],
+  lab && o.value?.kind === '周边'
+    ? ['周边纠错']
+    : mode.value
+      ? ['核实供应', '暂停供应', '重新供应', '售罄']
+      : ['价格变更', '核实供应', '暂停供应'],
 )
 const allowedReview = computed(() => x.value && actor.value && reviewable(actor.value, x.value))
 const photo = computed<Media | null | undefined>(() =>
@@ -274,7 +300,7 @@ defineExpose({ mobile, inspect, edit, detail, image, history })
     destroy-on-close
   >
     <div class="context">
-      {{ lab ? '隔离联调' : '模拟数据' }} · {{ site }}校区 · {{ meal }} · {{ boot?.day }}
+      {{ lab ? '校区管理' : '模拟数据' }} · {{ site }}校区 · {{ meal }} · {{ boot?.day }}
     </div>
     <template v-if="drawer === '申请详情' && x">
       <div class="feature">
@@ -311,9 +337,21 @@ defineExpose({ mobile, inspect, edit, detail, image, history })
           >{{ x.item.status }}
         </div>
       </div>
+      <p v-if="lab && x.current">
+        当前 · {{ price(x.current.price) }} · {{ x.current.status }} · 修订 {{ x.current.revision }}
+      </p>
       <p class="notice" v-if="lab && x.item.tags">
-        申请口味标签 · {{ x.item.tags.join('、') || '未核实' }}<br />已确认不含 ·
-        {{ x.item.knownFree?.join('、') || '未核实' }}。通过后以本次核实为准。
+        主食 · {{ x.ingredients?.stapleDeclaration || '未核实' }}<br />申请口味标签 ·
+        {{ x.item.tags.join('、') || '未核实' }}<br />已确认不含 ·
+        {{ x.item.knownFree?.join('、') || '未核实' }}。{{
+          x.ingredients?.mode === 'verify'
+            ? '配料依据 · ' + x.ingredients.proof
+            : x.ingredients?.mode === 'clear'
+              ? '将清空原声明'
+              : x.operation === '价格变更'
+                ? '价格变更不延长原配料有效期'
+                : '无新配料核实'
+        }}
       </p>
       <h3>提交依据</h3>
       <p class="evidence">{{ x.proof }}</p>
@@ -374,10 +412,28 @@ defineExpose({ mobile, inspect, edit, detail, image, history })
           <dd>{{ o.status }}</dd>
           <dt>修订版本</dt>
           <dd>v{{ o.revision }}</dd>
+          <template v-if="lab">
+            <dt>历史参考价</dt>
+            <dd>{{ o.referencePriceCents != null ? price(o.referencePriceCents / 100) : '无' }}</dd>
+            <dt>菜品评分</dt>
+            <dd>{{ o.ratingSummary?.average ?? o.ratingSummary?.sample }}</dd>
+            <dt>店铺评分</dt>
+            <dd>{{ o.placeRatingSummary?.average ?? o.placeRatingSummary?.sample }}</dd>
+            <dt>主食</dt>
+            <dd>{{ o.hasStaple === false ? '无主食' : o.stapleKind || '未核实' }}</dd>
+            <dt>口味</dt>
+            <dd>{{ o.tags?.join('、') || '未核实' }}</dd>
+            <dt>核实不含</dt>
+            <dd>{{ o.knownFree?.join('、') || '未核实' }}</dd>
+            <dt>核实时间</dt>
+            <dd>{{ when(o.verifiedAt) }}</dd>
+            <dt>有效至</dt>
+            <dd>{{ when(o.expiresAt) }}</dd>
+          </template>
         </dl>
       </template>
       <template v-if="drawer === '图片投稿'">
-        <p class="notice">仅使用本地授权样本模拟，拍摄日期为演练字段。真实上传和元数据清理等待媒体接口。</p>
+        <p class="notice">仅使用本地授权样本模拟，拍摄日期为演练字段。请确认菜品和规格一致。</p>
         <label
           >选择同款参考<select v-model="photoIndex">
             <option :value="-1">请选择匹配素材</option>
@@ -396,18 +452,47 @@ defineExpose({ mobile, inspect, edit, detail, image, history })
         v-if="['新增菜品', '提交变更', '调整供应'].includes(drawer) && !['暂停供应', '售罄'].includes(op)"
         >报价（元）<input inputmode="decimal" v-model="val"
       /></label>
-      <p v-if="['新增菜品', '提交变更', '调整供应'].includes(drawer)" class="notice">
-        此申请未核实配料，采用空的口味和忌口确认项。{{
-          lab ? '当前接口仅支持暂停供应，不能单独标为售罄。' : ''
-        }}
-      </p>
+      <template
+        v-if="
+          lab &&
+          op !== '周边纠错' &&
+          ['新增菜品', '提交变更', '调整供应'].includes(drawer) &&
+          !['暂停供应', '售罄'].includes(op)
+        "
+      >
+        <label
+          >配料核实<select v-model="ingredients">
+            <option value="omit">
+              {{ op === '价格变更' ? '只改价格，不延长配料有效期' : '本次未核实配料' }}
+            </option>
+            <option value="verify">按窗口证据核实</option>
+            <option value="clear">清空原有声明</option>
+          </select></label
+        >
+        <template v-if="ingredients === 'verify'">
+          <label
+            >主食核实<select v-model="staple">
+              <option value="">未知</option>
+              <option v-for="k in ['饭类', '面食', '粥', '无主食']" :key="k">{{ k }}</option>
+            </select></label
+          >
+          <h3>口味</h3>
+          <label class="check" v-for="t in boot?.tags" :key="t"
+            ><input type="checkbox" v-model="checkedTags" :value="t" />{{ t }}</label
+          >
+          <h3>经核实不含</h3>
+          <label class="check" v-for="t in boot?.allergens" :key="t"
+            ><input type="checkbox" v-model="checkedFree" :value="t" />{{ t }}</label
+          >
+          <label>配料核实依据<input maxlength="160" v-model="source" /></label>
+        </template>
+      </template>
     </template>
     <template v-if="drawer === '变更记录' && log">
       <h2>{{ log.target }}</h2>
       <p>追踪编号 {{ log.trace }}</p>
       <div class="trace" v-for="(e, i) in historyList" :key="i">
-        <b>{{ e.label }}</b
-        ><small
+        <b>{{ e.label }}</b><small
           >{{ e.actor }} · {{ new Date(e.at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) }} · v{{
             e.version
           }}</small

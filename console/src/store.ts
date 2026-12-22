@@ -16,7 +16,7 @@ import { createDemo, demoNow, initial, makeUsers, simulateReview, type Entry, ty
 
 export const lab = __LAB__
 const api = __LAB__ ? new LabApi() : undefined
-function service() {
+export function service() {
   if (!api) throw Error('演示环境禁止调用服务')
   return api
 }
@@ -39,7 +39,10 @@ export const configDrafts = reactive<
   Record<string, { by: string; base: number; settings: Boot; reason: string }>
 >({})
 const demos = reactive(new Map<string, Scenario>())
-const live = ref<{ boot: Boot; changes: Change[]; offers: Offer[] }>()
+const live = ref<Awaited<ReturnType<LabApi['load']>>>()
+export const summary = computed(() => live.value?.summary)
+export const pendingPhotos = computed(() => (lab ? live.value?.pendingPhotos : photosWaiting.value.length))
+export const managesUsers = computed(() => isAdmin.value || !!actor.value?.permissions?.includes('users'))
 let generation = 0
 const key = computed(() => site.value + '-' + meal.value)
 export const scene = computed(() => {
@@ -136,7 +139,7 @@ export function show(id: string) {
 }
 export function go(name: string) {
   if (isAdmin.value && !['用户权限', '操作日志'].includes(name)) return
-  if (!isAdmin.value && name === '用户权限') return
+  if (!managesUsers.value && name === '用户权限') return
   page.value = name
   filter.value = '全部'
   query.value = ''
@@ -187,14 +190,24 @@ export async function refresh(notify = false) {
   live.value = undefined
   busy.value = true
   try {
+    const session = await service().session()
+    if (nonce !== generation) return
+    if (
+      session.uid !== actor.value?.uid ||
+      session.authRevision !== actor.value.authRevision ||
+      !session.scopes.includes(site.value)
+    )
+      throw new HttpError(403, 'changed')
+    actor.value = { ...actor.value, permissions: session.permissions }
+    if (page.value === '用户权限' && !managesUsers.value) go('工作台')
     const snapshot = await service().load(site.value, meal.value)
     if (nonce !== generation) return
     live.value = snapshot
     meal.value = snapshot.period
-    if (notify) ElMessage.success('已重新读取隔离服务')
+    if (notify) ElMessage.success('数据已刷新')
   } catch (e) {
     if (nonce !== generation) return
-    if (e instanceof HttpError && e.status === 401) await signOut()
+    if (e instanceof HttpError && [401, 403].includes(e.status)) await signOut()
     error.value = (e as Error).message
   } finally {
     if (nonce === generation) busy.value = false
@@ -242,7 +255,7 @@ export async function confirmAction(title: string, summary: string, action: () =
   }
 }
 export function report(text: string) {
-  ElMessage.success((lab ? '隔离服务 · ' : '模拟 · ') + text)
+  ElMessage.success((lab ? '' : '模拟 · ') + text)
 }
 export async function review(x: Change, ok: boolean, reason: string) {
   if (!actor.value || !reviewable(actor.value, x)) throw Error('无审核权限或不能审核本人申请')

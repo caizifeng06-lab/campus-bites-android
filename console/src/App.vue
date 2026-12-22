@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { ElConfigProvider, ElDrawer, ElPagination } from 'element-plus'
+import { ElConfigProvider, ElDrawer, ElPagination, ElMessage } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import {
   LayoutDashboard,
+  ChartColumn,
+  Network,
+  MessageSquareText,
   Store,
   Utensils,
   ClipboardCheck,
@@ -57,7 +60,10 @@ import {
   drawer,
   pending,
   entries,
-  photosWaiting,
+  pendingPhotos,
+  managesUsers,
+  summary,
+  service,
   query,
   filter,
   index,
@@ -72,6 +78,9 @@ import { photos } from './demo'
 import Spark from './Spark.vue'
 import Photo from './Photo.vue'
 import Dialogs from './Dialogs.vue'
+import NearbyOffers from './NearbyOffers.vue'
+import AdminQueue from './AdminQueue.vue'
+import AdminConfig from './AdminConfig.vue'
 import Management from './Management.vue'
 
 const collapsed = ref(false),
@@ -84,13 +93,21 @@ const username = ref(''),
   visible = ref(false)
 const dialogs = ref<InstanceType<typeof Dialogs>>()
 const nav = [
-  { group: '概览', links: [{ label: '工作台', icon: LayoutDashboard }] },
+  {
+    group: '概览',
+    links: [
+      { label: '工作台', icon: LayoutDashboard },
+      ...(lab ? [{ label: '窗口热度', icon: ChartColumn }] : []),
+    ],
+  },
   {
     group: '菜单管理',
     links: [
       { label: '食堂与窗口', icon: Store },
+      ...(lab ? [{ label: '目录层级', icon: Network }] : []),
       { label: '菜品管理', icon: Utensils },
       { label: '当餐供应', icon: ChefHat },
+      ...(lab ? [{ label: '周边商家', icon: Store }] : []),
     ],
   },
   {
@@ -98,6 +115,7 @@ const nav = [
     links: [
       { label: '纠错审核', icon: ClipboardCheck },
       { label: '图片管理', icon: ImageIcon },
+      ...(lab ? [{ label: '评价审核', icon: MessageSquareText }] : []),
     ],
   },
   {
@@ -114,7 +132,9 @@ const navigation = computed(() =>
     .map((group) => ({
       ...group,
       links: group.links.filter((l) =>
-        isAdmin.value ? ['操作日志', '用户权限'].includes(l.label) : l.label !== '用户权限' || !lab,
+        isAdmin.value
+          ? ['操作日志', '用户权限'].includes(l.label)
+          : l.label !== '用户权限' || !lab || managesUsers.value,
       ),
     }))
     .filter((g) => g.links.length),
@@ -122,7 +142,7 @@ const navigation = computed(() =>
 function openPage(p: string) {
   navOpen.value = false
   profile.value = false
-  if (p === '用户权限' && !isAdmin.value) {
+  if (p === '用户权限' && !managesUsers.value) {
     show('identity')
     return
   }
@@ -132,7 +152,7 @@ const currentGroup = computed(() => nav.find((g) => g.links.some((l) => l.label 
 
 const corrections = computed(() => pending.value.filter((x) => x.operation !== photoOp))
 function countFor(p: string) {
-  return p === '纠错审核' ? corrections.value.length : p === '图片管理' ? photosWaiting.value.length : 0
+  return p === '纠错审核' ? corrections.value.length : p === '图片管理' ? (pendingPhotos.value ?? 0) : 0
 }
 const distribution = computed(() => [
   { label: '供应中', color: '#098469', n: offers.value.filter((o) => o.status === '供应').length },
@@ -185,7 +205,7 @@ const metrics = computed(() => [
   },
   {
     text: '待审图片',
-    value: lab ? '—' : photosWaiting.value.length,
+    value: pendingPhotos.value ?? '—',
     icon: ImageIcon,
     color: '#8a70de',
     series: [8, 15, 11, 21, 18, 29, 21, 33, 24, 20, 27, 23, 32],
@@ -199,10 +219,10 @@ const isReview = computed(() => page.value === '纠错审核')
 const onMenu = computed(() => ['菜品管理', '当餐供应'].includes(page.value))
 const tabs = computed(() =>
   isHome.value
-    ? ['全部', '价格纠错', '图片审核', '供应变更']
+    ? ['全部', '价格纠错', ...(lab ? ['窗口变更', '新增菜品'] : ['图片审核']), '供应变更']
     : isReview.value
       ? ['全部', '待审核', '已采纳', '已驳回', '版本冲突']
-      : ['全部', '供应', '待核实', ...(lab ? [] : ['售罄']), '暂停供应'],
+      : ['全部', '供应', '待核实', '售罄', '暂停供应'],
 )
 const search = (s: string) => s.toLowerCase().includes(query.value.trim().toLowerCase())
 const queue = computed(() =>
@@ -247,14 +267,35 @@ async function submitLogin(name: string) {
     password.value = ''
   }
 }
-function openReview(x: Change) {
-  dialogs.value?.inspect(clone(x))
+async function openReview(x: Change) {
+  if (!lab) return dialogs.value?.inspect(clone(x))
+  if (busy.value) return
+  const who = actor.value,
+    where = site.value,
+    scope = meal.value
+  busy.value = true
+  try {
+    const current = await service().detail(x.id)
+    if (who === actor.value && where === site.value && scope === meal.value && current.item.campus === where)
+      dialogs.value?.inspect({
+        ...current,
+        item: { ...current.item, media: x.item.media },
+        old: current.old ? { ...current.old, media: x.old?.media } : null,
+      })
+  } catch (err) {
+    if (who === actor.value) {
+      await refresh()
+      ElMessage.error((err as Error).message)
+    }
+  } finally {
+    busy.value = false
+  }
 }
 function toMetric(link: string) {
   go(link)
   if (link === '纠错审核') filter.value = '待审核'
   if (link === '当餐供应') filter.value = '供应'
-  if (link === '图片管理' && !lab) filter.value = '待审核'
+  if (link === '图片管理') filter.value = '待审核'
 }
 function selectScope() {
   query.value = ''
@@ -335,7 +376,7 @@ function expireDemo() {
         <div class="sidebar-bottom">
           <img class="scene" src="/scene.svg" alt="" />
           <button title="使用帮助" @click="show('help')">
-            <CircleHelp :size="18" /><span>使用帮助</span><small>v0.5.0</small>
+            <CircleHelp :size="18" /><span>使用帮助</span><small>v0.6.0</small>
           </button>
         </div>
       </aside>
@@ -349,7 +390,7 @@ function expireDemo() {
           ><b>{{ page }}</b>
           <div class="spacer" />
           <button class="environment" :class="{ lab }" @click="env">
-            <FlaskConical :size="14" />{{ lab ? '隔离联调' : '模拟数据' }}
+            <FlaskConical :size="14" />{{ lab ? '校区管理' : '模拟数据' }}
           </button>
           <button
             v-if="!isAdmin"
@@ -414,7 +455,7 @@ function expireDemo() {
           <div v-if="error" class="card empty">
             <WifiOff />{{ error }}<button class="btn" @click="refresh(true)">重新加载</button>
           </div>
-          <div v-else-if="!boot" class="card empty"><RefreshCw class="spin" />正在读取隔离服务</div>
+          <div v-else-if="!boot" class="card empty"><RefreshCw class="spin" />正在加载</div>
           <template v-else>
             <p class="notice" v-if="lab && meal !== boot.currentPeriod">
               当前餐次为{{ boot.currentPeriod }}，其他餐次仅供查看。切换至当前餐次后再提交变更。
@@ -435,9 +476,7 @@ function expireDemo() {
                     }}</b
                   ></small
                 >
-                <small v-else>{{
-                  ['校内供给', '当餐已核实', '最近 200 条可见申请', '暂缺管理接口'][i]
-                }}</small>
+                <small v-else>{{ ['校内供给', '当餐已核实', '本餐待处理', '本校区待处理'][i] }}</small>
                 <Spark v-if="!lab" :color="m.color" :series="m.series" />
               </button>
             </div>
@@ -657,6 +696,16 @@ function expireDemo() {
                 </section>
               </div>
             </div>
+            <NearbyOffers
+              v-else-if="lab && page === '周边商家'"
+              @detail="dialogs?.detail($event)"
+              @edit="dialogs?.edit($event)"
+            />
+            <AdminConfig v-else-if="lab && page === '运营配置'" />
+            <AdminQueue
+              v-else-if="lab && ['窗口热度', '目录层级', '评价审核', '用户权限', '操作日志'].includes(page)"
+              :key="page"
+            />
             <Management
               v-else
               :key="page + '-' + site + '-' + meal"
@@ -670,7 +719,9 @@ function expireDemo() {
                 boot.config_version
               }}
               <span>{{
-                lab ? '隔离服务 · 不连接生产环境' : '模拟数据 · 图片为同款参考 · 刷新浏览器恢复初始状态'
+                lab
+                  ? '当餐缺图 ' + summary?.missingImages + ' 道 · 全校区待审纠错 ' + summary?.pending + ' 项'
+                  : '模拟数据 · 图片为同款参考 · 刷新浏览器恢复初始状态'
               }}</span>
             </div>
           </template>
@@ -716,8 +767,7 @@ function expireDemo() {
             点击「手机端模拟」提交价格纠错。在工作台找到新申请，核对原价、申请价和凭证，填写依据并确认。再次进入手机端模拟，点击刷新，比较目录与历史快照。
           </p>
           <p v-else>
-            此处连接当前电脑的隔离服务。用另一名学生提交申请，选择该校区和当前餐次后刷新。列表来自最近 200
-            条可见申请。
+            选择校区和餐次，打开待处理申请。对照原价、当前值、申请价和提交依据。若目录已变化，请先复核最新价签。
           </p>
           <p>
             本人不能审核自己的申请。目录维护与账号授权分别由不同角色负责。审核发生冲突时保留旧申请，重读后重新提交。
@@ -738,12 +788,12 @@ function expireDemo() {
       <form class="card" @submit.prevent="submitLogin(username)">
         <img src="/brand.svg" width="50" alt="" />
         <h1>食间管理控制台</h1>
-        <p>{{ lab ? '隔离服务 · 仅限授权维护者' : '模拟登录 · 选择身份即可体验，无需账号口令' }}</p>
+        <p>{{ lab ? '仅限授权维护者' : '模拟登录 · 选择身份即可体验，无需账号口令' }}</p>
         <p class="warning" v-if="loginError || error">{{ loginError || error }}</p>
         <template v-if="lab">
           <label>维护账号<input v-model="username" required autocomplete="off" /></label>
           <label
-            >测试口令
+            >登录口令
             <div class="password">
               <input
                 v-model="password"

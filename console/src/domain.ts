@@ -1,5 +1,13 @@
 export type Role = 'maintainer' | 'admin' | 'student'
-export type Account = { user: string; role: Role; scopes: string[]; enabled: boolean }
+export type Account = {
+  uid?: string
+  permissions?: string[]
+  authRevision?: number
+  user: string
+  role: Role
+  scopes: string[]
+  enabled: boolean
+}
 export interface Media {
   name?: string
   kind: string
@@ -25,6 +33,17 @@ export interface Offer {
   status: string
   period: string
   media?: Media | null
+  kind?: string
+  referencePriceCents?: number | null
+  ratingSummary?: { average: number | null; sample: string; count: number }
+  placeRatingSummary?: { average: number | null; sample: string; count: number }
+  verifiedAt?: number
+  expiresAt?: number
+  stapleKind?: string
+  hasStaple?: boolean | null
+  ingredientMode?: 'verify' | 'clear' | 'omit'
+  ingredientProof?: string
+  stapleDeclaration?: string
   windowId?: string | null
 }
 export interface Change {
@@ -40,6 +59,9 @@ export interface Change {
   reviewed: number
   reviewer: string
   mine?: boolean
+  current?: Offer | null
+  ingredients?: { mode: string; proof: string; stapleDeclaration?: string }
+  baseRevision?: number
   canReview?: boolean
 }
 export interface Settings {
@@ -52,6 +74,7 @@ export interface Settings {
 }
 export interface Boot extends Settings {
   day: string
+  allergens?: string[]
   periods: string[]
   currentPeriod: string
   campuses: string[]
