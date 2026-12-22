@@ -171,6 +171,36 @@ def _check(conn,dish,at,status,price):
             raise ValueError('demo menu check rejected')
 
 
+def _nearby(conn,source):
+    """Include historical discovery leads only. Never copy supply checks or private state."""
+    if not conn.in_transaction:
+        raise RuntimeError('demo import requires a transaction')
+    records=[json.loads(row[0]) for row in source.execute(
+        "SELECT raw FROM menu_sources WHERE kind='周边' ORDER BY legacy")]
+    if len(records)!=220 or any(r['kind']!='周边' or r['status']!='待核实' for r in records):
+        raise ValueError('unexpected nearby reference data')
+    migrate.load(conn,records)
+    for record in records:
+        uid=record['id']
+        if conn.execute('SELECT 1 FROM offer_media WHERE offer_id=?',(uid,)).fetchone():
+            continue  # Never restore a withdrawn binding.
+        photo=media.display(source,uid)
+        if not photo or photo['kind']!='同款参考':
+            continue
+        asset=media.inventory(source,uid)['asset']
+        info=source.execute('SELECT * FROM media_assets WHERE asset=?',(asset,)).fetchone()
+        if not media.licensed(info) or info['sha256']!=photo['sha256']:
+            raise ValueError('unverified nearby media')
+        blob=source.execute('SELECT * FROM media_blobs WHERE sha256=?',(info['sha256'],)).fetchone()
+        conn.execute('INSERT INTO media_blobs VALUES(?,?,?,?,?) ON CONFLICT(sha256) DO NOTHING',tuple(blob))
+        conn.execute('INSERT INTO media_assets VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(asset) DO NOTHING',
+                     tuple(info))
+        # Do not replace a disabled or changed local asset, even if the old source still displays it.
+        local=conn.execute('SELECT * FROM media_assets WHERE asset=?',(asset,)).fetchone()
+        if local['sha256']==info['sha256'] and local['status']=='approved' and media.licensed(local):
+            media.change(conn,'demoaudit',uid,asset,media.version(conn),'周边历史资料 · 原菜品同款参考')
+
+
 def _seed_demo(conn,source):
     policy.install(conn)
     for name in ('democook','demoaudit'):
@@ -189,6 +219,7 @@ def _seed_demo(conn,source):
             _check(conn,dish,NOON-86400,'供应',dish.cents-50)
         hours = {'早餐':-4,'午餐':0,'晚餐':6}[dish.period]
         _check(conn,dish,NOON+hours*3600,dish.status,dish.cents)
+    _nearby(conn,source)
     if conn.execute('PRAGMA foreign_key_check').fetchone():
         raise ValueError('invalid demo dependencies')
 
@@ -233,7 +264,13 @@ def coverage(conn,*,details=False):
             raise ValueError('guest ranking failed to advance')
         eligible.update({r['id']:r for r in batch['items']})
     hidden = [media.inventory(conn,r['id'])['status'] for r in rows if not r['media']]
+    nearby=[r for r in rows if r['kind']=='周边']
     report = dict(day=day,period=period,offers=len(rows),bindings=len(photos),
+                campusOffers=sum(r['kind']=='校内' for r in rows),
+                nearby=dict(offers=len(nearby),places=len({r['placeId'] for r in nearby}),
+                            pending=sum(r['supplyState']=='pending' for r in nearby),
+                            withImage=sum(bool(r['media']) for r in nearby),
+                            deliveryHints=sum(bool(r.get('delivery')) for r in nearby)),
                 distinctPhotos=len({p['sha256'] for p in photos}),withoutPublicImage=len(rows)-len(photos),
                 quarantined=hidden.count('quarantine'),missing=hidden.count('missing'),
                 serving=len(serving),servingWithImage=pictured,

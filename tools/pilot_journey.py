@@ -60,7 +60,9 @@ def menu(db):
     with closing(server.connect(db)) as c:
         result = coverage(c)
     assert result['day']==SCOPE['day'] and result['period']==SCOPE['period']
-    assert (result['offers'],result['serving'],result['servingWithImage'])==(36,30,16)
+    assert (result['campusOffers'],result['serving'],result['servingWithImage'])==(36,30,16)
+    assert result['offers']==256
+    assert result['nearby']==dict(offers=220,places=80,pending=220,withImage=40,deliveryHints=17)
     assert result['guestYuehai']['eligible']==23 and result['guestYuehai']['eligibleWithImage']==13
     assert [r['priceCents'] for r in result['guestYuehai']['top']]==PRICES
     assert result['fieldStatus']=='FIELD_PENDING'

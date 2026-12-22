@@ -16,7 +16,7 @@ STATES = {
     "真人试点": {"有记录", "未验证"},
     "正式上线": {"已验证", "未验证"},
 }
-PREVIEW = {"RunDemo.cmd", "RunServer.cmd", "tools/review.py", "tools/client_lab.py",
+PREVIEW = {"RunDemo.cmd", "RunServer.cmd", "tools/review.py", "tools/client_lab.py", "tools/demo_catalog.py",
            "tools/lab.py", "server/test_ranking.py"}
 DATA = {"tools/defaults.json", "tools/migrate.py", "tools/import_media.py",
         "tools/import_private.py", "tools/revert_offer.py"}

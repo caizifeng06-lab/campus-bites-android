@@ -11,6 +11,7 @@ from unittest.mock import patch
 from urllib.request import build_opener, HTTPSHandler, ProxyHandler, Request
 
 import client_lab
+import directory
 from lab import create_tls
 import review
 import demo_catalog as demo
@@ -22,6 +23,70 @@ import server
 
 
 class DemoTests(unittest.TestCase):
+    def test_nearby_reload_keeps_withdrawals_and_current_lunch(self):
+        with demo.database('demo') as (db,_),closing(server.connect(db)) as conn,conn, \
+                closing(server.connect(db.parent/'reference.sqlite')) as source:
+            source.execute('PRAGMA query_only=ON')
+            conn.execute('BEGIN IMMEDIATE')
+            old=ranking.select(conn,None,demo.NOON_SCOPE)
+            target=next(r for r in store.select_items(conn,None,'2026-12-21','午餐',include_nearby=True)
+                        if r['kind']=='周边' and r['media'])
+            media.change(conn,'demoaudit',target['id'],None,media.version(conn),'演示撤图')
+            versions=(store.current(conn),media.version(conn))
+            demo._nearby(conn,source)
+            self.assertEqual((store.current(conn),media.version(conn)),versions)
+            self.assertIsNone(media.display(conn,target['id']))
+            with self.assertRaises(store.Problem):
+                media.fetch(conn,target['media']['url'])
+            self.assertEqual([r['id'] for r in old['items']],
+                             [r['id'] for r in ranking.select(conn,None,demo.NOON_SCOPE)['items']])
+
+    def test_nearby_directory_in_the_default_demo(self):
+        with demo.database('demo') as (db,_),closing(server.connect(db)) as conn:
+            for campus,stores,count,photos in [('粤海',44,116,24),('丽湖',36,104,16)]:
+                with self.subTest(campus=campus):
+                    scope=dict(demo.NOON_SCOPE,campus=campus)
+                    query=dict(scope,kind='周边')
+                    page=directory.read(conn,None,query,'')
+                    cards=list(page['items'])
+                    while page['nextCursor']:
+                        page=directory.read(conn,None,dict(query,cursor=page['nextCursor']),'')
+                        cards.extend(page['items'])
+                        self.assertLessEqual(len(cards),stores)
+                    self.assertEqual(len(cards),stores)
+                    self.assertEqual(len({c['placeId'] for c in cards}),stores)
+                    self.assertEqual(sum(c['total'] for c in cards),count)
+                    self.assertTrue(all(c['campus']==campus and c['kind']=='周边' and
+                                        c['available']==0 and c['pending']==c['total'] for c in cards))
+                    card=next(c for c in cards if c['covers'])
+                    results=directory.read(conn,None,dict(query,q=card['place']),'')
+                    self.assertIn(card['placeId'],[c['placeId'] for c in results['items']])
+                    shop=directory.read(conn,None,dict(query,placeId=card['placeId']),'')
+                    self.assertEqual(shop['total'],card['total'])
+                    self.assertTrue(all(r['placeId']==card['placeId'] and not r['matches'] for r in shop['items']))
+                    filtered=directory.read(conn,None,dict(query,onlyImages=True,limit=100),'')
+                    self.assertEqual(sum(c['hitCount'] for c in filtered['items']),photos)
+                    self.assertTrue(all(c['media'] for c in filtered['items']))
+                    self.assertTrue(all(r['kind']=='校内' for r in ranking.select(conn,None,scope)['items']))
+            deliveries=0
+            historic={r['id']:r for r in demo.migrate.rows() if r['kind']=='周边'}
+            for row in store.select_items(conn,None,'2026-12-21','午餐',include_nearby=True):
+                if row['kind']!='周边':
+                    continue
+                original=historic.pop(row['id'])
+                for field in ('place','campus','name','source','url','spec','delivery'):
+                    self.assertEqual(row[field],original[field])
+                deliveries+=bool(row['delivery'])
+                self.assertEqual(row['supplyState'],'pending')
+                if row['media']:
+                    self.assertEqual(row['media']['kind'],'同款参考')
+                    self.assertTrue(media.licensed(row['media']))
+                    _,data=media.fetch(conn,row['media']['url'])
+                    self.assertEqual(hashlib.sha256(data).hexdigest(),row['media']['sha256'])
+            self.assertEqual(deliveries,17)
+            self.assertFalse(historic)
+            self.assertEqual(ranking.select(conn,None,demo.NOON_SCOPE)['total'],23)
+
     def test_wrong_name_or_changed_file_cannot_supply_an_hd_photo(self):
         with self.assertRaises(ValueError):
             demo.wide_photo('ref_wontons','牛肉炒河粉')
