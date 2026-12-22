@@ -120,11 +120,20 @@ def direct(ui,db,proxy,rec,case):
     case.update(result,previews=0)
 
 
+def assert_conditions(rows):
+    labels=[n['text'] for n in rows]
+    expected=['本餐条件','12 元','仅本餐','调整条件','清淡 · 本餐避花生']
+    assert all(labels.count(label)==1 for label in expected)
+    assert [s for s in labels if s in expected]==expected
+
+
 def trial(ui,db,proxy,rec,case):
     user=receipt.A
     start=len(requests)
     receipt.tap(ui,'调整条件','12 元','清淡','花生','应用条件')
-    find(ui,'12 元 · 仅本餐')
+    ui.wait('清淡 · 本餐避花生',15,True)
+    assert_conditions(ui.nodes())
+    shot(ui,rec,'budget')
     receipt.choose(ui,db,user)
     receipt.tap(ui,receipt.PREVIEW)
     assert not any(e['path']=='/v2/preview' for e in requests[start:])
@@ -140,7 +149,7 @@ def trial(ui,db,proxy,rec,case):
         start=len(requests)
         findtap(ui,action)
         if action=='试算推荐变化':
-            ui.wait('核对这餐',15,True)
+            find(ui,'核对这餐')
         settled(ui)
         area=shot(ui,rec,name+'-first')
         initial=controls(ui.nodes(),area,False)
@@ -159,7 +168,7 @@ def trial(ui,db,proxy,rec,case):
         if name=='edit':
             idx=len(requests)
             ui.tap_xy(*center(current['edit']))
-            ui.wait('确认吃过',10,True)
+            find(ui,'确认吃过')
             for label in ('喜欢','太油','以后少油'):
                 find(ui,label)
                 assert option_active(ui.nodes(),label)

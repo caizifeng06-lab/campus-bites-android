@@ -26,6 +26,15 @@ def event(path):
 
 
 class TargetReceipt(unittest.TestCase):
+    def test_large_budget_is_two_lines_in_the_same_condition_block(self):
+        labels=['本餐条件','12 元','仅本餐','调整条件','清淡 · 本餐避花生']
+        t.assert_conditions([{'text':label} for label in labels])
+        for wrong in ('15 元','默认预算','清淡'):
+            altered=labels.copy()
+            altered[{'15 元':1,'默认预算':2,'清淡':4}[wrong]]=wrong
+            with self.assertRaises(AssertionError):
+                t.assert_conditions([{'text':label} for label in altered])
+
     def test_middle_swipe_avoids_sticky_apply_control(self):
         ui=Mock()
         ui.nodes.return_value=[{'bounds':'[0,0][640,1688]'},
