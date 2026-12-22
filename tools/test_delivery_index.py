@@ -25,6 +25,8 @@ class DeliveryLinks(unittest.TestCase):
                 di.update([sample],write=True)
                 di.update([sample],write=True)
                 di.update([sample])
+            link = '[P0 定向复验](../reviews/P0-targeted.md)'
+            self.assertEqual((docs/'README.md').read_text('utf8').count(link),1)
             for page in (docs/'README.md',root/'README.md'):
                 text = page.read_text('utf8')
                 self.assertEqual(text.count(di.GITHUB+'56#issuecomment-7923550075'),1)

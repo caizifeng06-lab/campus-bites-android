@@ -1,6 +1,6 @@
 # 食间 0.6.0 开发与复验证据
 
-[当前验收进度](https://github.com/caizifeng06-lab/campus-bites-android/issues/56#issuecomment-7923550075) · [GitHub 里程碑](https://github.com/caizifeng06-lab/campus-bites-android/milestones)
+[当前验收进度](https://github.com/caizifeng06-lab/campus-bites-android/issues/56#issuecomment-7923550075) · [GitHub 里程碑](https://github.com/caizifeng06-lab/campus-bites-android/milestones) · [P0 定向复验](../reviews/P0-targeted.md)
 
 P0 已记录 2 轮 · P1 已记录 0 轮 · P2 已记录 0 轮。只统计已有结论的轮次，含未通过的轮次。进行中的实测见上方进度记录。
 
