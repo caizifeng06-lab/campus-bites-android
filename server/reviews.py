@@ -399,13 +399,21 @@ def _queue(conn,user,params):
             continue
         if row["offer_id"]:
             target = _target(conn,"offer",row["offer_id"])
-            target["branchHint"] = _offer_hint(conn,target)
         else:
             target = dict(kind="place",id=row["place_id"],name=row["target_name"],campus=campus)
         items.append(dict(_entry(row,user),target=target,actions=actions,reason=reason,appeal=row["appeal"]))
         if len(items)>limit:
             break
-    return dict(campus=campus,items=items[:limit],rating_version=epoch,
+    # Match the phone's public branch hint even if the sibling is on another
+    # page. Calculate it once per branch for this authorized page only.
+    page = items[:limit]
+    targets = [item["target"] for item in page]
+    places = {t.get("placeId", t["id"]): campus for t in targets}
+    hints = {pid: _branch_hint(conn, dict(id=pid, campus=campus), code)
+             for pid, code in _branch_codes(conn, places).items()}
+    for target in targets:
+        target["branchHint"] = hints.get(target.get("placeId", target["id"]), "")
+    return dict(campus=campus,items=page,rating_version=epoch,
                 next=f"{stamp}.{offset+limit}" if len(items)>limit else "")
 
 

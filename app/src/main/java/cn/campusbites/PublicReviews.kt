@@ -722,6 +722,9 @@ internal fun RatingQueue(b:Bites){
                 Text(target.s("name"),style=MaterialTheme.typography.titleMedium)
                 Text(if(target.s("kind")=="offer")"菜品 · "+target.location()+" · "+target.s("spec") else "店铺",
                     color=Muted,style=MaterialTheme.typography.bodySmall)
+                target.s("branchHint").takeIf{it.isNotBlank()}?.let{
+                    Text(it,color=Muted,style=MaterialTheme.typography.bodySmall)
+                }
                 ReviewText(row)
                 for(field in listOf("reason","appeal"))if(row.s(field).isNotBlank())Text(row.s(field),color=Muted)
                 if(action=="")FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
