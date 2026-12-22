@@ -50,6 +50,30 @@ class SpokenDialogTest {
         tap("识别条件")
     }
     private fun submit()=ui.onNodeWithText("按这些条件找")
+    @Test fun modelConsentCanBeDismissedAndReopenedWithoutLosingInput(){
+        start()
+        ui.runOnIdle { b.cfg=J(b.cfg.toString()).put("mealAssistant",obj("provider" to "DeepSeek","text" to true,"version" to 1)) }
+        ui.onNode(hasSetTextAction()).performTextReplacement("十五元以内，不吃花生，清淡点")
+        repeat(2){
+            tap("用 AI 辅助理解")
+            ui.onNodeWithText("同意并发送").assertIsDisplayed()
+            ui.onNode(hasText("取消") and hasAnyAncestor(isDialog())).performClick()
+            ui.onNode(hasSetTextAction()).assertTextContains("十五元以内，不吃花生，清淡点")
+        }
+        assertTrue(sent.isEmpty())
+    }
+    @Test fun returnAfterMidnightRequiresReviewAndPreservesFenAndHardLimits(){
+        val old=initial.copy(day="2026-12-20",budget=null,fractionalBudgetCents=950,strict=true,
+            yesterday=true,anchor="old",lockTag="家常",avoidCategories=setOf("面食"))
+        b.spokenReturn=SpokenReturn("九块五，不辣，不吃昨天吃过的",SpokenIntent(),old,emptySet())
+        start()
+        ui.onNodeWithText("日期已变",substring=true).assertExists()
+        assertTrue(sent.isEmpty())
+        tap("按这些条件找")
+        ui.waitForIdle()
+        assertEquals(old.copy(day=initial.day,anchor="",lockTag="",action="rank",
+            skipped=emptyList(),seen=emptySet(),previous=""),sent.single())
+    }
     @Test fun noWritesBeforeExplicitApplyAndNoProfileMutation(){
         start()
         say("20元，清淡，不要芫荽，不要昨天吃过的")
@@ -112,7 +136,9 @@ class SpokenDialogTest {
         submit().assertDoesNotExist()
         say("十五块五，晚餐")
         tap("按这些条件找")
-        assertEquals(15,sent.single().budget)
+        assertEquals(1550,sent.single().limitCents)
+        assertEquals(1550,sent.single().request().getInt("budgetCents"))
+        assertFalse(sent.single().request().has("budget"))
         assertTrue(sent.single().skipped.isEmpty())
         assertEquals("晚餐",sent.single().period)
     }

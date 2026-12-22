@@ -22,7 +22,14 @@ fun J.rows(k:String="items"):List<J> = optJSONArray(k)?.let { a->List(a.length()
 fun J.strings(k:String):List<String> = optJSONArray(k)?.let { a->List(a.length()){a.getString(it)} } ?: emptyList()
 fun J.id()=s("id")
 fun J.money()=if(isNull("priceCents")) "待核价" else "¥"+BigDecimal.valueOf(optLong("priceCents"),2).stripTrailingZeros().toPlainString()
-fun J.location()=listOf(s("place"),s("floor"),s("stall")).filter{it.isNotBlank()}.distinct().joinToString(" · ")
+// Keep catalog identities intact. Presentation does not include the lab namespace.
+internal fun String.placeText()=removeSuffix("·演示")
+internal fun String.originText()=when(this){
+    "隔离演示 · 非实际在售" -> "校内菜单"
+    "隔离演示 · 虚构价格与配料" -> "当餐菜单"
+    else -> this
+}
+fun J.location()=listOf(s("place").placeText(),s("floor"),s("stall")).filter{it.isNotBlank()}.distinct().joinToString(" · ")
 fun query(vararg pairs:Pair<String,String>)=pairs.joinToString("&") { (k,v)->k+"="+URLEncoder.encode(v,"UTF-8") }
 val pins=listOf("catalog_version","media_version","config_version")
 fun checkPins(a:J,b:J){
@@ -77,7 +84,7 @@ data class MealScope(val campus:String="",val day:String="",val period:String=""
     val exclude:Set<String> = emptySet(), val skipped:List<String> = emptyList(),val seen:Set<String> = emptySet(),
     val action:String="rank",val previous:String="",val explore:Boolean=false,val lockTag:String="",
     val anchor:String="",val yesterdayPlace:Boolean=false,val avoidCategories:Set<String> = emptySet(),
-    val softLikes:Set<String> = emptySet()){
+    val softLikes:Set<String> = emptySet(),val fractionalBudgetCents:Int?=null){
     fun exploring(on:Boolean,tag:String="",source:String="")=copy(explore=on,
         lockTag=if(on)tag else "",anchor=if(on)source else "",action="rank",previous="",seen=emptySet())
     fun enter(c:String,d:String,p:String)=when {
@@ -95,7 +102,8 @@ data class MealScope(val campus:String="",val day:String="",val period:String=""
         if(yesterdayPlace)put("yesterdayPlace",true)
         if(avoidCategories.isNotEmpty())put("avoidCategories",A(avoidCategories))
         if(softLikes.isNotEmpty())put("softLikes",A(softLikes))
-        budget?.let{put("budget",it)}
+        put("moneyVersion",2)
+        setLimit(limitCents)
         place?.let{put("place",it)}
         if(previous.isNotEmpty())put("previous",previous)
     }

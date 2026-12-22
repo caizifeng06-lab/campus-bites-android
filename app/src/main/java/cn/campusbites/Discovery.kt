@@ -93,7 +93,7 @@ private fun OfferFacts(b:Bites,x:J,compact:Boolean){
             Text(note,color=Muted,style=MaterialTheme.typography.bodySmall)
         }
         if(x.s("supplySource").isNotEmpty())
-            Text("供应依据 · "+x.s("supplySource"),color=Muted,style=MaterialTheme.typography.bodySmall)
+            Text("供应依据 · "+x.s("supplySource").originText(),color=Muted,style=MaterialTheme.typography.bodySmall)
         if(!x.isNull("referencePriceCents") && x.active(b) && x.i("referencePriceCents")!=x.i("priceCents"))
             Text("资料参考价 "+obj("priceCents" to x.i("referencePriceCents")).money(),color=Muted,style=MaterialTheme.typography.bodySmall)
     }
@@ -106,7 +106,7 @@ private fun OfferFacts(b:Bites,x:J,compact:Boolean){
     }else if(reasons.isNotEmpty())Text(reasons.joinToString(" · "),color=Jade,style=MaterialTheme.typography.bodySmall)
     if(x.s("audience").isNotBlank())Text(x.s("audience"),color=Muted,style=MaterialTheme.typography.bodySmall)
     if(x.s("delivery").isNotBlank())Text(x.s("delivery"),color=Muted,style=MaterialTheme.typography.bodySmall)
-    Text("来源 · "+x.s("source"),color=Muted,style=MaterialTheme.typography.bodySmall)
+    Text("来源 · "+x.s("source").originText(),color=Muted,style=MaterialTheme.typography.bodySmall)
     if(picture!=null)Text(picture.s("kind")+" · "+picture.s("author")+" · "+picture.s("license"),
         color=Muted,style=MaterialTheme.typography.bodySmall)
     TextButton({

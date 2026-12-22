@@ -25,16 +25,18 @@ private fun CloudError.messageForUi()=when(code){
     "group_forbidden"->"请先核对校区和小组成员身份"
     "duplicate_change"->"有相同申请待审核，请先查看纠错进度"
     "already_reviewed"->"审核状态已变化，请重查进度"
-    "change_unconfirmed"->"申请结果未确认，请按原编号重试"
+    "change_unconfirmed"->"申请结果未确认，请重试"
     "anonymous"->"公开服务异常，请稍后重试"
     "upgrade"->"需要更新应用才能继续"
-    "stale_snapshot"->"云端返回了旧数据，请重试"
+    "stale_snapshot"->"内容已变化，请刷新"
     "bad_username"->"账号请使用 3–24 位小写字母、数字或下划线"
     "bad_password"->"请输入 8–128 位有效密码"
     "username_taken"->"账号已被使用"
+    "duplicate_order"->"这笔已导入，请在报表查看"
+    "similar_order"->"有同店同金额订单，请重新识别并核对"
     "login_failed"->"账号或密码错误"
-    "invalid_response"->"服务返回的数据有误，请重试"
-    "ledger_inconsistent"->"云端记录暂时无法核对，已暂停读写，请稍后重试"
+    "invalid_response"->"加载失败，请重试"
+    "ledger_inconsistent"->"记录暂时无法核对，请稍后重试"
     "suggestion_changed"->"反馈建议有变化，请重新查看"
     "undo_conflict"->"相关内容已修改，无法撤销"
     "reconfirm_restriction"->"规则已更新，请核对忌口条件"
@@ -114,6 +116,15 @@ class Bites:ViewModel(){
     private data class Resume(val owner:String,val scope:MealScope,val target:Target,val choice:J?,
         val receipt:Write?,val draft:MealDraft?)
     private var interrupted:Resume?=null
+    // Only the guest's explicit, reviewed meal survives the sign-in screen. Never persisted.
+    internal var spokenReturn by mutableStateOf<SpokenReturn?>(null)
+    internal var savedFavorite by mutableStateOf<J?>(null)
+    internal fun signInForMeal(resume:SpokenReturn){
+        if(busy || member || gate!=Gate.App)return
+        returning=true
+        spokenReturn=resume
+        auth()
+    }
     private var autoPeriod=true
 
     private fun <T> work(run:()->T,fail:(CloudError)->Unit={error=it.messageForUi()},submitted:Write?=null,done:(T)->Unit){
@@ -181,6 +192,8 @@ class Bites:ViewModel(){
         error=""
     }
     private fun reset(){
+        spokenReturn=null
+        savedFavorite=null
         sequence++
         priorTrial=null
         completed=null
@@ -212,12 +225,12 @@ class Bites:ViewModel(){
         val key=session
         reset()
         if(key!=null) {
-            signout="已清除当前会话，正在通知服务端"
+            signout="正在退出账号"
             val ticket=epoch
             viewModelScope.launch {
                 val sent=withContext(Dispatchers.IO){runCatching{CloudApi.call("/v1/logout",J(),key)}.isSuccess}
                 if(ticket==epoch && gate==Gate.Welcome)
-                    signout=if(sent)"已安全退出" else "已退出，服务端暂未确认撤销"
+                    signout=if(sent)"已安全退出" else "本机已退出，联网后请检查账号状态"
             }
         }
     }
@@ -619,6 +632,7 @@ class Bites:ViewModel(){
     }
     fun undo(){if(undoId.isNotEmpty())save("undo",obj("target" to undoId),"已撤销",Route.Home)}
     fun write(task:Write){
+        val priorItem=target.item ?: stack.dropLast(1).lastOrNull()?.item
         val key=session?:return
         val id=task.payload.s("requestId")
         val before=f
@@ -712,6 +726,12 @@ class Bites:ViewModel(){
             if(task.next!=null){
                 if(route!=task.next)show(Target(task.next))
             }else if(stack.size>1) stack=stack.dropLast(1)
+            if(task.resource=="marks" && patch.s("kind")=="favorite"){
+                val key=patch.s("offer")
+                savedFavorite=if(patch.optBoolean("enabled") && key in me.strings("favorites"))
+                    (rank.rows()+menu+listOfNotNull(priorItem)).firstOrNull{it.id()==key}
+                else null
+            }
             message=task.success
         }
     }

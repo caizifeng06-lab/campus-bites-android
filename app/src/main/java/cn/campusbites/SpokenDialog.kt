@@ -10,7 +10,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
-import java.math.BigDecimal
+import java.util.UUID
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+
+
+internal data class SpokenReturn(val input:String,val answer:SpokenIntent,val draft:MealScope,val dismissed:Set<Int>)
 
 private fun Bites.vocabulary():SpokenLexicon {
     val sites=cfg.strings("campuses").toSet()
@@ -38,8 +43,7 @@ internal fun spokenScope(initial:MealScope,intent:SpokenIntent):MealScope {
         changed -> base.exploring(base.explore)
         else -> base
     }
-    return prepared.copy(
-        budget=intent.budgetMaxCents?.div(100) ?: base.budget,
+    return prepared.withLimit(intent.budgetMaxCents ?: base.limitCents).copy(
         place=intent.place?.name ?: base.place,
         light=base.light || intent.light,strict=base.strict || intent.strict,
         yesterday=base.yesterday || intent.excludeYesterday,
@@ -74,21 +78,70 @@ internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,app
         val fixed=profile.strings("avoids").toSet()
         val fixedStrict=profile.optBoolean("strictNoSpice")
         val focus=LocalFocusManager.current
-        var input by remember { mutableStateOf("") }
-        var result by remember { mutableStateOf<SpokenIntent?>(null) }
-        var draft by remember { mutableStateOf(original) }
-        var amount by remember { mutableStateOf("") }
-        var dismissed by remember { mutableStateOf(emptySet<Int>()) }
+        val resume=remember { b.spokenReturn }
+        var input by remember { mutableStateOf(resume?.input.orEmpty()) }
+        var result by remember { mutableStateOf(resume?.answer) }
+        val dayChanged=resume!=null && resume.draft.day!=original.day
+        var draft by remember {
+            val restored=resume?.draft ?: original
+            mutableStateOf(if(dayChanged)restored.copy(day=original.day,seen=emptySet(),
+                skipped=emptyList(),previous="",action="rank",lockTag="",anchor="") else restored)
+        }
+        var amount by remember { mutableStateOf(resume?.draft?.limitCents?.let(::yuan).orEmpty()) }
+        var dismissed by remember { mutableStateOf(resume?.dismissed.orEmpty()) }
         var invalid by remember { mutableStateOf(false) }
         var submitted by remember { mutableStateOf(false) }
         val review=result
-        val busy=b.busy
+        val ai=b.cfg.o("mealAssistant")
+        val canAssist=b.member && ai.i("version")==1 && ai.optBoolean("text") && ai.s("provider")=="DeepSeek"
+        var consenting by remember{mutableStateOf(false)}
+        var consulting by remember{mutableStateOf(false)}
+        var assistance by remember{mutableStateOf("")}
+        val coroutine=rememberCoroutineScope()
+        val busy=b.busy || consulting
+        fun interpret(remote:J?=null){
+            focus.clearFocus()
+            val local=SpokenRules.checked(input,lex)
+            invalid=local==null
+            if(local==null)return
+            val merged=remote?.let{mergeAi(local,it,lex)}
+            assistance=if(remote==null)"" else if(merged==null)"建议不确定，请按原话核对。" else "已结合 DeepSeek 建议，请核对后再应用。"
+            val answer=merged?:local
+            draft=spokenScope(original,answer)
+            amount=draft.limitCents?.let(::yuan).orEmpty()
+            dismissed=emptySet()
+            submitted=false
+            result=answer
+        }
+        if(consenting) MealConsent(input,{consenting=false}){
+                consenting=false
+                val payload=obj("text" to input,"consent" to true,"version" to 1,"requestId" to UUID.randomUUID().toString())
+                consulting=true
+                coroutine.launch {
+                    try{
+                        val reply=b.background("/v2/ai/meal",payload)?:return@launch
+                        require(reply.i("version")==1)
+                        interpret(reply.getJSONObject("draft"))
+                    }catch(e:CancellationException){throw e}
+                    catch(_:Exception){interpret();assistance="没能获取建议，已按本机识别结果填入，请核对。"}
+                    finally{consulting=false}
+                }
+        }
         val notes=review?.unresolved.orEmpty()
         val pending=notes.indices.filterNot { it in dismissed }
         val warning=spokenWarning(draft,b.member,b.rank.i("yesterdayRecords"),
             b.rank.o("effective").i("unknownYesterdayPlaces"),fixedStrict)
         val scroll=key(review){ rememberScrollState() }
         val ready=pending.isEmpty() && warning==null && validAmount(amount) && !busy
+        LaunchedEffect(resume,b.member,b.busy) {
+            if(resume!=null && !b.busy && b.spokenReturn===resume){
+                b.spokenReturn=null
+                if(b.member && ready && !dayChanged && draft.day==original.day){
+                    submitted=true
+                    apply(draft.copy(seen=emptySet(),skipped=emptyList(),previous="",action="rank"))
+                }
+            }
+        }
         Column(Modifier.fillMaxSize().imePadding()) {
             Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll)
                 .padding(horizontal=18.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -103,46 +156,55 @@ internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,app
                         enabled=!busy,label={Text("本餐要求")},minLines=2,maxLines=5,
                         placeholder={Text("例如：十五以内，清淡点，不要香菜")},
                         isError=input.length>SpokenRules.LIMIT,
-                        supportingText={Text(if(input.length>SpokenRules.LIMIT)"请缩短到 200 字以内" else "在本机识别，原话不会上传。")})
+                        supportingText={Text(if(input.length>SpokenRules.LIMIT)"请缩短到 200 字以内" else "默认在本机识别。")})
                     Text("还可以说“不吃昨天吃过的”或“换口味”。确认后只调整这一餐。",color=Muted,
                         style=MaterialTheme.typography.bodySmall)
                     if(invalid)SpokenNotice("暂时无法识别。原条件没有变化，请重写或改用手选。")
                     Primary("识别条件",Modifier.fillMaxWidth(),!busy && input.isNotBlank() && input.length<=SpokenRules.LIMIT){
-                        focus.clearFocus()
-                        val answer=SpokenRules.checked(input,lex)
-                        invalid=answer==null
-                        if(answer!=null){
-                            draft=spokenScope(original,answer)
-                            amount=draft.budget?.toString().orEmpty()
-                            dismissed=emptySet()
-                            submitted=false
-                            result=answer
-                        }
+                        interpret()
+                    }
+                    if(canAssist){
+                        val blocked=privateMealInput(input)
+                        Secondary(if(consulting)"正在理解…" else "用 AI 辅助理解",Modifier.fillMaxWidth(),
+                            !busy && !blocked && input.isNotBlank() && input.length<=SpokenRules.LIMIT){consenting=true}
+                        if(blocked)SpokenNotice("请先去掉个人信息，或直接使用本机识别。")
                     }
                 } else {
+                    if(dayChanged)SpokenNotice("日期已变，已按今天更新。请核对餐次和昨天的记录后继续。")
+                    if(assistance.isNotBlank())Text(assistance,style=MaterialTheme.typography.bodySmall,color=Muted)
                     Text(input,style=MaterialTheme.typography.bodyMedium)
                     ProfileAction("修改原话",!busy){focus.clearFocus(); result=null}
                     if(submitted && !busy && b.error.isNotBlank())SpokenNotice("本餐条件未更新，可以重试或改用手选。")
                     if(warning!=null)SpokenNotice(warning)
+                    if(draft.yesterday || draft.yesterdayPlace){
+                        if(!b.member)Primary("登录并继续",Modifier.fillMaxWidth(),!busy && pending.isEmpty() && validAmount(amount)){
+                            b.signInForMeal(SpokenReturn(input,review,draft,dismissed))
+                        }
+                        if(warning!=null)ProfileAction("这次不排除昨天",!busy){
+                            draft=draft.copy(yesterday=false,yesterdayPlace=false)
+                        }
+                    }
                     for(i in pending) {
                         val q=notes[i]
                         val fragment=input.substring(q.span.start,q.span.end)
-                        SpokenNotice("「"+fragment+"」"+q.reason)
+                        val group=Regex("([两二三四五六七八九0-9]+个?人|一共|总价)").containsMatchIn(input)
+                        SpokenNotice("「"+fragment+"」"+if(group)"这是总价还是人均？请改写为每个人的预算。" else q.reason)
+                        if(!group){
+                            val found=lex.allergens.filter{it in fragment}
+                            if(found.isNotEmpty())ProfileAction("避开"+found.joinToString("、"),!busy){
+                                draft=draft.copy(exclude=draft.exclude+found)
+                            }
+                        }
                         ProfileAction("移除此项",!busy){dismissed=dismissed+i}
                     }
                     if(dismissed.isNotEmpty()){
                         Text("已移除未确定的内容，本次不会用于找菜。",style=MaterialTheme.typography.bodySmall,color=Muted)
                         ProfileAction("恢复待核对项",!busy){dismissed=emptySet()}
                     }
-                    ChoiceLabel("本餐预算","按整元设置上限，跟随默认会优先使用常用预算。")
-                    val cents=review.budgetMaxCents
-                    if(cents!=null && cents%100!=0 && amount==(cents/100).toString()) {
-                        val money=BigDecimal.valueOf(cents.toLong(),2).stripTrailingZeros().toPlainString()
-                        SpokenNotice("识别上限 "+money+" 元。暂按更低的 "+amount+" 元筛选，请确认。")
-                    }
+                    ChoiceLabel("本餐预算","跟随默认时优先使用常用预算。")
                     ChoiceBudget(b.cfg,amount,true,!busy){
                         amount=it
-                        draft=draft.copy(budget=it.toIntOrNull())
+                        draft=draft.withLimit(parseFen(it))
                         if(it.isNotEmpty() && validAmount(it))
                             dismissed=dismissed+pending.filter { n->notes[n].reason==SpokenRules.AMOUNT }
                     }
@@ -217,7 +279,7 @@ internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,app
                     Primary("按这些条件找",Modifier.fillMaxWidth(),ready){
                         if(!b.busy && ready) {
                             focus.clearFocus()
-                            val switched=draft.campus!=original.campus || draft.period!=original.period
+                            val switched=dayChanged || draft.campus!=original.campus || draft.period!=original.period
                             submitted=true
                             apply(draft.copy(skipped=if(switched)emptyList() else original.skipped,
                                 lockTag=if(switched)"" else draft.lockTag,anchor=if(switched)"" else draft.anchor))
@@ -233,4 +295,13 @@ internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,app
 private fun SpokenNotice(message:String){
     Text(message,Modifier.semantics{liveRegion=LiveRegionMode.Polite},style=MaterialTheme.typography.bodyMedium,
         color=MaterialTheme.colorScheme.error)
+}
+
+@Composable
+private fun MealConsent(sentence:String,cancel:()->Unit,send:()->Unit){
+    AlertDialog(onDismissRequest=cancel,
+        title={Text("让 DeepSeek 帮你理解这句话？")},
+        text={Text("仅发送以下本餐要求，用于提取口味建议。不会附带账号、订单或历史。请先去掉姓名和联系方式。\n\n"+sentence)},
+        confirmButton={TextButton(send){Text("同意并发送")}},
+        dismissButton={TextButton(cancel){Text("取消")}})
 }

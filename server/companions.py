@@ -71,8 +71,7 @@ def version(data):
     return data['version']
 
 
-def pool(conn,uid,context):
-    """Resolve all eligible places, including those below the regular top three."""
+def checked_scope(conn,uid,context):
     require(type(context) is dict and context.get('action','rank')=='rank'
             and not {'revision','offer','previous'} & context.keys()
             and all(type(context.get(k)) is int for k in api.PINS))
@@ -80,6 +79,24 @@ def pool(conn,uid,context):
     state=ledger.state(conn,uid)
     cfg,meta,filters=ranking._request(conn,state,context)
     require(meta['day']==policy.today(conn,meta['campus']),409,'changed')
+    return state,cfg,meta,filters
+
+
+def decision_scope(meta,f):
+    # Compare meaning, not transport details such as whole yuan vs cents,
+    # set order, or the position in the home recommendation carousel.
+    scalar=('budgetCents','budgetSource','strict','strictSource','place','light','yesterday',
+            'yesterdayPlace','explore','lockTag','anchor')
+    sets=('exclude','skipped','avoidCategories','softLikes')
+    return (tuple(meta[k] for k in ('campus','day','period')),
+            tuple(f[k] for k in scalar),tuple(frozenset(f[k]) for k in sets))
+
+
+def pool(conn,uid,context,required_scope=None):
+    """Resolve all eligible places, including those below the regular top three."""
+    state,cfg,meta,filters=checked_scope(conn,uid,context)
+    if required_scope is not None:
+        require(decision_scope(meta,filters)==required_scope,409,'room_changed')
     rows=list(store.select_items(conn,meta['campus'],meta['day'],meta['period']))
     signals=ranking._signals(cfg,meta,state,rows)
     if filters.get('explore'):
@@ -132,10 +149,21 @@ def purge(conn,now):
     conn.execute('DELETE FROM heat_meals WHERE at<=?',(now-86400,))
 
 
-def snapshot(conn,uid,code,now):
+def snapshot(conn,uid,code,now,current=None):
     mine=conn.execute('SELECT * FROM room_members WHERE uid=? AND code=?',(uid,code)).fetchone()
     require(mine,404,'room_unavailable')
     room=conn.execute('SELECT * FROM rooms WHERE code=?',(code,)).fetchone()
+    fresh=None
+    if current is not None:
+        try:
+            _,_,scope,filters=checked_scope(conn,uid,current)
+            fresh=decision_scope(scope,filters)
+        except Problem as error:
+            if error.status!=409:
+                raise
+            # The caller's menu is stale. Allow refresh/leave without returning
+            # recommendations selected under a different set of conditions.
+            fresh=()
     conn.execute('UPDATE room_members SET touched=? WHERE uid=?',(now,uid))
     _,meta=api.context(conn,room['campus'])
     members=conn.execute('SELECT * FROM room_members WHERE code=?',(code,)).fetchall()
@@ -149,7 +177,7 @@ def snapshot(conn,uid,code,now):
             needs |= who==uid
             continue
         try:
-            _,places,digest=pool(conn,who,json.loads(member['context']))
+            _,places,digest=pool(conn,who,json.loads(member['context']),fresh if who==uid else None)
             ids=json.loads(member['accepted'])
             valid=member['fingerprint']==digest and set(ids)<=places.keys()
         except Problem:
@@ -158,6 +186,8 @@ def snapshot(conn,uid,code,now):
             changed=True
             needs |= who==uid
             conn.execute('UPDATE room_members SET outdated=1 WHERE uid=?',(who,))
+            # A fresh preview and an explicit update are required to rejoin.
+            conn.execute('DELETE FROM room_previews WHERE uid=?',(who,))
             continue
         scores.append({key:places[key][0]['score'] for key in ids})
         if who==uid:
@@ -230,10 +260,15 @@ def rooms(conn,uid,op,data,now):
                      (uid,ticket,store.dump(data['context']),digest,now+PREVIEW_TTL))
         return dict(meta,ticket=ticket,expiresAt=now+PREVIEW_TTL,
                     places=project(places,sorted(places,key=lambda k:(places[k][0]['place'],k))))
+    current=None
+    if op in ('resume','poll','propose','confirm') and 'context' in data:
+        data=data.copy()
+        current=data.pop('context')
+        require(type(current) is dict)
     if op=='resume':
         exact(data)
         mine=conn.execute('SELECT code FROM room_members WHERE uid=?',(uid,)).fetchone()
-        return snapshot(conn,uid,mine[0],now) if mine else closed
+        return snapshot(conn,uid,mine[0],now,current) if mine else closed
     code=data.get('code')
     if op!='create':
         require(type(code) is str and re.fullmatch('['+ALPHABET+']{8}',code))
@@ -241,10 +276,10 @@ def rooms(conn,uid,op,data,now):
         return participate(conn,uid,op,data,now)
     if op=='poll':
         exact(data,'code')
-        return snapshot(conn,uid,code,now)
+        return snapshot(conn,uid,code,now,current)
     require(op in ('propose','confirm','reject','leave','cancel'),404,'unknown_endpoint')
     exact(data,'code','version',*(['placeId'] if op=='propose' else []))
-    result=snapshot(conn,uid,code,now)
+    result=snapshot(conn,uid,code,now,current)
     require(version(data)==result['version'],409,'room_changed')
     if op in ('leave','cancel'):
         require(op=='leave' or result['owner'],403,'forbidden')

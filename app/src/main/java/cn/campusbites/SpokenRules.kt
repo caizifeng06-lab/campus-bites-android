@@ -25,17 +25,17 @@ internal object SpokenRules {
     const val CONFLICT="这几项有冲突，请明确一个条件。"
     const val PLACE="这个地点无法唯一对应，请选择校区和地点。"
     private const val NUM="[零〇一二两三四五六七八九十百]+|[0-9]+"
-    private val amount=Regex("""(?:预算(?:最多|上限|不超|是|为)?|最多|控制在|不超过|别超过|不要超过|不超|上限|少于|低于|不到|小于)?[¥￥]?($NUM)(?:[.点]([0-9零一二三四五六七八九]{1,2})|(块|元)([0-9一二三四五六七八九])(?:毛|角)?)?(?:块钱|块|元)?(?:以内|以下|之内|内)?""")
+    private val amount=Regex("""(?:预算(?:最多|上限|不超过|不超|是|为)?|最多|控制在|不超过|别超过|不要超过|不超|上限|少于|低于|不到|小于)?[¥￥]?($NUM)(?:[.点]([0-9零一二三四五六七八九]{1,2})|(块|元)([0-9一二三四五六七八九])(?:毛|角)?)?(?:块钱|块|元)?(?:以内|以下|之内|内)?""")
     private val clauses=Regex("""[^，,。；;！!？?\n\r]+""")
     private val hundred=Regex("""([一二两三四五])百(零[一二三四五六七八九]|[一二三四五六七八九]十[一二三四五六七八九]?)?""")
     private val tens=Regex("""([一二三四五六七八九]?)十([一二三四五六七八九]?)""")
     private val yesterdayPlace=Regex("""(?:不要去|不要|不想去|别去|不去|避开|排除)(?:昨天|昨日|昨晚)(?:吃过|吃饭|去过|吃|去)?的?(?:那家店|那一家|那家|那间|店铺|食堂|商家|店)""")
-    private val yesterdayDish=Regex("""(?:(?:不要再吃|别再吃|不想再吃|不想吃|不要|不吃|别吃|别推荐|避开|排除)(?:昨天|昨日|昨晚)(?:吃过的|吃的|的)(?:菜品|菜)?|(?:昨天|昨日)(?:吃过的|吃的|的)(?:菜)?(?:不要|别推荐|不吃)|排除昨天)""")
-    private val negative=Regex("""(?:不能吃|不想吃|不想要|不能有|不能碰|不要加|不要放|别推荐|别放|别加|别吃|不加|不放|不要|不吃|不含|避开|去掉|排除|忌口|忌|无)""")
-    private val flavour=Regex("""(?:想吃|喜欢|爱吃|偏好|吃|要)?(清淡|少油|甜口|家常|浓味|香辣|辣)(?:一点儿|一些|一点|点儿|点|的|味)?""")
+    private val yesterdayDish=Regex("""(?:(?:不要再吃|别再吃|不想再吃|不想吃|不要|不吃|别吃|别推荐|避开|排除)(?:昨天|昨日|昨晚)(?:吃过的|吃的|的|那)(?:那道菜|那道|道菜|菜品|菜)?|(?:昨天|昨日)(?:吃过的|吃的|的)(?:菜)?(?:不要|别推荐|不吃)了?|排除昨天)""")
+    private val negative=Regex("""(?:不能加|不能吃|不想吃|不想要|不能有|不能碰|不要加|不要放|别推荐|别放|别加|别吃|不加|不放|不要|不吃|不含|避开|去掉|排除|忌口|忌|无)""")
+    private val flavour=Regex("""(?:想吃点|想吃|喜欢|爱吃|偏好|吃|要)?(清淡|少油|甜口|家常|浓味|香辣|辣)(?:一点儿|一些|一点|点儿|点|的|味)?""")
     private val only=Regex("""(?:不要|不想吃|不接受)(清淡|不辣)以外的(?:菜|菜品)?""")
     private val strict=Regex("""(?:只看已确认不辣|一点辣(?:都|也)不要|完全不吃辣|严格不辣|不要放辣|不要加辣|不想吃辣|不能吃辣|不要辣|别放辣|不吃辣|不加辣|不辣)(?:的)?""")
-    private val skip=Regex("""(?:今天|这顿|本餐|这餐|我|麻烦|请|还是|但是|不过|也|又|再|然后|帮我|来点)""")
+    private val skip=Regex("""(?:能不能来点|今天|这顿|本餐|这餐|我|麻烦|请|还是|但是|不过|也|又|再|然后|帮我|来点)""")
     private val periods=listOf("今晚夜宵" to "夜宵","今早" to "早餐","早上" to "早餐","早饭" to "早餐",
         "午饭" to "午餐","中午" to "午餐","晚上" to "晚餐","今晚" to "晚餐","晚饭" to "晚餐","宵夜" to "夜宵")
     private val modes=mapOf("想换口味" to "explore","尝鲜模式" to "explore","换口味" to "explore",
@@ -61,11 +61,11 @@ internal object SpokenRules {
         return null
     }
     private fun cents(m:MatchResult):Int? {
-        val yuan=number(m.groupValues[1])?.takeIf { it in 1..500 }?:return null
+        val yuan=number(m.groupValues[1])?.takeIf { it in 0..500 }?:return null
         val digits=m.groupValues[2].ifEmpty { m.groupValues[4] }.padEnd(2,'0')
         val value=yuan*100+digit(digits[0])*10+digit(digits[1])
         val less=listOf("不到","低于","少于","小于").any(m.value::startsWith)
-        return (value-if(less)1 else 0).takeIf { it in 100..50000 }
+        return (value-if(less)1 else 0).takeIf { it in 1..50000 }
     }
 
     // The only live adapter is local. Test doubles cannot substitute an ungrounded interpretation.
@@ -159,8 +159,12 @@ internal object SpokenRules {
                         accept(taste.value,if(tag=="清淡")"light" else "soft_likes",if(tag=="辣")"香辣" else tag)
                     }
                     money!=null && money.value!=money.groupValues[1] && cents(money)!=null &&
-                        !tail.drop(money.value.length).startsWith("左右")->
-                        accept(money.value,"budget_max_cents",cents(money).toString())
+                        !Regex("""^(?:左右|[.点0-9])""").containsMatchIn(tail.drop(money.value.length))->
+                        {
+                            val value=checkNotNull(cents(money))
+                            if(value<100)ask(span("unresolved",money.value.length),AMOUNT)
+                            accept(money.value,"budget_max_cents",value.toString())
+                        }
                     filler!=null -> cursor+=filler.length
                     else -> {
                         val reason=if(money!=null || listOf("便宜","预算","少花","十几","划算").any(tail::contains)) AMOUNT else UNKNOWN
@@ -185,7 +189,7 @@ internal object SpokenRules {
             }
             if(items.isEmpty())return null
             if(prefix==null){
-                val suffix=listOf("过敏","也不要","不要","不吃","不能吃").firstOrNull{input.startsWith(it,pos)}?:return null
+                val suffix=listOf("都不能吃","也不吃","过敏","也不要","不要","不吃","不能吃").firstOrNull{input.startsWith(it,pos)}?:return null
                 pos+=suffix.length
             }
             return pos to items

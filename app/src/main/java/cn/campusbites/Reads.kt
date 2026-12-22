@@ -103,7 +103,7 @@ fun readRank(cfg:J,f:MealScope,session:String?,choice:J?=null):J{
     pins.forEach{body.put(it,cfg.get(it))}
     val p=CloudApi.call("/v2/selection",body,session)
     page(cfg,f,p)
-    require(p.s("state") in listOf("ok","filtered","pending","exhausted") && p.o("effective").i("budget")>0)
+    require(p.s("state") in listOf("ok","filtered","pending","exhausted") && (p.o("effective").limitCents()?:0) in 1..50000)
     require(p.getJSONArray("items").length()<=3 && (p.s("state")=="ok")==p.rows().isNotEmpty())
     p.rows().forEach{
         checkOffer(it,f,true)

@@ -50,7 +50,6 @@ fun Welcome(login: () -> Unit, register: () -> Unit, guest: () -> Unit,signout:S
             }
             Text("食间", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
             Spacer(Modifier.height(6.dp))
-            if(BuildConfig.DEBUG) Text("隔离演示 · 非实际在售",color=Muted,style=MaterialTheme.typography.bodySmall)
             Text("按口味和预算，选好这一餐。", color = Muted, style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(if (compact) 14.dp else 34.dp))
             Primary("登录", Modifier.fillMaxWidth(), action = login)

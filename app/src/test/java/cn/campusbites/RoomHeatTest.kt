@@ -51,6 +51,25 @@ class RoomHeatTest {
         assertFalse(request.toString().contains("花生"))
     }
 
+    @Test fun checkCurrentMealBeforeResumingVotingOrSelectingFood(){
+        val cfg=obj("catalog_version" to 4,"media_version" to 7,"config_version" to 2)
+        val scope=MealScope(campus="粤海",day="2026-12-21",period="午餐",
+            exclude=setOf("花生"),light=true,previous="old",action="replace").withLimit(1199)
+        for(op in listOf("resume","poll","propose","confirm")){
+            val request=roomRequest(op,J(),scope,cfg)
+            val current=request.getJSONObject("context")
+            assertEquals(1199,current.i("budgetCents"))
+            assertFalse(current.has("budget"))
+            assertEquals(listOf("花生"),current.strings("exclude"))
+            assertTrue(current.getBoolean("light"))
+            assertEquals("rank",current.s("action"))
+            assertFalse(current.has("previous"))
+            assertEquals(4,current.i("catalog_version"))
+        }
+        for(op in listOf("create","join","update","leave","cancel","reject"))
+            assertFalse(roomRequest(op,J(),scope,cfg).has("context"))
+    }
+
     @Test fun suppressedMissingOrMalformedCountsNeverAppearAsZero(){
         for (count in listOf(null,0,1,4,-1,5.4,"7",true))
             assertEquals("样本不足",heatText(count,5))

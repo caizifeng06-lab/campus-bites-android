@@ -110,7 +110,7 @@ private fun Account(b:Bites){
         Spacer(Modifier.height(14.dp))
         AccountLine("就餐记录",Icons.Outlined.CalendarToday){b.go(Route.Records)}
         AccountLine("口味档案",Icons.Outlined.Tune,buildList{
-            if(!profile.isNull("budget"))add("常用 "+profile.i("budget")+" 元")
+            if(profile.limitCents()!=null)add("常用 "+profile.amountText()+" 元")
             addAll(profile.strings("likes"))
             if(profile.strings("avoids").isNotEmpty())add("避开 "+profile.strings("avoids").joinToString("、"))
         }.joinToString(" · ").ifEmpty{"常用预算、喜好与忌口"}){b.go(Route.Profile)}

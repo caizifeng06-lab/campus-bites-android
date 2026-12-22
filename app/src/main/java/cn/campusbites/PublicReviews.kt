@@ -319,7 +319,7 @@ internal fun PublicReviews(b:Bites){
         page?.let{p->
             val target=p.o("target")
             Text(target.s("campus")+" · "+target.s("name"),style=MaterialTheme.typography.titleMedium)
-            if(kind=="offer")Text(listOf(target.s("place"),target.s("stall").ifBlank{"窗口待核实"},
+            if(kind=="offer")Text(listOf(target.s("place").placeText(),target.s("stall").ifBlank{"窗口待核实"},
                 target.s("spec").ifBlank{"规格待核实"}).joinToString(" · "),style=MaterialTheme.typography.bodyMedium)
             target.s("branchHint").takeIf{it.isNotBlank()}?.let{
                 Text(it,style=MaterialTheme.typography.bodySmall,color=Muted)
@@ -403,7 +403,7 @@ internal fun MyReviews(b:Bites){
             Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
                 HorizontalDivider()
                 Text(target.s("name"),style=MaterialTheme.typography.titleMedium)
-                if(offer)Text(listOf(target.s("place"),target.s("stall"),target.s("spec")).filter{it.isNotBlank()}
+                if(offer)Text(listOf(target.s("place").placeText(),target.s("stall"),target.s("spec")).filter{it.isNotBlank()}
                     .joinToString(" · "),color=Muted,style=MaterialTheme.typography.bodySmall)
                 if(target.s("branchHint").isNotEmpty())Text(target.s("branchHint"),style=MaterialTheme.typography.bodySmall,color=Muted)
                 ReviewText(row)

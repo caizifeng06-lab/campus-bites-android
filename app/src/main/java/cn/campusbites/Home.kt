@@ -42,7 +42,7 @@ fun Home(b: Bites) {
         MealResult(b,saved,meal)
         return
     }
-    var panel by remember(b.rank) { mutableStateOf(HomePanel.Results) }
+    var panel by remember(b.rank) { mutableStateOf(if(b.spokenReturn!=null)HomePanel.Spoken else HomePanel.Results) }
     var manualDraft by remember(b.rank) { mutableStateOf<MealScope?>(null) }
     val scroll = b.scroll()
     // Preserve the reading position when returning from a detail or cancelled sign-in.
@@ -54,7 +54,7 @@ fun Home(b: Bites) {
         }
     }
     if (panel != HomePanel.Results) {
-        val close = { manualDraft=null; panel = HomePanel.Results }
+        val close = { b.spokenReturn=null; manualDraft=null; panel = HomePanel.Results }
         BackHandler { if (!b.busy) close() }
         when(panel){
             HomePanel.Explore -> ExplorePanel(b,close)
@@ -80,7 +80,11 @@ fun Home(b: Bites) {
         val needsProfile=b.member && profileNeedsChoices(profile)
         // Keep the primary choice visible. Move this secondary link below the meal at large scales.
         val inlineProfile=needsProfile && maxWidth.value / scale >= 360f
-        val height=(maxHeight*0.27f).coerceIn(135.dp,245.dp)
+        val height=when{
+            wide || chosen!=null -> (maxHeight*0.27f).coerceIn(135.dp,245.dp)
+            b.priorTrial!=null || b.f.explore || b.f.light || b.f.exclude.isNotEmpty() -> (maxHeight*0.19f).coerceIn(128.dp,180.dp)
+            else -> (maxHeight*0.24f).coerceIn(136.dp,206.dp)
+        }
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 18.dp, vertical = 6.dp),
             verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -92,8 +96,6 @@ fun Home(b: Bites) {
                     HomeLink(b.f.campus+"校区",b,Icons.Outlined.Place){panel=HomePanel.Filters}
                 }
             }
-            if(BuildConfig.DEBUG)Text("隔离演示 · "+b.f.day+" "+b.f.period+" · 非实际在售",
-                color=Muted,style=MaterialTheme.typography.labelSmall)
             if(chosen==null){
                 if(largeText)HomeLink(if(b.f.explore)"尝鲜中" else "换口味",b){panel=HomePanel.Explore}
                 Conditions(b,largeText,inlineProfile,{panel=HomePanel.Spoken}){panel=HomePanel.Filters}
@@ -152,7 +154,7 @@ fun Home(b: Bites) {
 private fun profileNeedsChoices(profile:J):Boolean =
     profile.s("onboardingState")!="completed" &&
     profile.s("campus").isBlank() && profile.s("place").isBlank() &&
-    profile.isNull("budget") && profile.strings("likes").isEmpty() &&
+    profile.limitCents()==null && profile.strings("likes").isEmpty() &&
     profile.strings("avoids").isEmpty() && profile.s("spice").isBlank() &&
     !profile.optBoolean("strictNoSpice")
 
@@ -167,7 +169,7 @@ private fun Conditions(b:Bites,largeText:Boolean,inlineProfile:Boolean,spoken:()
     }
     val profile=b.me.o("profile")
     val text=buildList{
-        if(effective.s("place").isNotEmpty())add(effective.s("place"))
+        if(effective.s("place").isNotEmpty())add(effective.s("place").placeText())
         if(f.light)add("清淡")
         if(effective.s("strictSource")=="profile")add("档案 · 完全不吃辣")
         else if(f.strict)add("仅确认不辣")
@@ -191,7 +193,7 @@ private fun Conditions(b:Bites,largeText:Boolean,inlineProfile:Boolean,spoken:()
         .padding(start=12.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically){
         Column(Modifier.weight(1f).padding(vertical=7.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
             Text("本餐条件",style=MaterialTheme.typography.labelSmall,color=Muted)
-            val budget=effective.i("budget").toString()+" 元"
+            val budget=effective.amountText()+" 元"
             Text(if(largeText)budget else "$budget · $origin",style=MaterialTheme.typography.titleSmall)
             if(largeText)Text(origin,style=MaterialTheme.typography.labelSmall,color=Muted)
         }
@@ -217,11 +219,11 @@ private val replacementLabels=setOf("同窗口替换","换到其他窗口","窗�
 
 private fun brief(b:Bites,item:J):String{
     if(item.s("shortReason").isNotBlank())return item.s("shortReason")
-    val budget=b.rank.o("effective").i("budget")
-    val delta=budget*100-item.i("priceCents")
+    val budget=b.rank.o("effective").limitCents()?:0
+    val delta=budget-item.i("priceCents")
     val price=when{
         delta>0->"比预算少 "+obj("priceCents" to delta).money().drop(1)+" 元"
-        delta==0->"正好在 "+budget+" 元上限"
+        delta==0->"正好在 "+yuan(budget)+" 元上限"
         else->"请重新核对价格"
     }
     val fact=item.strings("reasons").firstOrNull{it!="预算内" && it !in replacementLabels}
@@ -252,13 +254,15 @@ private fun Featured(b:Bites,item:J,chosen:Boolean,height:Dp,adjust:()->Unit){
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
             Text(item.s("name"),Modifier.weight(1f).semantics{heading()},
                 style=MaterialTheme.typography.headlineSmall)
-            Text(item.money(),style=MaterialTheme.typography.headlineSmall,color=Jade)
+            Text(item.mealPrice(),style=MaterialTheme.typography.headlineSmall,color=Jade)
         }
         Text(item.location(),style=MaterialTheme.typography.bodyMedium)
+        if(chosen){
         OfferRatings(item)
         val time=stampTime(item.optLong("verifiedAt"),b.cfg)
         Text(listOf(item.s("spec"),item.s("period"),time+" 核实").filter{it.isNotBlank()}.joinToString(" · "),
             color=Muted,style=MaterialTheme.typography.bodySmall)
+        }
         val replacement=item.strings("reasons").firstOrNull{it in replacementLabels}
         if(chosen){
             Text("本餐已选",style=MaterialTheme.typography.titleMedium)
@@ -330,8 +334,21 @@ private fun ReasonDialog(b:Bites,item:J,close:()->Unit,adjust:()->Unit){
         text={
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement=Arrangement.spacedBy(10.dp)){
-                Text(item.s("name")+" · "+item.money(),style=MaterialTheme.typography.titleMedium)
-                Text(source+" "+effective.i("budget")+" 元 · "+b.f.period)
+                Text(item.s("name")+" · "+item.mealPrice(),style=MaterialTheme.typography.titleMedium)
+                Text(brief(b,item))
+                val difference=item.s("whyAhead")
+                if(difference.isNotBlank()){
+                    if(b.rank.i("total")>1)Text("和另一道比",style=MaterialTheme.typography.titleMedium)
+                    Text(difference)
+                }
+                if(item.strings("whyDetails").isEmpty())factors.firstOrNull { it.optBoolean("promoted") && it.i("withoutRank")>item.i("rank") }?.let{
+                    Text(it.s("label")+" · 去掉这项会排第 "+it.i("withoutRank"),color=Jade)
+                }
+                var details by remember(item){mutableStateOf(false)}
+                TextButton({details=!details}){Text(if(details)"收起参考信息" else "查看参考信息")}
+                if(details){
+                item.strings("whyDetails").distinct().forEach{Text(it)}
+                Text(source+" "+effective.amountText()+" 元 · "+b.f.period)
                 val avoids=effective.strings("avoids")
                 if(avoids.isNotEmpty())Text("已排除含有 "+avoids.joinToString("、")+" 或配料不明的菜")
                 if(effective.optBoolean("strict"))Text("只看已核实不辣的菜")
@@ -339,14 +356,14 @@ private fun ReasonDialog(b:Bites,item:J,close:()->Unit,adjust:()->Unit){
                 if(effective.optBoolean("yesterday"))
                     Text("已按昨天的 "+b.rank.i("yesterdayRecords")+" 条就餐记录排除重复")
                 HorizontalDivider()
-                if(b.f.action=="replace")Text("卖完换菜先找同窗口，再按价格和编号排序。")
+                if(b.f.action=="replace")Text("卖完换菜先找同窗口，再比较价格。")
                 else{
                     Text("共 "+b.rank.i("total")+" 道符合条件 · 当前第 "+item.i("rank"))
                     val comparison=item.o("comparison")
-                    if(comparison.s("key")=="recent")Text(
+                    if(item.strings("whyDetails").isEmpty() && comparison.s("key")=="recent")Text(
                         "近期吃过的菜会少推荐。不考虑近期记录，这道会排第 "+comparison.i("withoutRank"),
                         style=MaterialTheme.typography.bodySmall,color=Muted)
-                    factors.forEach{factor->
+                    if(item.strings("whyDetails").isEmpty())factors.forEach{factor->
                         val origin=when(factor.s("source")){
                             "profile"->"口味档案"
                             "favorites"->"收藏"
@@ -356,13 +373,10 @@ private fun ReasonDialog(b:Bites,item:J,close:()->Unit,adjust:()->Unit){
                             "reviews"->"公开评价"
                             else->"其他依据"
                         }
-                        val points=factor.s("points").toBigDecimalOrNull()?.stripTrailingZeros()
-                        if(points!=null)Text(origin+" · "+factor.s("label")+" "+(if(points.signum()>0)"+" else "")+points.toPlainString()+" 分")
-                        if(factor.optBoolean("promoted"))Text("去掉这项会排第 "+factor.i("withoutRank"),
-                            color=Jade,style=MaterialTheme.typography.bodySmall)
+                        if(factor.s("label").isNotBlank())Text(origin+" · "+factor.s("label"))
                     }
-                    Text(if(factors.isEmpty())"这道菜没有额外加减分。同分时先选低价，再按供给编号排序。"
-                        else "同分先选低价，再按供给编号排序。",style=MaterialTheme.typography.bodySmall,color=Muted)
+                    if(factors.isEmpty())Text("匹配程度相同时，优先选价格较低的菜。",style=MaterialTheme.typography.bodySmall,color=Muted)
+                }
                 }
                 ChoiceGroup{
                     HomeLink("调整本餐",b){close();adjust()}
@@ -395,10 +409,9 @@ private fun Alternatives(b:Bites,rows:List<J>,featured:J,stacked:Boolean=false){
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 Text(name,style=MaterialTheme.typography.titleMedium)
                 Text(item.location(),style=MaterialTheme.typography.bodySmall,color=Muted)
-                OfferRatings(item,includeStore=false)
                 Text(brief(b,item),style=MaterialTheme.typography.bodySmall.copy(lineBreak=LineBreak.Heading),color=Muted)
             }
-            Text(item.money(),style=MaterialTheme.typography.titleSmall)
+            Text(item.mealPrice(),style=MaterialTheme.typography.titleSmall)
         }
         ChoiceGroup {
             HomeLink("详情",b,label="$name · 详情"){b.go(Route.Detail,item)}
@@ -422,14 +435,15 @@ private fun EmptySelection(b: Bites) {
             if (detail.isNotEmpty() && b.cfg.o("flags").optBoolean("showReasons"))
                 Text(detail.joinToString("  ·  ") { it + " " + reasons.i(it) }, color = Muted,
                     style = MaterialTheme.typography.bodySmall)
-            val budget = raised.i("budget")
-            if (budget > b.rank.o("effective").i("budget")) {
-                val delta=budget-b.rank.o("effective").i("budget")
+            val budget = raised.limitCents()?:0
+            val current=b.rank.o("effective").limitCents()?:0
+            if (budget > current && current>0) {
+                val delta=yuan(budget-current)
                 val added=raised.rows("added").ifEmpty{listOf(raised)}
                 Text("预算加 $delta 元 · 新增 "+raised.optInt("addedCount",1)+" 道",style=MaterialTheme.typography.titleMedium)
                 TrialRows(added)
-                Primary("调到 $budget 元", Modifier.fillMaxWidth(), !b.busy) {
-                    b.change(b.f.copy(budget=budget),trial=true)
+                Primary("调到 ${yuan(budget)} 元", Modifier.fillMaxWidth(), !b.busy) {
+                    b.change(b.f.withLimit(budget),trial=true)
                 }
             }
             b.rank.rows("trials").forEach{trial->
@@ -458,7 +472,7 @@ private fun EmptySelection(b: Bites) {
 private fun TrialRows(items:List<J>){
     items.forEach{row->
         Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            Text(row.s("name")+" · "+row.money(),style=MaterialTheme.typography.bodyMedium)
+            Text(row.s("name")+" · "+row.mealPrice(),style=MaterialTheme.typography.bodyMedium)
             if(row.location().isNotBlank())Text(row.location(),color=Muted,style=MaterialTheme.typography.bodySmall)
         }
     }
@@ -479,7 +493,7 @@ private fun ExplorePanel(b:Bites,close:()->Unit){
         }
         if(first!=null){
             DishImage(first,Modifier.fillMaxWidth(),154.dp)
-            Text(first.s("name")+" · "+first.money(),style=MaterialTheme.typography.titleMedium)
+            Text(first.s("name")+" · "+first.mealPrice(),style=MaterialTheme.typography.titleMedium)
             Text(first.location(),color=Muted)
         }
         Text("保留喜欢的味道",style=MaterialTheme.typography.titleMedium)
@@ -506,7 +520,7 @@ private fun FilterEditor(b: Bites, close: () -> Unit, transferred:MealScope?) {
     val cfg = b.cfg
     val fixed = b.me.o("profile").strings("avoids")
     var draft by remember { mutableStateOf(transferred?:initial) }
-    var amount by remember { mutableStateOf(draft.budget?.toString().orEmpty()) }
+    var amount by remember { mutableStateOf(draft.limitCents?.let(::yuan).orEmpty()) }
     Column(Modifier.fillMaxSize().imePadding()) {
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -569,7 +583,7 @@ private fun FilterEditor(b: Bites, close: () -> Unit, transferred:MealScope?) {
                 style = MaterialTheme.typography.bodySmall, color = Ink)
         }
         Primary("应用条件", Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp), !b.busy && validAmount(amount)) {
-            val want = draft.copy(budget = amount.toIntOrNull())
+            val want = draft.withLimit(parseFen(amount))
             if (want == initial) close() else {
                 val switched = want.period != initial.period || want.campus != initial.campus
                 b.change(want.copy(seen = emptySet(), action = "rank", previous = "",

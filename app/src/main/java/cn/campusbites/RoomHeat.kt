@@ -21,13 +21,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-internal fun roomCode(raw:String):String? = raw.trim().removePrefix("campusbites://open/rooms/")
-    .uppercase().takeIf{it.matches(Regex("[A-HJ-NP-Z2-9]{8}"))}
+internal fun roomCode(raw:String):String? = shareCode("rooms",raw)
 
 internal fun roomContext(scope:MealScope,cfg:J):J =
     scope.copy(action="rank",seen=emptySet(),previous="").request().apply{
         pins.forEach{put(it,cfg.get(it))}
     }
+
+/** Recheck my current conditions before showing, proposing or confirming a shared place.
+ * Joining and editing use the previously verified private preview ticket instead. */
+internal fun roomRequest(op:String,body:J,scope:MealScope,cfg:J):J=body.apply{
+    if(op in setOf("resume","poll","propose","confirm"))put("context",roomContext(scope,cfg))
+}
 
 internal fun roomParticipation(preview:J,ids:Set<String>):J =
     obj("ticket" to preview.s("ticket"),"placeIds" to ids.sorted())
@@ -35,7 +40,7 @@ internal fun roomParticipation(preview:J,ids:Set<String>):J =
 private fun J.sameMeal(scope:MealScope)=s("campus")==scope.campus &&
     s("day")==scope.day && s("period")==scope.period
 
-private fun J.placeLabel(peers:List<J>)=s("place")+
+private fun J.placeLabel(peers:List<J>)=s("place").placeText()+
     if(peers.count{it.s("place")==s("place")}>1)" · "+s("placeId").take(6) else ""
 
 private fun validatePersonal(data:J,b:Bites){
@@ -69,7 +74,7 @@ private class RoomSession(val b:Bites,val scope:CoroutineScope) {
     val scopeMatches get()=live.sameMeal(b.f) && pins.all{live.optLong(it)==b.cfg.optLong(it)}
 
     private suspend fun request(op:String,body:J=J()):J =
-        b.background("/v2/rooms/"+op,body)?:throw CancellationException()
+        b.background("/v2/rooms/"+op,roomRequest(op,body,b.f,b.cfg))?:throw CancellationException()
 
     private fun execute(action:suspend ()->Unit){
         if(waiting)return
@@ -176,14 +181,14 @@ private fun RoomDraft(s:RoomSession){
     val places=s.preview.rows("places")
     val ready=s.available && s.picked.isNotEmpty()
     if(!s.active){
-        OutlinedTextField(s.joining,{s.joining=it.take(64)},Modifier.fillMaxWidth(),
-            enabled=s.available,singleLine=true,label={Text("有邀请？填房间码或链接")})
+        OutlinedTextField(s.joining,{s.joining=it},Modifier.fillMaxWidth(),
+            enabled=s.available,maxLines=4,label={Text("有邀请？填房间码或链接")})
         if(s.joining.isBlank()){
             ChoiceLabel("用餐人数 · 包含自己")
             ChoiceGroup{
                 for(n in 2..6)ChoicePill("$n 人",s.seats==n,s.available){s.seats=n}
             }
-        }else if(roomCode(s.joining)==null)Note("请输入完整的 8 位房间码。")
+        }else if(roomCode(s.joining)==null)Note("请只粘贴一间房的完整邀请、链接或 8 位房间码。")
     }
     ChoiceLabel("我能去的食堂","按本餐和档案筛选。对方只看到共同地点和自己的菜。")
     if(places.isEmpty())Note("这餐暂无合规菜，可回选餐页调整条件后再进来。")
@@ -214,8 +219,9 @@ private fun RoomDraft(s:RoomSession){
 private fun Invitation(s:RoomSession){
     val context=LocalContext.current
     val code=s.live.s("code")
-    val link="campusbites://open/rooms/"+code
+    val link=shareText("rooms",code)
     Text("房间码 "+code,style=MaterialTheme.typography.titleLarge)
+    Secondary("复制邀请",enabled=s.available){copyShare(context,"rooms",code);s.b.message="已复制邀请"}
     Secondary("预览邀请",enabled=s.available){s.invitation=true}
     if(s.invitation)AlertDialog(onDismissRequest={s.invitation=false},title={Text("仅发给认识的同学")},
         text={Text("凭码可加入，链接到期失效。将分享以下内容\n\n"+link)},
@@ -271,7 +277,7 @@ private fun RoomLive(s:RoomSession){
         }
     }
     ChoiceGroup{
-        if(s.scopeMatches)Secondary("修改可去地点",enabled=s.available){s.edit()}
+        if(s.scopeMatches)Secondary(if(r.optBoolean("needsUpdate"))"按新条件核对地点" else "修改可去地点",enabled=s.available){s.edit()}
         Secondary("刷新房间",enabled=s.available){s.read()}
         Secondary(title,enabled=s.available){s.exit=true}
     }

@@ -54,13 +54,13 @@ internal fun ChoicePlace(places: List<String>, value: String?, meal: Boolean,
     ChoiceGroup {
         if (meal) ChoicePill("跟随档案", value == null, enabled) { change(null) }
         ChoicePill("不限地点", value == "", enabled) { change("") }
-        ChoicePill(value.orEmpty().ifEmpty { "选择地点" }, !value.isNullOrEmpty(), enabled) { expanded = !expanded }
+        ChoicePill(value.orEmpty().placeText().ifEmpty { "选择地点" }, !value.isNullOrEmpty(), enabled) { expanded = !expanded }
     }
     if (expanded) {
         if (places.isEmpty()) Text("这个校区暂无可选地点", color = Muted)
         ChoiceGroup {
             places.forEach { name ->
-                ChoicePill(name, value == name, enabled) { change(name); expanded = false }
+                ChoicePill(name.placeText(), value == name, enabled) { change(name); expanded = false }
             }
         }
     }
@@ -85,18 +85,18 @@ internal fun ChoiceBudget(cfg: J, value: String, meal: Boolean,
     if (custom) {
         val focus = LocalFocusManager.current
         val invalid = !validAmount(value)
-        OutlinedTextField(value, { raw -> if (raw.all { it in '0'..'9' }) change(raw) },
+        OutlinedTextField(value, { raw -> change(raw) },
             Modifier.fillMaxWidth().padding(top = 4.dp), singleLine = true, enabled = enabled,
             label = { Text(if (meal) "本餐金额" else "常用金额") },
             suffix = { Text("元") }, shape = RoundedCornerShape(14.dp),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
-            isError = invalid, supportingText = { if (invalid) Text("请输入 1 至 500 的整数") })
+            isError = invalid, supportingText = { if (invalid) Text("请输入 0.01 至 500 元，最多两位小数") })
     }
 }
 
 // Same input domain as the API. Presets and defaults always come from the active configuration.
-internal fun validAmount(amount: String) = amount.isEmpty() || (amount.toIntOrNull() ?: 0) in 1..500
+internal fun validAmount(amount: String) = amount.isEmpty() || parseFen(amount)!=null
 
 @Composable
 internal fun ProfileAction(label:String, enabled:Boolean=true, onClick:()->Unit) {
@@ -126,7 +126,7 @@ fun Profile(b: Bites) {
     }
     var campus by remember(displayed) { mutableStateOf(displayed.s("campus")) }
     var place by remember(displayed) { mutableStateOf(displayed.s("place")) }
-    var amount by remember(displayed) { mutableStateOf(displayed.s("budget")) }
+    var amount by remember(displayed) { mutableStateOf(displayed.amountText()) }
     var likes by remember(displayed) { mutableStateOf(displayed.strings("likes").toSet()) }
     var avoids by remember(displayed) { mutableStateOf(displayed.strings("avoids").toSet()) }
     var spice by remember(displayed) { mutableStateOf(displayed.s("spice")) }
@@ -137,7 +137,7 @@ fun Profile(b: Bites) {
         if (strict != original.optBoolean("strictNoSpice")) put("strictNoSpice", strict)
         if (campus != original.s("campus")) put("campus", campus)
         if (place != original.s("place")) put("place", place)
-        if (amount != original.s("budget")) put("budget", amount.toIntOrNull() ?: J.NULL)
+        if (amount != original.amountText()) setLimit(parseFen(amount),nullable=true)
         if (likes != original.strings("likes").toSet()) put("likes", A(likes))
         if (avoids != original.strings("avoids").toSet()) put("avoids", A(avoids))
         if (spice != original.s("spice")) put("spice", spice)
@@ -161,7 +161,7 @@ fun Profile(b: Bites) {
             ChoiceLabel("常去食堂")
             ChoicePlace(b.placesFor(campus), place, false, enabled) { place = it.orEmpty() }
         }
-        ChoiceLabel("常用预算", "未指定时使用云端默认预算 " + cfg.i("defaultBudget") + " 元。")
+        ChoiceLabel("常用预算", "未指定时使用默认预算 " + cfg.i("defaultBudget") + " 元。")
         // The custom/preset switch also belongs to this specific draft.
         key(displayed) { ChoiceBudget(cfg, amount, false, enabled) { amount = it } }
         HorizontalDivider(Modifier.padding(top = 8.dp))

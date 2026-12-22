@@ -33,8 +33,9 @@ internal data class DirectoryFilter(
     val q:String="", val nearby:Boolean=false, val delivery:Boolean=false,
     val onlyActive:Boolean=false, val onlyImages:Boolean=false, val category:String="",
     val price:Int?=null, val sort:String="", val placeName:String="",
-    val placeId:String="", val stall:String=""
+    val placeId:String="", val stall:String="", val maxFen:Int?=null
 ){
+    val ceiling get()=maxFen ?: price?.times(100)
     val shop get()=placeId.isNotEmpty()
     val kind get()=if(nearby)"周边" else "校内"
     val narrowed get()=this!=DirectoryFilter(nearby=nearby,placeId=placeId)
@@ -48,7 +49,7 @@ internal data class DirectoryFilter(
         put("onlyImages",onlyImages)
         put("category",category)
         put("sort",sort)
-        price?.let{put("maxPriceCents",it*100)}
+        ceiling?.let{put("maxPriceCents",it)}
         if(placeName.isNotEmpty())put("placeName",placeName)
         if(shop)put("placeId",placeId)
         if(stall.isNotEmpty())put("stall",stall)
@@ -196,7 +197,7 @@ private fun DirectoryPanel(b:Bites,filter:DirectoryFilter,compact:Boolean,load:s
         }finally{loading=false}
     }
     val result=page
-    val title=if(inside)result?.store?.s("place")?:"店内菜单" else "发现"
+    val title=if(inside)result?.store?.s("place")?.placeText()?:"店内菜单" else "发现"
     var longTitle by remember(title){mutableStateOf(false)}
     Column(Modifier.fillMaxSize().padding(horizontal=16.dp)){
         val headingStyle=if(compact)MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium
@@ -339,24 +340,29 @@ private fun DirectoryControls(b:Bites,f:DirectoryFilter,section:String,expand:(S
     }
     if(section in listOf("筛选","价格","排序","地点")){
         FlowRow(horizontalArrangement=choices){
-            Chip(f.price?.let{"$it"+"元内"}?:"价格",f.price!=null){expand("价格")}
+            Chip(f.ceiling?.let{yuan(it)+"元内"}?:"价格",f.ceiling!=null){expand("价格")}
             Chip(f.sort.ifBlank{"综合"},f.sort.isNotEmpty()){expand("排序")}
-            if(!f.shop)Chip(f.placeName.ifBlank{"地点"},f.placeName.isNotEmpty()){expand("地点")}
+            if(!f.shop)Chip(f.placeName.placeText().ifBlank{"地点"},f.placeName.isNotEmpty()){expand("地点")}
             Chip(if(d.photos)"列表" else "图文"){d.photos=!d.photos}
         }
         when(section){
             "价格" -> FlowRow(horizontalArrangement=choices){
-                Chip("不限",f.price==null){apply(f.copy(price=null))}
+                Chip("不限",f.ceiling==null){apply(f.copy(price=null,maxFen=null))}
                 b.cfg.strings("budgets").mapNotNull{it.toIntOrNull()}.forEach{v->
-                    Chip(v.toString()+"元内",f.price==v){apply(f.copy(price=v))}
+                    Chip(v.toString()+"元内",f.ceiling==v*100){apply(f.copy(price=v,maxFen=null))}
                 }
+                var budget by remember(f.ceiling){mutableStateOf(f.ceiling?.let(::yuan).orEmpty())}
+                OutlinedTextField(budget,{budget=it},label={Text("价格上限（元）")},singleLine=true,
+                    keyboardOptions=KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Decimal),
+                    isError=budget.isNotBlank() && parseFen(budget)==null)
+                TextButton({apply(f.copy(price=null,maxFen=parseFen(budget)))},enabled=parseFen(budget)!=null){Text("按金额筛选")}
             }
             "排序" -> FlowRow(horizontalArrangement=choices){
                 b.cfg.strings("sorts").forEach{Chip(it,f.sort==it){apply(f.copy(sort=it))}}
             }
             "地点" -> Column(Modifier.heightIn(max=190.dp).verticalScroll(rememberScrollState())){
                 b.menu.filter{it.s("kind")==f.kind}.map{it.s("place")}.distinct().forEach{place->
-                    Chip(place,f.placeName==place){apply(f.copy(placeName=if(f.placeName==place)"" else place))}
+                    Chip(place.placeText(),f.placeName==place){apply(f.copy(placeName=if(f.placeName==place)"" else place))}
                 }
             }
             else -> FlowRow(horizontalArrangement=choices){
@@ -373,9 +379,9 @@ private fun DirectoryControls(b:Bites,f:DirectoryFilter,section:String,expand:(S
         if(f.nearby)Chip("外卖线索",f.delivery){apply(f.copy(delivery=!f.delivery))}
         if(f.onlyImages)Chip("只看有图",true){apply(f.copy(onlyImages=false))}
         if(f.onlyActive)Chip("本餐供应",true){apply(f.copy(onlyActive=false))}
-        f.price?.let{Chip(it.toString()+"元内",true){apply(f.copy(price=null))}}
+        f.ceiling?.let{Chip(yuan(it)+"元内",true){apply(f.copy(price=null,maxFen=null))}}
         if(f.category.isNotEmpty())Chip(f.category,true){apply(f.copy(category=""))}
-        if(f.placeName.isNotEmpty())Chip(f.placeName,true){apply(f.copy(placeName=""))}
+        if(f.placeName.isNotEmpty())Chip(f.placeName.placeText(),true){apply(f.copy(placeName=""))}
         if(f.sort.isNotEmpty())Chip(f.sort,true){apply(f.copy(sort=""))}
         if(!d.photos && section.isBlank())Chip("图文"){d.photos=true}
         if(f.narrowed)TextButton({apply(DirectoryFilter(nearby=f.nearby,placeId=f.placeId))}){Text("清空条件")}
@@ -463,7 +469,7 @@ private fun StoreCard(b:Bites,place:J,filter:DirectoryFilter,compact:Boolean){
                 if(covers.isEmpty() && !searching && !compact){
                     Icon(Icons.Outlined.Restaurant,null,Modifier.padding(end=8.dp).size(21.dp),tint=Muted)
                 }
-                Text(place.s("place"),Modifier.weight(1f).semantics{heading()},
+                Text(place.s("place").placeText(),Modifier.weight(1f).semantics{heading()},
                     style=if(compact)MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall)
                 Text("进店",color=Jade,style=MaterialTheme.typography.titleSmall)
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight,null,Modifier.size(20.dp),tint=Jade)

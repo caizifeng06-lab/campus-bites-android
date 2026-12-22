@@ -161,7 +161,7 @@ object CloudApi {
             c.useCaches = false
             c.instanceFollowRedirects = false
             c.connectTimeout = 4500
-            c.readTimeout = 10000
+            c.readTimeout = when(path){"/v2/order-import"->26000; "/v2/ai/meal"->19000; else->10000}
             c.setRequestProperty("Accept",if (image) "image/jpeg" else "application/json")
             c.setRequestProperty("Accept-Encoding",if (image) "identity" else "gzip")
             c.setRequestProperty("Cache-Control","no-store")

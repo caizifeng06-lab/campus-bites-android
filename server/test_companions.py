@@ -141,6 +141,24 @@ class CompanionTests(unittest.TestCase):
         self.clock.return_value+=co.PREVIEW_TTL
         self.call('c','join',409,code=room['code'],**expired)
 
+    def test_resume_compares_sets_not_order_and_stale_pins_allow_leave(self):
+        aa=self.choices('a',[self.a],exclude=['牛肉','花生'],budget=20)
+        room=self.call('a','create',capacity=2,**aa)
+        agreed=self.call('b','join',code=room['code'],**self.choices('b',[self.a]))
+        proposal=self.act('a','propose',agreed,placeId=self.a)
+        self.call('a','resume',400,context=self.context(budget=True))
+        current=self.context(exclude=['花生','牛肉'],action='rank',seen=[],skipped=[],strict=False)
+        restored=self.call('a','resume',context=current)
+        self.assertEqual(restored['version'],proposal['version'])
+        self.assertEqual(restored['state'],'proposed')
+        with self.c:
+            store.bump(self.c)
+        changed=self.call('a','poll',code=room['code'],context=current)
+        self.assertEqual((changed['state'],changed['places'],changed['needsUpdate']),('changed',[],True))
+        self.assertIsNone(changed['proposal'])
+        self.assertEqual(changed['version'],proposal['version']+1)
+        self.assertEqual(self.act('a','cancel',changed)['state'],'closed')
+
     def test_catalog_change_offline_and_expiry(self):
         room=self.room()
         proposed=self.act('a','propose',room,placeId=self.b)

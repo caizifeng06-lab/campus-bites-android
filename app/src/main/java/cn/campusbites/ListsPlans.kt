@@ -14,7 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.LocalDate
@@ -24,7 +24,7 @@ import java.util.UUID
 import kotlinx.coroutines.flow.first
 
 internal fun collectionCode(kind:String,input:String):String? =
-    input.trim().removePrefix("campusbites://open/$kind/").uppercase().takeIf{it.matches(Regex("[0-9A-F]{16}"))}
+    shareCode(kind,input)
 
 internal fun moveEntry(rows:List<J>,from:Int,delta:Int):List<J> =
     rows.toMutableList().apply{add(from+delta,removeAt(from))}
@@ -62,12 +62,16 @@ private class Library(val b:Bites,val plan:Boolean) {
     var favorite by mutableStateOf(false)
     var target by mutableStateOf("")
     var message by mutableStateOf("")
+    var showResult by mutableStateOf(false)
     var dirty by mutableStateOf(false)
     var ask by mutableStateOf("")
     var revoke by mutableStateOf("")
     var sources by mutableStateOf(J())
     var pending by mutableStateOf<(() -> Unit)?>(null)
     val ready get()=!b.busy && pending==null
+    // Bites.fetch exposes share_expired through its translated error. Only an
+    // incoming share can reach this terminal state. A network failure can retry.
+    val expired get()=!b.busy && (screen=="opening" || screen=="reader") && b.error=="分享已过期或撤回"
     val incoming get()=b.target.item?.takeIf{!plan && validId(it.id()) && it.s("campus")==b.f.campus}?.let{
         obj("id" to it.id(),"name" to it.s("name"),"place" to it.s("place"),"stall" to it.s("stall"),
             "spec" to it.s("spec"),"kind" to "offer","detail" to it)
@@ -91,6 +95,7 @@ private class Library(val b:Bites,val plan:Boolean) {
         }else home()
     }
     fun home(){
+        showResult=false
         pending=null;dirty=false;screen="index";index=J();doc=J();token=""
         fetch(""){index=it}
     }
@@ -100,7 +105,7 @@ private class Library(val b:Bites,val plan:Boolean) {
     }
     fun openCode(){
         val code=collectionCode(kind,token)
-        if(code==null){message="请输入 16 位分享码或本页对应链接";return}
+        if(code==null){message="内容不完整或包含冲突的目标，请只粘贴同一份分享。";return}
         token=code;screen="opening";doc=J()
         fetch("/open",obj("code" to code,"scope" to listScope(b.f))){doc=it;screen="reader"}
     }
@@ -143,8 +148,8 @@ private class Library(val b:Bites,val plan:Boolean) {
         if(plan)filter.put("kind",if(target=="place")"place" else "offer")
         if(plan && target!="place"){
             val scope=filter.getJSONObject("scope").put("day",doc.s("day")).put("period",target)
-            doc.rows("slots").first{it.s("period")==target}.s("budget").toIntOrNull()?.let{
-                scope.put("budget",minOf(it,b.f.budget?:500))
+            doc.rows("slots").first{it.s("period")==target}.limitCents()?.let{
+                scope.setLimit(minOf(it,b.f.limitCents?:50000))
             }
         }
         options=J()
@@ -168,13 +173,15 @@ private class Library(val b:Bites,val plan:Boolean) {
         val data=obj("scope" to listScope(b.f),"document" to planPayload(doc))
         fetch(if(generate)"/generate" else "/check",data){result->
             doc=result.withField("id",doc.id()).withField("revision",doc.i("revision")).withField("grants",doc.rows("grants"))
+            showResult=true
             if(generate)dirty=true
             message=if(generate)"已生成草稿，请核对后保存" else "已按当前价格、供应和忌口核对"
         }
     }
     fun back(){
         if(b.busy)return
-        if(pending!=null){message="上次结果尚未确认，可用原编号重试或重新读取";return}
+        if(expired){home();return}
+        if(pending!=null){message="上次操作尚未确认，请重试或刷新";return}
         when(screen){
             "index"->b.back()
             "picker","choose","shared"->if(doc.id().isNotEmpty() && screen=="shared")load(doc.id()) else screen="edit"
@@ -274,7 +281,7 @@ private fun LibraryIndex(s:Library){
     Caption("默认私密，只有你主动创建的分享链接能让朋友查看所选内容。")
     s.incoming?.let{Text(it.s("name")+" · 新建清单，或打开现有清单添加")}
     Primary(if(s.plan)"新建每日菜单" else "新建清单",enabled=s.ready){s.create()}
-    OutlinedTextField(s.token,{s.token=it.take(100)},label={Text("分享码或链接")},singleLine=true,
+    OutlinedTextField(s.token,{s.token=it},label={Text("分享码或链接")},maxLines=4,
         modifier=Modifier.fillMaxWidth(),enabled=s.ready)
     Actions{
         Secondary("打开分享",enabled=s.ready && s.token.isNotBlank()){s.openCode()}
@@ -320,9 +327,9 @@ private fun Picker(s:Library){
 }
 
 private fun sendLink(ctx:Context,s:Library,code:String){
-    val link="campusbites://open/"+s.kind+"/"+code
+    val link=shareText(s.kind,code)
     val intent=Intent(Intent.ACTION_SEND).setType("text/plain")
-        .putExtra(Intent.EXTRA_TEXT,"食间 · "+s.noun+"\n"+link+"\n分享码 "+code)
+        .putExtra(Intent.EXTRA_TEXT,link)
     try{ctx.startActivity(Intent.createChooser(intent,"发送给朋友"))}
     catch(_:ActivityNotFoundException){s.message="没有可用的分享应用，可直接告知对方分享码"}
 }
@@ -334,6 +341,7 @@ private fun SharedLink(s:Library,row:J){
     Text("分享码 "+code,style=MaterialTheme.typography.titleMedium)
     Caption(stamp(row.optLong("expiresAt"))+" 前有效 · 北京时间")
     Actions{
+        Secondary("复制全文",enabled=s.ready){copyShare(ctx,s.kind,code);s.message="已复制分享内容"}
         Secondary("系统分享",enabled=s.ready){sendLink(ctx,s,code)}
         TextButton({s.revoke=code;s.ask="撤回分享"},enabled=s.ready){Text("撤回分享")}
     }
@@ -371,20 +379,20 @@ private fun newPlan(b:Bites)=obj("title" to "每日菜单","campus" to b.f.campu
 internal fun planPayload(doc:J)=obj("title" to doc.s("title").trim(),"campus" to doc.s("campus"),
     "day" to doc.s("day"),"slots" to doc.rows("slots").map{slot->
         obj("period" to slot.s("period"),"offer" to slot.s("offer"),"manual" to slot.s("manual").trim(),
-            "locked" to slot.optBoolean("locked")).apply{slot.s("budget").toIntOrNull()?.let{put("budget",it)}}
+            "locked" to slot.optBoolean("locked")).setLimit(slot.limitCents())
     }).apply{
-        doc.s("dayBudget").toIntOrNull()?.let{put("dayBudget",it)}
+        setLimit(doc.limitCents("dayBudget"),"dayBudget")
         listOf("sourceListId","placeId").forEach{key->if(doc.s(key).isNotEmpty())put(key,doc.s(key))}
     }
 
 private fun validPlan(doc:J):Boolean{
-    fun budget(value:String,max:Int)=value.isBlank() || (value.toIntOrNull()?:0) in 1..max
+    fun budget(value:String,max:Int)=value.isBlank() || parseFen(value,max*100)!=null
     val day=runCatching{LocalDate.parse(doc.s("day"))}.getOrNull()?:return false
-    return day.year in 1..9999 && doc.s("title").isNotBlank() && budget(doc.s("dayBudget"),2000) &&
-        doc.rows("slots").isNotEmpty() && doc.rows("slots").all{budget(it.s("budget"),500)}
+    return day.year in 1..9999 && doc.s("title").isNotBlank() && budget(doc.amountText("dayBudget"),2000) &&
+        doc.rows("slots").isNotEmpty() && doc.rows("slots").all{budget(it.amountText(),500)}
 }
 
-private fun blankSlot(slot:J)=obj("period" to slot.s("period"),"budget" to slot.s("budget"))
+private fun blankSlot(slot:J)=obj("period" to slot.s("period"),"budget" to slot.amountText())
 internal fun clearUnlocked(doc:J)=doc.withField("slots",doc.rows("slots").map{
     if(it.optBoolean("locked"))it else blankSlot(it)
 })
@@ -418,7 +426,7 @@ private fun SlotInfo(slot:J,checked:Boolean){
                 if(slot.s("reason").isNotEmpty())Text(slot.s("reason"),color=MaterialTheme.colorScheme.error)
                 if(detail.id().isNotEmpty()){
                     if(!detail.isNull("priceCents"))Text(detail.money())
-                    Caption(detail.s("supplySource").ifEmpty{detail.s("source")}+" · "+stamp(detail.optLong("verifiedAt")))
+                    Caption(detail.s("supplySource").ifEmpty{detail.s("source")}.originText()+" · "+stamp(detail.optLong("verifiedAt")))
                 }
             }
         }
@@ -437,7 +445,7 @@ private fun PlanReader(doc:J,preview:Boolean){
 
 @Composable
 private fun Budget(label:String,value:String,ready:Boolean,change:(String)->Unit){
-    OutlinedTextField(value,{v->change(v.filter{it in '0'..'9'}.take(4))},label={Text(label)},
+    OutlinedTextField(value,{v->change(v)},label={Text(label)},
         singleLine=true,modifier=Modifier.fillMaxWidth(),enabled=ready)
 }
 
@@ -455,7 +463,7 @@ private fun PlanSlot(s:Library,slot:J,checked:Boolean){
     }
     if(expanded){
         Choice("锁定"+meal,locked,s.ready){s.slotChange(meal,slot.withField("locked",it))}
-        Budget(meal+"上限（元，选填）",slot.s("budget"),enabled){s.slotChange(meal,slot.withField("budget",it))}
+        Budget(meal+"上限（元，选填）",slot.amountText(),enabled){s.slotChange(meal,slot.withField("budget",it).apply{remove("budgetCents")})}
         if(slot.s("offer").isEmpty())OutlinedTextField(slot.s("manual"),{
             s.slotChange(meal,blankSlot(slot).put("manual",it.take(48)))
         },singleLine=true,label={Text("手填"+meal+"，仅作计划")},modifier=Modifier.fillMaxWidth(),enabled=enabled)
@@ -482,7 +490,27 @@ private fun PlanEditor(s:Library){
     val slots=doc.rows("slots")
     val periods=s.b.cfg.strings("periods")
     val base=runCatching{LocalDate.parse(s.b.f.day)}.getOrNull()
-    Caption("仅作计划，开餐时须再核对供应、价格和忌口。分享、复制、生成均不会记餐。")
+    if(s.showResult){
+        if(checked){
+            Text("已安排 "+doc.i("available")+"/"+slots.size+" 餐",style=MaterialTheme.typography.headlineSmall,
+                modifier=Modifier.semantics{liveRegion=androidx.compose.ui.semantics.LiveRegionMode.Polite})
+            Text("已安排部分合计 ¥"+yuan(doc.i("totalCents")),style=MaterialTheme.typography.titleMedium,color=Jade)
+            for(slot in slots){
+                val reason=slot.s("reason")
+                val detail=slot.o("detail")
+                Text(slot.s("period")+"　"+if(reason.isNotEmpty())reason else detail.s("name")+"　¥"+yuan(detail.i("priceCents")),
+                    style=MaterialTheme.typography.bodyMedium)
+            }
+        }else Caption("已修改计划，请重新核对后再开餐。")
+        Actions{
+            if(s.dirty)Primary("保存每日菜单",enabled=s.ready && validPlan(doc)){s.save()}
+            Secondary("开餐复核",enabled=s.ready && validPlan(doc)){s.assess(false)}
+            TextButton({s.showResult=false},enabled=s.ready){Text("修改条件")}
+        }
+        slots.forEach{slot->PlanSlot(s,slot,checked)}
+        return
+    }
+    Caption("开餐前再核对供应、价格和忌口，计划不会自动记餐。")
     OutlinedTextField(doc.s("day"),{s.update(doc.withField("day",it.take(10)))},
         singleLine=true,label={Text("日期 YYYY-MM-DD")},enabled=s.ready,modifier=Modifier.fillMaxWidth())
     Actions{
@@ -501,7 +529,7 @@ private fun PlanEditor(s:Library){
             },label={Text(meal)},enabled=s.ready && slot?.optBoolean("locked")!=true)
         }
     }
-    Budget("全日上限（元，选填）",doc.s("dayBudget"),s.ready){s.update(doc.withField("dayBudget",it))}
+    Budget("全日上限（元，选填）",doc.amountText("dayBudget"),s.ready){s.update(doc.withField("dayBudget",it).apply{remove("dayBudgetCents")})}
     Caption("每餐沿用选餐条件，也可在下方设上限。无法核实的餐次不计入合计。")
     if(doc.s("sourceListId").isNotBlank())Text("清单 · "+doc.s("sourceTitle"))
     if(doc.s("placeId").isNotBlank())Text("地点 · "+doc.s("sourcePlace"))
@@ -522,7 +550,7 @@ private fun PlanEditor(s:Library){
         }
         TextButton({s.sources=J()}){Text("收起清单")}
     }
-    if(!validPlan(doc))Caption("请选至少一餐，核对名称和日期。每餐可填 1–500 元，全日 1–2000 元。")
+    if(!validPlan(doc))Caption("请选至少一餐，核对名称和日期。每餐最高 500 元，全日最高 2000 元。金额须为正，最多两位小数。")
     Actions{
         Primary("生成每日菜单",enabled=s.ready && validPlan(doc)){
             if(slots.any{!it.optBoolean("locked") && (it.s("offer").isNotBlank() || it.s("manual").isNotBlank())})
@@ -553,29 +581,39 @@ fun ListsPlans(b:Bites){
         })},confirmButton={TextButton(s::confirm,enabled=s.ready){Text("确认")}},
         dismissButton={TextButton({s.ask=""}){Text("取消")}})
     key(s.screen){
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=18.dp,vertical=8.dp),
+        val scroll=rememberScrollState()
+        LaunchedEffect(s.showResult,s.message){if(s.showResult || s.message.isNotEmpty())scroll.scrollTo(0)}
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal=18.dp,vertical=8.dp),
             verticalArrangement=Arrangement.spacedBy(10.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Text(s.noun,Modifier.weight(1f),style=MaterialTheme.typography.headlineMedium)
-                if(s.screen!="index")TextButton(s::back,enabled=s.ready){Text("返回上页")}
+                if(s.screen!="index")TextButton(s::back,enabled=s.ready || s.expired){Text("返回上页")}
+            }
+            if(s.expired){
+                Text("请朋友重新分享。已复制的副本仍可在这里查看。")
+                Secondary("换一条分享"){s.home()}
+                return@Column
             }
             if(s.message.isNotEmpty())Text(s.message,color=Ink)
             if(!b.busy && s.pending!=null){
-                Caption("提交暂未确认。可按原编号重试，或重新读取云端内容。")
+                Caption("暂时无法确认是否保存，请重试或刷新。")
                 Actions{
-                    Secondary("原编号重试"){s.pending?.invoke()}
+                    Secondary("重试保存"){s.pending?.invoke()}
                     TextButton({s.home()}){Text("重新读取")}
                 }
             }
             when(s.screen){
                 "index"->LibraryIndex(s)
                 "picker"->Picker(s)
-                "opening","loading"->if(!b.busy)Secondary("重新读取"){
-                    if(s.screen=="opening")s.openCode() else s.load(s.doc.id())
+                "opening","loading"->if(!b.busy){
+                    if(s.screen=="opening")TextButton({s.home()}){Text("换一条分享")}
+                    Secondary("重新读取"){
+                        if(s.screen=="opening")s.openCode() else s.load(s.doc.id())
+                    }
                 }
                 "edit"->{
                     Caption(s.doc.s("campus")+" · "+if(s.dirty)"未保存" else "私密原件")
-                    OutlinedTextField(s.doc.s("title"),{s.update(s.doc.withField("title",it.take(32)))},
+                    if(!s.plan || !s.showResult)OutlinedTextField(s.doc.s("title"),{s.update(s.doc.withField("title",it.take(32)))},
                         label={Text(if(s.plan)"菜单名称" else "清单名称")},modifier=Modifier.fillMaxWidth(),
                         enabled=s.ready,singleLine=true)
                     if(s.plan)PlanEditor(s) else ListEditor(s)

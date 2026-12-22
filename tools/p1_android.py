@@ -43,7 +43,90 @@ def journey(ui,db,out,key,proxy):
     with Recording(ui.serial,out,key,ui=ui) as rec:
         try:
             c.launch(ui)
-            if key=="explore":
+            if key in ("fen","low","high","manual"):
+                tap("游客访问")
+                wait("牛肉炒河粉")
+                wait("清汤抄手")
+                wait("¥9.5",False)
+                shot("first")
+                if key=="manual":
+                    tap("调整条件")
+                    tap("自定预算")
+                    field(0,"9.50")
+                    tap("清淡")
+                    tap("应用条件")
+                else:
+                    tap("一句话选餐")
+                    text={"fen":"九块五以内，清淡","low":"9.49元以内，清淡","high":"9.51元以内，清淡"}[key]
+                    field(0,text)
+                    tap("识别条件")
+                    wait("按这些条件找")
+                    shot("parsed")
+                    tap("按这些条件找")
+                if key=="low":
+                    wait("预算加 0.01 元",False)
+                    wait("9.49 元",False)
+                    shot("offer")
+                    tap("调到 9.50 元")
+                wait("9.51 元" if key=="high" else "9.50 元",False)
+                wait("清汤抄手")
+                shot("result")
+                if key=="fen":
+                    tap("为什么")
+                    wait("查看参考信息")
+                    tap("查看参考信息")
+                    shot("why")
+            elif key=="continuation":
+                token=activate()
+                from datetime import date,timedelta
+                second("me/meals",dict(requestId=str(uuid4()),base=0,data=dict(name="清汤抄手",source="手填",
+                    day=str(date(2026,12,21)-timedelta(days=1)),period="午餐",priceCents=950,category="面食")))
+                tap("游客访问")
+                tap("一句话选餐")
+                field(0,"今天想吃清淡一点，预算20元，不要昨天吃过的。")
+                tap("识别条件")
+                wait("登录并继续")
+                wait("这次不排除昨天")
+                shot("choice")
+                tap("登录并继续")
+                wait("登录食间")
+                tap("返回")
+                wait("登录并继续")
+                wait("20 元",False)
+                shot("restored")
+                tap("登录并继续")
+                wait("登录食间")
+                field(0,"studentb")
+                field(1,c.PASSWORD)
+                tap("登录")
+                wait("排除昨天已吃",False)
+                wait("20 元",False)
+                wait("清淡",False)
+                assert not any(row["text"]=="清汤抄手" for row in ui.nodes())
+                shot("resumed")
+            elif key=="intelligence":
+                from unittest.mock import patch
+                import meal_assistant as ai
+                with patch.object(ai,"engine",ai.Assistant("mock-only")),patch.object(ai,"complete",return_value=(
+                    dict(softLikes=["少油"],avoid=[],excludeYesterday=False),dict(total_tokens=111))) as model:
+                    home()
+                    tap("一句话选餐")
+                    field(0,"十五元以内，不吃花生，清淡点")
+                    tap("用 AI 辅助理解")
+                    wait("同意并发送")
+                    shot("consent")
+                    tap("取消")
+                    assert model.call_count==0
+                    tap("用 AI 辅助理解")
+                    tap("同意并发送")
+                    wait("已结合 DeepSeek",False)
+                    assert model.call_count==1
+                    shot("draft")
+                    tap("按这些条件找")
+                    wait("本餐避花生",False)
+                    wait("优先少油",False)
+                    shot("applied")
+            elif key=="explore":
                 tap("游客访问")
                 wait("换口味")
                 shot("home")
@@ -109,6 +192,7 @@ def journey(ui,db,out,key,proxy):
                 shot("panel")
                 tap("试试新口味")
                 wait("尝鲜中")
+                wait("鱼片粥")
                 shot("fresh")
                 tap("发现")
                 tap("周边商家")
@@ -201,7 +285,9 @@ def journey(ui,db,out,key,proxy):
                 tap("新建每日菜单")
                 initial_swipes=ui.actions.get("swipe",0)
                 tap("生成每日菜单")
-                c.find(ui,"已生成草稿",False)
+                wait("已生成草稿",False)
+                wait("已安排 ",False)
+                wait("已安排部分合计",False)
                 shot("draft")
                 tap("保存每日菜单")
                 c.find(ui,"私密原件",False)
@@ -210,7 +296,7 @@ def journey(ui,db,out,key,proxy):
                 c.find(ui,"已按当前价格",False)
                 shot("checked")
                 assert ui.actions.get("swipe",0)-initial_swipes<=4,"plan editing requires excessive scrolling"
-            elif key=="rooms":
+            elif key in ("rooms","revisit"):
                 home()
                 tap("我的")
                 tap("一起吃")
@@ -233,6 +319,23 @@ def journey(ui,db,out,key,proxy):
                 tap("刷新房间")
                 wait("全员已确认")
                 shot("agreed")
+                if key=="revisit":
+                    ui.back()
+                    time.sleep(.55)
+                    tap("选餐")
+                    tap("调整条件")
+                    tap("自定预算")
+                    field(0,"9.49")
+                    tap("应用条件")
+                    wait("9.49 元",False)
+                    tap("我的")
+                    tap("一起吃")
+                    wait("按新条件核对地点")
+                    assert not any(row["text"].startswith(("我选","确认这个地点","全员已确认","提议去这里")) for row in ui.nodes())
+                    shot("changed")
+                    tap("按新条件核对地点")
+                    wait("这餐暂无合规菜",False)
+                    shot("new")
             elif key=="cross":
                 import subprocess,threading
                 home()
@@ -261,7 +364,7 @@ def journey(ui,db,out,key,proxy):
                     thread=threading.Thread(target=service.serve_forever,daemon=True)
                     thread.start()
                     try:
-                        subprocess.run(["node",ROOT/"tools/p1_web.mjs",out.parent/"console",out/"screens",str(before+1)],
+                        subprocess.run(["node",ROOT/"tools/p1_web.mjs",ROOT/"console",out/"screens",str(before+1)],
                                        input=c.PASSWORD.encode(),check=True,timeout=90)
                     finally:
                         service.shutdown()
@@ -328,16 +431,20 @@ def main():
             assert ui.avd==owner
             for key in args.keys:
                 print("START",key,flush=True)
-                with c.sandbox([serial],catalog="demo" if key=="demo" else "fixed") as (db,url,proxy,clock):
+                with c.sandbox([serial],catalog="demo" if key in {"demo","fen","manual","low","high","continuation"} else "fixed") as (db,url,proxy,clock):
                     try:
-                        journey(ui,db,out,key,proxy)
+                        if key=="share":
+                            import audit_share
+                            audit_share.journey(ui,out)
+                        else:
+                            journey(ui,db,out,key,proxy)
                         status="PASS"
                     except Exception:
                         traceback.print_exc()
                         status="FAIL"
                     lab.adb(serial,"shell","am","force-stop",c.PACKAGE)
                     errors=[r.get("status") for r in c.requests if r.get("status")!=200]
-                    if errors!=([503] if key=="retry" else []):
+                    if errors!=([503] if key=="retry" else [410] if key=="share" else []):
                         status="FAIL"
                     summary["cases"][key]=dict(status=status,calls=len(c.requests),
                         errors=[r.get("status") for r in c.requests if r.get("status")!=200])

@@ -107,7 +107,7 @@ fun FirstProfile(cfg:J, busy:Boolean, error:String, verify:(()->Unit)?, submit:(
                 likes.isEmpty() && avoids.isEmpty() && spice.isBlank() && !strict) {
                 confirmSkip=true
             } else submit(obj("onboardingState" to "completed","campus" to campus,"place" to place,
-                "budget" to amount.toIntOrNull(),"likes" to likes,"avoids" to avoids,
+                (if(amount.contains("."))"budgetCents" else "budget") to (if(amount.contains("."))parseFen(amount) else amount.toIntOrNull()),"likes" to likes,"avoids" to avoids,
                 "spice" to spice,"strictNoSpice" to strict))
         }
     }

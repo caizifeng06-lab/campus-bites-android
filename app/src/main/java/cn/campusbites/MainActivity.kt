@@ -51,7 +51,7 @@ class MainActivity : ComponentActivity(){
                         key(state.epoch){
                             when(state.gate){
                                 Gate.Welcome->Welcome({state.auth()},{state.auth(true)},state::guest,state.signout)
-                                Gate.Login,Gate.Register->AuthPage(state.gate==Gate.Register,state.pending?.route?.title.orEmpty(),
+                                Gate.Login,Gate.Register->AuthPage(state.gate==Gate.Register,if(state.spokenReturn!=null)"本餐选餐" else state.pending?.route?.title.orEmpty(),
                                     state.busy,state.error,state::cancel,{state.auth(state.gate!=Gate.Register)},state::submit)
                                 Gate.App->CompositionLocalProvider(LocalServerTime provides state.cfg.optLong("server_time"),
                                     LocalSnapshotStart provides state.clockStartMillis){AppRoot(state)}
@@ -98,7 +98,7 @@ fun AppRoot(b:Bites){
     if(b.failed){
         Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
             Column(Modifier.padding(24.dp).verticalScroll(remember{ScrollState(0)}),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                if(b.busy){CircularProgressIndicator();Text("正在获取云端菜单…")} else{
+                if(b.busy){CircularProgressIndicator();Text("正在获取菜单…")} else{
                     Text(b.error,color=Ink)
                     Primary("重试"){b.refresh()}
                     Secondary("返回入口"){b.logout()}
@@ -141,6 +141,9 @@ fun AppRoot(b:Bites){
                             if(b.uncertain!=null)"未确认保存结果，请核对后再操作" else b.message
                         },Modifier.semantics{liveRegion=LiveRegionMode.Polite},
                             style=MaterialTheme.typography.bodySmall)
+                    }
+                    if(b.message=="已收藏" && b.error.isBlank())b.savedFavorite?.let{dish->
+                        TextButton({b.message="";b.savedFavorite=null;b.go(Route.Lists,dish)},enabled=!b.busy){Text("加入清单")}
                     }
                     val retry=b.uncertain
                     if(retry!=null)Secondary("核对并重试",enabled=!b.busy){b.write(retry)}
