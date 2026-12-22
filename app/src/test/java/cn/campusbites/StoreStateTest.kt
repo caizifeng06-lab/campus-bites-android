@@ -40,6 +40,37 @@ class StoreStateTest {
         return b
     }
 
+    private fun search(b:Bites) {
+        ui.runOnIdle { b.discovery.term="九窗标准滑蛋" }
+        ui.waitForIdle()
+        // DirectoryPanel debounces typing before replacing the list.
+        ui.mainClock.advanceTimeBy(400)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(400, java.util.concurrent.TimeUnit.MILLISECONDS)
+        ui.waitForIdle()
+    }
+
+    @Test fun referenceMenuSeparatesShopTotalFromHitsAndHasNoMinimum() {
+        val b=launch(card().put("matched",0).put("available",0).put("hitCount",3)
+            .put("minPriceCents",J.NULL).put("maxPriceCents",J.NULL))
+        search(b)
+        ui.onNodeWithText("全店 参考菜单 · 共 7 道").assertIsDisplayed()
+        ui.onNodeWithText("本次找到 3 道").assertIsDisplayed()
+        ui.onNodeWithText("¥",substring=true).assertDoesNotExist()
+    }
+
+    @Test fun searchSeparatesAllShopMinimumFromQueryHitCount() {
+        val b=launch(card().put("matchedMinPriceCents",1350).put("hitCount",1))
+        search(b)
+        ui.onNodeWithText("全店 4 道符合 · ¥13.50 起").assertIsDisplayed()
+        ui.onNodeWithText("本次找到 1 道").assertIsDisplayed()
+        ui.onNodeWithText("4 道符合 · ¥13.50 起").assertDoesNotExist()
+        ui.runOnIdle { b.discovery.term="" }
+        ui.waitForIdle()
+        ui.onNodeWithText("本次找到 1 道").assertDoesNotExist()
+        ui.onNodeWithText("4 道符合 · ¥13.50 起").assertIsDisplayed()
+    }
+
     @Test fun branchReviewTapDoesNotEnterShopAndMatchedPriceUsesItsOwnScope() {
         val b=launch(card().put("matchedMinPriceCents",1350)
             .put("ratingSummary",obj("count" to 6,"average" to 4.3)))

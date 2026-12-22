@@ -460,7 +460,8 @@ private fun priceRange(place:J):String{
 }
 
 @Composable
-private fun StoreSummary(b:Bites,place:J){
+private fun StoreSummary(b:Bites,place:J,searching:Boolean){
+    val scope=if(searching)"全店 " else ""
     val total=place.i("total")
     val available=place.i("available")
     val matched=place.i("matched")
@@ -469,13 +470,13 @@ private fun StoreSummary(b:Bites,place:J){
     val hasPrice=!place.isNull("matchedMinPriceCents")
     FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
         RatingEntry(b,place.optJSONObject("ratingSummary"),place.s("placeId"),place=true,compact=true)
-        if(hasPrice)Text("$matched 道符合 · ¥"+yuan(place.i("matchedMinPriceCents"))+" 起",
+        if(hasPrice)Text("$scope$matched 道符合 · ¥"+yuan(place.i("matchedMinPriceCents"))+" 起",
             Modifier.align(Alignment.CenterVertically),color=Ink,style=MaterialTheme.typography.titleSmall)
-        else if(available==0)Text("参考菜单 · 共 $total 道",Modifier.align(Alignment.CenterVertically),
+        else if(available==0)Text("${scope}参考菜单 · 共 $total 道",Modifier.align(Alignment.CenterVertically),
             color=Muted,style=MaterialTheme.typography.bodySmall)
     }
     if(!hasPrice && available>0)FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-        Caption("本餐已核实 $available 道 · 符合条件 $matched 道")
+        Caption("${scope}本餐已核实 $available 道 · 符合条件 $matched 道")
         priceRange(place).takeIf{it.isNotBlank()}?.let{Text(it,color=Ink,style=MaterialTheme.typography.titleSmall)}
     }
     Caption("$campus · $location")
@@ -543,12 +544,14 @@ private fun StoreCard(b:Bites,place:J,filter:DirectoryFilter,compact:Boolean){
             }
         }
         Column(Modifier.padding(start=12.dp,end=12.dp,bottom=10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
-            StoreSummary(b,place)
+            StoreSummary(b,place,searching)
             if(searching){
                 val hits=place.rows("hits")
+                val count=place.opt("hitCount") as? Int
+                if(count!=null && count>=hits.size && count>0)Caption("本次找到 $count 道")
                 hits.forEach{HorizontalDivider();DirectoryDish(b,it,compact)}
                 val more=place.i("hitCount")-hits.size
-                if(more>0)Secondary("再看 $more 道符合筛选的菜",enabled=!b.busy){focus.clearFocus();d.enter(id,true)}
+                if(more>0)Secondary("再看 $more 道搜索结果",enabled=!b.busy){focus.clearFocus();d.enter(id,true)}
             }
         }
     }
