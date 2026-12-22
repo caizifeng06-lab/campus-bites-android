@@ -1,6 +1,6 @@
 """Launch a disposable only-on-this-computer review environment. Never install onto existing AVDs."""
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 import os
 from pathlib import Path
 import shutil
@@ -10,7 +10,7 @@ import tempfile
 from zipfile import ZipFile
 
 from verify import environment,ROOT,EV,gate,guard,Blocked,read,save,source
-from lab import PRIMARY,devices,adb,create_tls
+from lab import PRIMARY,devices,adb,create_tls,_private_home,device
 from client_lab import APK,CERT,PACKAGE,sandbox,requests
 from demo_catalog import MODES,NOON_SCOPE,coverage
 from device_record import Recording
@@ -119,6 +119,16 @@ def smoke(serial,db,catalog,out,candidate):
     print('Entry smoke complete. Inspect the original PNGs and video before judging the UI.')
 
 
+@contextmanager
+def ai_device():
+    """Keep the student's non-AI demo and its session on 5582 untouched."""
+    sdk=Path(os.environ["ANDROID_HOME"])
+    logfile=ROOT/"build/lab/assistant-avd.log"
+    logfile.parent.mkdir(parents=True,exist_ok=True)
+    with _private_home(sdk.parent) as home, logfile.open("wb") as log, \
+            device(sdk,home,5584,log,visible=True,screen=PRIMARY) as serial:
+        yield [serial]
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     choice=parser.add_mutually_exclusive_group()
@@ -169,8 +179,8 @@ def main():
         from assistant_key import load_key
         import meal_assistant
         meal_assistant.engine=meal_assistant.Assistant(load_key())
-    with devices(ROOT/'build/lab/demo-avd.log',1,visible=not args.smoke,screen=PRIMARY) as ids, \
-            sandbox(ids,catalog=args.catalog) as (db,_,_,_):
+    target=ai_device() if args.deepseek else devices(ROOT/'build/lab/demo-avd.log',1,visible=not args.smoke,screen=PRIMARY)
+    with target as ids,sandbox(ids,catalog=args.catalog) as (db,_,_,_):
         serial=ids[0]
         if 'Success' not in adb(serial,'install',str(candidate)):
             raise RuntimeError('install failed')
@@ -178,6 +188,9 @@ def main():
             smoke(serial,db,args.catalog,out,candidate)
             return
         launch(serial)
+        if args.deepseek:
+            print("登录或注册临时账号，打开选餐 → 一句话选餐 → 让 AI 直接选餐。")
+            print("仅在确认后发送。每次最多两次模型请求，本次服务合计上限 30 次。")
         print('Visit as guest or register a disposable account inside the app.')
         input('Press Enter to close this emulator and discard the temporary database. ')
 

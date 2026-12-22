@@ -15,7 +15,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 
 
-internal data class SpokenReturn(val input:String,val answer:SpokenIntent,val draft:MealScope,val dismissed:Set<Int>)
+// A null answer resumes typing after an AI sign-in, never a reviewed or submitted meal.
+internal data class SpokenReturn(val input:String,val answer:SpokenIntent?,val draft:MealScope,val dismissed:Set<Int>)
 
 private fun Bites.vocabulary():SpokenLexicon {
     val sites=cfg.strings("campuses").toSet()
@@ -70,7 +71,8 @@ fun SpokenDialog(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit) {
 }
 
 @Composable
-internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,apply:(MealScope)->Unit) {
+internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,
+                          suggest:suspend (J)->J?={b.background("/v2/ai/meal",it)},apply:(MealScope)->Unit) {
     key(b.epoch,b.f,b.cfg,b.me) {
         val lex=remember { b.vocabulary() }
         val original=b.f
@@ -93,10 +95,11 @@ internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,app
         var submitted by remember { mutableStateOf(false) }
         val review=result
         val ai=b.cfg.o("mealAssistant")
-        val canAssist=b.member && ai.i("version")==1 && ai.optBoolean("text") && ai.s("provider")=="DeepSeek"
+        val canAssist=ai.i("version")==1 && ai.optBoolean("text") && ai.s("provider")=="DeepSeek"
         var consenting by remember{mutableStateOf(false)}
         var consulting by remember{mutableStateOf(false)}
         var assistance by remember{mutableStateOf("")}
+        var confirmTaste by remember{mutableStateOf<String?>(null)}
         val coroutine=rememberCoroutineScope()
         val busy=b.busy || consulting
         fun interpret(remote:J?=null){
@@ -104,26 +107,37 @@ internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,app
             val local=SpokenRules.checked(input,lex)
             invalid=local==null
             if(local==null)return
-            val merged=remote?.let{mergeAi(local,it,lex)}
-            assistance=if(remote==null)"" else if(merged==null)"建议不确定，请按原话核对。" else "已结合 DeepSeek 建议，请核对后再应用。"
-            val answer=merged?:local
+            val merged=remote?.let{mergeAi(local,it,lex,input)}?.takeUnless {
+                (fixedStrict || original.strict) && "香辣" in it.softLikes ||
+                    it.strict && "香辣" in original.softLikes
+            }
+            val proposed=tasteConfirmation(input,local,merged)
+            confirmTaste=proposed
+            val answer=if(proposed!=null && merged!=null)merged.copy(softLikes=merged.softLikes-proposed)
+                else merged?:local
+            assistance=when {
+                remote==null || (proposed!=null && answer==local) -> ""
+                proposed!=null -> assistantSummary(local,answer)
+                else -> assistantSummary(local,merged)
+            }
             draft=spokenScope(original,answer)
             amount=draft.limitCents?.let(::yuan).orEmpty()
             dismissed=emptySet()
             submitted=false
             result=answer
         }
-        if(consenting) MealConsent(input,{consenting=false}){
+        if(consenting && canAssist && b.member) MealConsent(input,{consenting=false}){
+                if(!consenting || consulting || b.busy || privateMealInput(input))return@MealConsent
                 consenting=false
                 val payload=obj("text" to input,"consent" to true,"version" to 1,"requestId" to UUID.randomUUID().toString())
                 consulting=true
                 coroutine.launch {
                     try{
-                        val reply=b.background("/v2/ai/meal",payload)?:return@launch
+                        val reply=suggest(payload)?:return@launch
                         require(reply.i("version")==1)
                         interpret(reply.getJSONObject("draft"))
                     }catch(e:CancellationException){throw e}
-                    catch(_:Exception){interpret();assistance="没能获取建议，已按本机识别结果填入，请核对。"}
+                    catch(e:Exception){interpret();assistance=assistantFailure(e)}
                     finally{consulting=false}
                 }
         }
@@ -136,7 +150,7 @@ internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,app
         LaunchedEffect(resume,b.member,b.busy) {
             if(resume!=null && !b.busy && b.spokenReturn===resume){
                 b.spokenReturn=null
-                if(b.member && ready && !dayChanged && draft.day==original.day){
+                if(resume.answer!=null && b.member && ready && !dayChanged && draft.day==original.day){
                     submitted=true
                     apply(draft.copy(seen=emptySet(),skipped=emptyList(),previous="",action="rank"))
                 }
@@ -157,7 +171,14 @@ internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,app
                         placeholder={Text("例如：十五以内，清淡点，不要香菜")},
                         isError=input.length>SpokenRules.LIMIT,
                         supportingText={Text(if(input.length>SpokenRules.LIMIT)"请缩短到 200 字以内" else "默认在本机识别。")})
-                    Text("还可以说“不吃昨天吃过的”或“换口味”。确认后只调整这一餐。",color=Muted,
+                    if(canAssist && ai.i("toolsVersion")==1){
+                        if(input.isBlank())ProfileAction("试试：十五元以内，清淡点，帮我比较两道菜",!busy){
+                            input="十五元以内，清淡点，帮我比较两道菜"
+                            invalid=false
+                        }
+                        else Text("AI 可以直接查菜单、比价格，或帮你准备收藏和记餐。",color=Muted,
+                                style=MaterialTheme.typography.bodySmall)
+                    }else Text("还可以说“不吃昨天吃过的”或“换口味”。确认后只调整这一餐。",color=Muted,
                         style=MaterialTheme.typography.bodySmall)
                     if(invalid)SpokenNotice("暂时无法识别。原条件没有变化，请重写或改用手选。")
                     Primary("识别条件",Modifier.fillMaxWidth(),!busy && input.isNotBlank() && input.length<=SpokenRules.LIMIT){
@@ -165,8 +186,18 @@ internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,app
                     }
                     if(canAssist){
                         val blocked=privateMealInput(input)
-                        Secondary(if(consulting)"正在理解…" else "用 AI 辅助理解",Modifier.fillMaxWidth(),
-                            !busy && !blocked && input.isNotBlank() && input.length<=SpokenRules.LIMIT){consenting=true}
+                        if(ai.i("toolsVersion")==1)AiToolPanel(b,input,busy,close,b.member && !blocked)
+                        if(!b.member) {
+                            Secondary(if(ai.i("toolsVersion")==1)"登录后让 AI 选餐" else "登录后用 AI 辅助理解",Modifier.fillMaxWidth(),
+                                !busy && !blocked && input.length<=SpokenRules.LIMIT) {
+                                focus.clearFocus()
+                                b.signInForMeal(SpokenReturn(input,null,original,emptySet()))
+                            }
+                        } else Secondary(if(consulting)"正在理解…" else "用 AI 辅助理解",Modifier.fillMaxWidth(),
+                            !busy && !blocked && input.isNotBlank() && input.length<=SpokenRules.LIMIT){
+                            focus.clearFocus()
+                            consenting=true
+                        }
                         if(blocked)SpokenNotice("请先去掉个人信息，或直接使用本机识别。")
                     }
                 } else {
@@ -187,6 +218,18 @@ internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,app
                     for(i in pending) {
                         val q=notes[i]
                         val fragment=input.substring(q.span.start,q.span.end)
+                        val proposed=confirmTaste
+                        if(proposed!=null) {
+                            Text("DeepSeek 把「$fragment」理解为偏好$proposed。符合你的意思吗？")
+                            fun choose(accept:Boolean) {
+                                if(accept)draft=draft.copy(softLikes=draft.softLikes+proposed)
+                                confirmTaste=null
+                                result=review.copy(unresolved=emptyList())
+                            }
+                            ProfileAction("确认优先"+proposed,!busy){choose(true)}
+                            ProfileAction("不用这项建议",!busy){choose(false)}
+                            continue
+                        }
                         val group=Regex("([两二三四五六七八九0-9]+个?人|一共|总价)").containsMatchIn(input)
                         SpokenNotice("「"+fragment+"」"+if(group)"这是总价还是人均？请改写为每个人的预算。" else q.reason)
                         if(!group){
@@ -301,7 +344,8 @@ private fun SpokenNotice(message:String){
 private fun MealConsent(sentence:String,cancel:()->Unit,send:()->Unit){
     AlertDialog(onDismissRequest=cancel,
         title={Text("让 DeepSeek 帮你理解这句话？")},
-        text={Text("仅发送以下本餐要求，用于提取口味建议。不会附带账号、订单或历史。请先去掉姓名和联系方式。\n\n"+sentence)},
+        text={Text("仅发送以下本餐要求，可能产生 API 费用。请去掉姓名和联系方式。不会附带账号、订单或历史。AI 只补充选餐条件，预算和忌口由你确认。\n\n"+sentence,
+            Modifier.verticalScroll(rememberScrollState()))},
         confirmButton={TextButton(send){Text("同意并发送")}},
         dismissButton={TextButton(cancel){Text("取消")}})
 }

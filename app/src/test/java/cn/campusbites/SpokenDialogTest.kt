@@ -28,7 +28,7 @@ class SpokenDialogTest {
     private var manual=false
     private val initial=MealScope("粤海","2026-12-21","午餐",budget=19,exclude=setOf("牛肉"),
         skipped=listOf("skipped"),seen=setOf("seen"),previous="skipped",action="replace")
-    private fun start(records:Int=1,unknown:Int=0,guest:Boolean=false,scale:Float=1f) {
+    private fun start(records:Int=1,unknown:Int=0,guest:Boolean=false,scale:Float=1f,aiReply:J?=null) {
         b.f=initial
         b.cfg=obj("campuses" to listOf("粤海","丽湖"),"periods" to listOf("午餐","晚餐"),
             "tags" to listOf("清淡","少油","香辣","不辣"),"allergens" to listOf("牛肉","花生","香菜"),
@@ -36,10 +36,11 @@ class SpokenDialogTest {
             "synonyms" to obj("芫荽" to "香菜"),"placesByCampus" to obj("粤海" to listOf("一食堂")))
         b.rank=obj("yesterdayRecords" to records,"effective" to obj("unknownYesterdayPlaces" to unknown))
         if(!guest)b.me=obj("uid" to "student","profile" to obj("avoids" to listOf("花生")))
+        if(aiReply!=null)b.cfg.put("mealAssistant",obj("provider" to "DeepSeek","text" to true,"version" to 1))
         ui.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,scale)){
                 MealTheme { Box(Modifier.requiredSize(320.dp,540.dp)) {
-                    SpokenEditor(b,{closed=true},{manual=true}){sent+=it;b.busy=true}
+                    SpokenEditor(b,{closed=true},{manual=true},suggest={aiReply}){sent+=it;b.busy=true}
                 } }
             }
         }
@@ -50,6 +51,60 @@ class SpokenDialogTest {
         tap("识别条件")
     }
     private fun submit()=ui.onNodeWithText("按这些条件找")
+    private fun askForOil(text:String) {
+        start(aiReply=obj("version" to 1,"draft" to obj("softLikes" to listOf("少油"),
+            "avoid" to emptyList<String>(),"excludeYesterday" to false)))
+        ui.onNode(hasSetTextAction()).performTextReplacement(text)
+        tap("用 AI 辅助理解")
+        ui.onNodeWithText("同意并发送").assertIsDisplayed().performClick()
+        ui.waitForIdle()
+    }
+    @Test fun oilParaphraseNeedsOneExplicitChoiceWithoutConflictingWarning(){
+        askForOil("十五元以内，清淡点，不吃花生，别太油腻")
+        submit().assertIsNotEnabled()
+        ui.onNodeWithText("这部分还不能确定",substring=true).assertDoesNotExist()
+        tap("确认优先少油")
+        submit().assertIsEnabled()
+        assertTrue(sent.isEmpty())
+        tap("按这些条件找")
+        ui.waitForIdle()
+        val choice=sent.single()
+        assertEquals(1500,choice.limitCents)
+        assertTrue(choice.light && "少油" in choice.softLikes && "花生" in choice.exclude)
+    }
+    @Test fun declineOilSuggestionDoesNotKeepAnUnwantedTag(){
+        askForOil("九块五以内，别太油腻")
+        tap("不用这项建议")
+        tap("按这些条件找")
+        ui.waitForIdle()
+        assertEquals(950,sent.single().limitCents)
+        assertFalse("少油" in sent.single().softLikes)
+    }
+    @Test fun addedOilTagDoesNotResolveUnknownAllergy(){
+        askForOil("九块五以内，对腰果过敏")
+        ui.onNodeWithText("确认优先少油").assertDoesNotExist()
+        submit().assertIsNotEnabled()
+    }
+    @Test fun guestCanDiscoverAiAndReturnToOriginalTextWithoutSending(){
+        b.gate=Gate.App
+        start(guest=true)
+        val text="九块五以内，不吃花生"
+        ui.runOnIdle { b.cfg=J(b.cfg.toString()).put("mealAssistant",obj("provider" to "DeepSeek","text" to true,"version" to 1)) }
+        ui.onNode(hasSetTextAction()).performTextReplacement(text)
+        ui.onNodeWithText("用 AI 辅助理解").assertDoesNotExist()
+        tap("登录后用 AI 辅助理解")
+        ui.runOnIdle {
+            assertEquals(Gate.Login,b.gate)
+            assertEquals(text,b.spokenReturn?.input)
+            b.me=obj("uid" to "student")
+            b.gate=Gate.App
+        }
+        ui.onNode(hasSetTextAction()).assertTextContains(text)
+        ui.onNodeWithText("用 AI 辅助理解").assertIsEnabled()
+        ui.onNodeWithText("同意并发送").assertDoesNotExist()
+        submit().assertDoesNotExist()
+        assertTrue(sent.isEmpty())
+    }
     @Test fun modelConsentCanBeDismissedAndReopenedWithoutLosingInput(){
         start()
         ui.runOnIdle { b.cfg=J(b.cfg.toString()).put("mealAssistant",obj("provider" to "DeepSeek","text" to true,"version" to 1)) }

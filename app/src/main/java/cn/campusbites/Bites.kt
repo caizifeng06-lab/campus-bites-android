@@ -413,7 +413,7 @@ class Bites:ViewModel(){
             }
         }
     }
-    fun change(want:MealScope,trial:Boolean=false,keepDraft:Boolean=false){
+    fun change(want:MealScope,trial:Boolean=false,keepDraft:Boolean=false,afterChange:(()->Unit)?=null){
         val prior=if(trial)f else null
         val key=session
         val showMenu=tab==1
@@ -425,6 +425,7 @@ class Bites:ViewModel(){
             accept(p)
             priorTrial=prior?.takeIf{it.campus==f.campus && it.period==f.period && it.day==f.day}
             stack=stack.take(1)
+            afterChange?.invoke()
         }
     }
     fun retryClock(){autoPeriod=true;refresh()}
