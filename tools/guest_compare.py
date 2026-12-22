@@ -76,7 +76,9 @@ def public(rows):
     for row in rows:
         path,method=row['path'],row['method']
         assert row['auth'] is False and row['status']==200
-        assert path in allowed.get(method,()) or (method=='GET' and
+        preview=(row.get('exactPreview') is True and method=='GET' and
+                 path in {'/v2/reviews/offer/'+i for i in IDS})
+        assert preview or path in allowed.get(method,()) or (method=='GET' and
             re.fullmatch(r'/v2/media/[-_A-Za-z0-9]{1,128}/[1-9][0-9]*/[0-9a-f]{64}',path))
     paths=[r['path'] for r in rows if r['path'] in (SELECT,INSPECT,PAIR)]
     assert paths.count(PAIR)==1 and paths[:1]==[SELECT] and paths[-3:]==[PAIR,INSPECT,SELECT]
@@ -140,21 +142,22 @@ def exercise(ui,db,watch,out,result):
     with Recording(ui.serial,out,'guest-compare',ui=ui) as rec:
         result['stage']='browse'
         findtap(ui,'游客访问')
-        ui.wait('本餐条件',20,True)
+        ui.wait('午餐吃什么？',20,True)
         find(ui,'换一道')
         primary_card(ui.nodes(),1,PRIMARY)
         rec.shot('home')
         findtap(ui,'发现')
         assert open_tomato(ui)==COLUMNS[0][0]
-        find(ui,COLUMNS[0][1])
+        for label in COLUMNS[0][1].split(' · '):
+            find(ui,label)
         rec.shot('left')
         findtap(ui,'加入对比')
         ui.wait('周边商家',20,True)
         ui.field(0,'宫保鸡丁')
         ui.wait(COLUMNS[1][0],15,True)
         findtap(ui,COLUMNS[1][0])
-        ui.wait('详情',20,True)
-        for label in COLUMNS[1]:
+        ui.wait('菜品详情',20,True)
+        for label in (COLUMNS[1][0],*COLUMNS[1][1].split(' · '),COLUMNS[1][2]):
             find(ui,label)
         rec.shot('right')
         result['stage']='compare'
@@ -191,13 +194,13 @@ def exercise(ui,db,watch,out,result):
             find(ui,label)
         at=len(requests)
         findtap(ui,'取消选定')
-        ui.wait('本餐条件',15,True)
+        ui.wait('午餐吃什么？',15,True)
         find(ui,'换一道')
         primary_card(ui.nodes(),1,PRIMARY)
         assert all(n['text'] not in ('取消选定','本餐已选',QUICK) for n in ui.nodes())
         assert len(requests)==at and snapshot(db)==before
-        stable_shot(ui,rec,'cancelled',COLUMNS[0][0],'本餐条件')
-        gated(ui,rec,'我的','我的','本餐条件','personal')
+        stable_shot(ui,rec,'cancelled',COLUMNS[0][0],'午餐吃什么？')
+        gated(ui,rec,'我的','我的','午餐吃什么？','personal')
         find(ui,'换一道')
         primary_card(ui.nodes(),1,PRIMARY)
         public(requests)

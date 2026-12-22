@@ -88,7 +88,7 @@ def verify_view(rows,live,ref,is_history,visible):
         assert all(tag in labels for tag in ('推荐历史','当时选定','当时备选','同款参考'))
         assert desc.count(ref)==1 and desc.count('暂无可用图片')==int(not visible)
     else:
-        assert '详情' in labels and WEST+' · 01 铁板' in labels
+        assert '菜品详情' in labels and WEST.replace('·演示','（演示）')+' · 01 铁板' in labels
         assert labels.count('饭类 · 暂无可用图片')==int(not visible)
     if visible:
         assert '本店实拍' in labels and desc.count(live)==1
@@ -184,7 +184,7 @@ def observe_expiry(a,b,detail_rec,history_rec,clock,proxy,photo,peer,report):
         hold.release.set()
         for ui in (a,b):
             settled(ui)
-        a.wait('详情',12,True)
+        a.wait('菜品详情',12,True)
         b.wait(ref,12,True)
         # Detail can be reopened after the root timer was armed. In that case
         # only history has a menu-wide alarm. Neither view received new data.

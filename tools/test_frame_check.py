@@ -49,7 +49,7 @@ class RenderingChecks(unittest.TestCase):
 
     def test_registration_waits_for_home_not_the_previous_profile(self):
         import entry_ui
-        labels=['本餐条件','选餐','我的']
+        labels=['午餐吃什么？','选餐','我的']
         boxes=['[12,8][106,35]','[14,60][43,95]','[65,60][105,95]']
         with TemporaryDirectory() as folder, patch('frame_check.time.sleep'):
             ui=Mock(out=Path(folder))

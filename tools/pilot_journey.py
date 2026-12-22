@@ -403,7 +403,7 @@ def discover(ui,out,trace):
             ui.field(0,name[:-1])
             find(ui,name)
             tap(ui,name)
-            see(ui,'详情',name,LOCATION,'午餐 12:00 核实 · 2026-12-21','价格与供应有效至 12-21 15:00')
+            see(ui,'菜品详情',name,LOCATION,'午餐 12:00 核实 · 2026-12-21','价格与供应有效至 12-21 15:00')
             if name==SECOND:
                 ref = next(row for p in trace.results for row in p['items'] if row['name']==SECOND)
                 find(ui,credit(ref))

@@ -49,7 +49,18 @@ def _wait_call(start, path, status, method="POST"):
 def _welcome(ui):
     for label in ("登录","注册","游客访问"):
         ui.wait(label, exact=True)
-    assert _visible(ui).isdisjoint({"选餐","发现","记录","我的","本餐条件"})
+    assert _visible(ui).isdisjoint({"选餐","发现","记录","我的","午餐吃什么？"})
+
+
+def _check_welcome_reads(rows):
+    """Only the public campus preview can run before the user chooses an identity."""
+    for row in rows:
+        assert not row["auth"], "Unexpected credentials on the welcome screen"
+        method, path = row["method"], row["path"]
+        assert ((method, path) in {("GET", "/v2/bootstrap"), ("POST", "/v2/selection")} or
+                (method == "GET" and re.fullmatch(
+                    r"/v2/media/[-_A-Za-z0-9]{1,128}/[1-9][0-9]*/[0-9a-f]{64}", path))), (
+            "Unexpected request before choosing an identity")
 
 
 def _submit(ui, user, register=False, password=PASSWORD):
@@ -78,18 +89,25 @@ def _restart(ui):
 
 def registered_home(ui):
     # Accessibility can report the new home while the previous profile is still on screen.
-    return rendered_shot(ui,"entry-registered",("本餐条件","选餐","我的"))
+    return rendered_shot(ui,"entry-registered",("午餐吃什么？","选餐","我的"))
 
 
 def entry(ui, db, apk, old):
     start = len(requests)
     launch(ui)
     _welcome(ui)
+    # On the isolated fixture, the campus selector appears only after the anonymous
+    # snapshot succeeds. Wait for it so camera and taps see the final layout.
+    ui.wait("校区", timeout=15)
+    assert any(r["path"] == "/v2/selection" and r["status"] == 200 for r in requests[start:])
     welcome = ui.shot("entry-welcome").name
-    assert not requests[start:], "Cold start must wait for an explicit identity"
+    _check_welcome_reads(requests[start:])
     ui.tap("登录", exact=True)
     ui.wait("登录食间")
     ui.shot("entry-login")
+    _check_welcome_reads(requests[start:])
+    welcome_reads = len(requests) - start
+    start = len(requests)
     ui.tap("登录", exact=True)
     ui.wait("请输入账号")
     ui.tap("显示密码")
@@ -118,7 +136,7 @@ def entry(ui, db, apk, old):
     ui.wait("先认识一下你的口味", timeout=20)
     rendered_shot(ui,"entry-first-profile",("先认识一下你的口味","平时在哪吃"))
     ui.tap("跳过",exact=True)
-    ui.wait("本餐条件", timeout=20)
+    ui.wait("午餐吃什么？", timeout=20)
     registered_status = _wait_call(fresh, "/v1/register", 200)["status"]
     with closing(server.connect(db)) as conn:
         role = conn.execute("SELECT role FROM users WHERE name=?", (user,)).fetchone()[0]
@@ -145,7 +163,8 @@ def entry(ui, db, apk, old):
     _restart(ui)
     assert "studenta" not in _visible(ui)
     ui.shot("entry-restart")
-    return dict(welcome=welcome, entries=["登录","注册","游客访问"], invalidInputRequests=0,
+    return dict(welcome=welcome, entries=["登录","注册","游客访问"], anonymousPreviewReads=welcome_reads,
+                invalidInputRequests=0,
                 wrongPassword=bad_status, duplicate=duplicate_status,
                 registeredRole=role, success=registered_status, logout="回到三入口",
                 resume="短暂切后台无需重登", restart="结束进程后不展示上一人的页面")
@@ -166,7 +185,7 @@ def _wait_dish(ui, previous=None):
 def _guard(ui, title, start, cancel_to=None):
     ui.wait("登录食间")
     ui.wait("登录后继续"+title, exact=True)
-    assert _visible(ui).isdisjoint({"studenta", "studentb", "退出登录", "本餐条件"})
+    assert _visible(ui).isdisjoint({"studenta", "studentb", "退出登录", "午餐吃什么？"})
     time.sleep(.16)
     assert len(requests) == start, "Request during guest guard: "+title
     if cancel_to:
@@ -176,7 +195,7 @@ def _guard(ui, title, start, cancel_to=None):
 
 def _guest_home(ui):
     ui.tap("游客访问", exact=True)
-    ui.wait("本餐条件", timeout=20)
+    ui.wait("午餐吃什么？", timeout=20)
     return _wait_dish(ui)
 
 
@@ -188,7 +207,7 @@ def _links(ui):
             target = "campusbites://open/"+link+suffix
             adb(ui.serial, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
                 "-d", target, "-p", PACKAGE)
-            _guard(ui, title, start, cancel_to="本餐条件")
+            _guard(ui, title, start, cancel_to="午餐吃什么？")
             checked.append(dict(target=target, title=title, requestsBeforeLogin=0))
     return checked
 
@@ -200,7 +219,7 @@ def open_tomato(ui):
     name = FIXTURE[0][0]
     start = len(requests)
     findtap(ui, name)
-    ui.wait("详情", timeout=20, exact=True)
+    ui.wait("菜品详情", timeout=20, exact=True)
     find(ui, name)
     find(ui, "一食堂 · 03 号窗口")
     calls = [(r["method"], r["path"], r["status"]) for r in requests[start:]]
@@ -224,7 +243,8 @@ def _check_guest_reads(rows):
         if row["method"] == "POST":
             assert path in queries
         else:
-            assert row["method"] == "GET" and (path in reads or
+            preview = path == "/v2/reviews/offer/"+uid(1) and row.get("exactPreview") is True
+            assert row["method"] == "GET" and (path in reads or preview or
                 re.fullmatch(r"/v2/media/[-_A-Za-z0-9]{1,128}/[1-9][0-9]*/[0-9a-f]{64}", path))
     assert {r["path"] for r in rows if r["method"] == "POST"} == queries
 
@@ -261,9 +281,9 @@ def reselect(ui,db,name,difference,sign):
     ui.wait(name,exact=True,timeout=20)
     start=len(requests)
     findtap(ui,name)
-    ui.wait('详情',exact=True,timeout=20)
+    ui.wait('菜品详情',exact=True,timeout=20)
     expected=(name,'一食堂 · 03 号窗口')
-    assert {*expected,'¥11 · 份'}<=_visible(ui)
+    assert {*expected,'¥11','份'}<=_visible(ui)
     # Public offer data never carries a user token. Only the following
     # preference check can prove that the signed-in session was restored.
     reads=[(r['method'],r['path'],r['auth'],r['status']) for r in requests[start:]
@@ -275,7 +295,7 @@ def reselect(ui,db,name,difference,sign):
     ui.wait('确认收藏',exact=True,timeout=20)
     assert {*expected,'¥11 · 份 · 供应'}<=_visible(ui)
     findtap(ui,'取消')
-    ui.wait('详情',exact=True,timeout=20)
+    ui.wait('菜品详情',exact=True,timeout=20)
     rendered_shot(ui,'guest-recheck-cancelled',expected)
     assert not _favorites(db,'studenta')
     assert not any(r['path']=='/v2/me/marks' and r['method']=='POST' for r in requests[sign:])
@@ -291,7 +311,7 @@ def guest(ui, db, apk, old):
     for title in ("记录", "我的"):
         at = len(requests)
         ui.tap(title, exact=True)
-        _guard(ui, title, at, cancel_to="本餐条件")
+        _guard(ui, title, at, cancel_to="午餐吃什么？")
     links = _links(ui)
     batch = len(requests)
     findtap(ui, "换一批")
@@ -301,6 +321,9 @@ def guest(ui, db, apk, old):
     ui.shot("guest-batch")
 
     name = _detail(ui)
+    # Wait for the matching anonymous preview before asserting that authentication makes no calls.
+    preview = _wait_call(start, "/v2/reviews/offer/"+OFFER_IDS[name], 200, "GET")
+    assert preview.get("exactPreview") is True and not preview["auth"]
     ui.shot("guest-detail")
     at = len(requests)
     findtap(ui, "收藏")
@@ -311,8 +334,10 @@ def guest(ui, db, apk, old):
     ui.wait("登录后继续收藏", exact=True)
     findtap(ui, "已有账号，去登录")
     _guard(ui, "收藏", at)
+    before_return = len(requests)
     ui.tap("返回", exact=True)
-    find(ui, "详情")
+    find(ui, "菜品详情")
+    _wait_call(before_return, "/v2/reviews/offer/"+OFFER_IDS[name], 200, "GET")
     find(ui, name)
     ui.shot("guest-return")
     public = requests[start:]
@@ -334,7 +359,10 @@ def guest(ui, db, apk, old):
     reselect(ui,db,name,difference,sign)
     _restart(ui)
     _guest_home(ui)
+    before_detail = len(requests)
     name2 = _detail(ui)
+    preview = _wait_call(before_detail, "/v2/reviews/offer/"+OFFER_IDS[name2], 200, "GET")
+    assert preview.get("exactPreview") is True and not preview["auth"]
     at = len(requests)
     findtap(ui, "收藏")
     _guard(ui, "收藏", at)

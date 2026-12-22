@@ -35,7 +35,7 @@ def discover(clients, db, proxy, clock):
         findtap(ui,text,True)
 
     def open_list():
-        ui.wait("本餐条件",20)
+        ui.wait("午餐吃什么？",20,True)
         tap("发现")
         ui.wait("周边商家",20,True)
 
@@ -46,12 +46,12 @@ def discover(clients, db, proxy, clock):
     def compare(part, name, verdict, screenshot):
         search("番茄滑", "番茄滑蛋饭")
         tap("番茄滑蛋饭")
-        ui.wait("详情",15,True)
+        ui.wait("菜品详情",15,True)
         tap("加入对比")
         ui.wait("周边商家",15)
         search(part,name)
         tap(name)
-        ui.wait("详情",15,True)
+        ui.wait("菜品详情",15,True)
         tap("查看对比")
         ui.wait("菜品对比",15,True)
         ui.wait(verdict,10)
@@ -121,6 +121,7 @@ def discover(clients, db, proxy, clock):
         c.execute("BEGIN IMMEDIATE")
         media.change(c,"rankreviewer",offer,None,media.version(c),"测试撤图")
         assert not media.lookup(c,offer)
+    tap("筛选")
     tap("刷新")
     deadline = time.monotonic()+20
     while missing_labels()!=2:
@@ -131,7 +132,7 @@ def discover(clients, db, proxy, clock):
     ui.shot("discovery-withdrawn")
     search("番茄滑","番茄滑蛋饭")
     tap("番茄滑蛋饭")
-    ui.wait("详情",15,True)
+    ui.wait("菜品详情",15,True)
     tap("纠错")
     ui.wait("价格变更",15,True)
     ui.field(0,"11")

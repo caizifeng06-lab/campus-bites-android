@@ -283,8 +283,8 @@ def login_as(ui,user):
 def detail(ui,api):
     adb(ui.serial,'shell','am','start','-W','-a','android.intent.action.VIEW',
         '-d','campusbites://open/detail/'+api.uid,'-p',PACKAGE)
-    ui.wait('详情',15,True)
-    find(ui,WEST,False)
+    ui.wait('菜品详情',15,True)
+    find(ui,WEST.replace('·演示','（演示）'),False)
 
 
 def fill(ui,label,value):
@@ -386,9 +386,9 @@ def submit(ui,rec,api,uploads,report=False):
 
 def refresh_detail(ui,rec,label,visible):
     idx=len(requests)
-    ui.tap('刷新',True)
+    findtap(ui,'刷新')
     settled(ui)
-    find(ui,'详情')
+    find(ui,'菜品详情')
     if visible:
         find(ui,'本店实拍 · '+ALIAS+' · 作者授权')
         ui.wait('本店实拍',15,True)
@@ -402,9 +402,9 @@ def refresh_detail(ui,rec,label,visible):
 def guest_return(ui,rec,uploads):
     ui.back()
     # Cancelling sign-in restores the detail's scroll position, sometimes below its title.
-    find(ui,'详情')
+    find(ui,'菜品详情')
     find(ui,'宫保鸡丁')
-    find(ui,WEST,False)
+    find(ui,WEST.replace('·演示','（演示）'),False)
     find(ui,'补充实拍')
     assert not uploads
     rec.shot('return')

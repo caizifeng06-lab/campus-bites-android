@@ -202,8 +202,8 @@ def thumbnail(ui,item,shown,report,page):
 
 def receipt_screen(ui,rec,item,shown,report,detail_page):
     page = 'detail' if detail_page else 'list'
-    see(ui,'记录详情' if detail_page else '就餐记录',HERO,YESTERDAY+' · 午餐 · 推荐',
-        LOCATION+' · 单份 · ¥8.5','喜欢 · '+REASON)
+    see(ui,'记录详情' if detail_page else '用餐记录',HERO,YESTERDAY+' · 午餐 · 推荐',
+        *((LOCATION+' · 单份 · ¥8.5',) if detail_page else (LOCATION+' · 单份','¥8.50')),'喜欢 · '+REASON)
     if detail_page:
         find(ui,'菜名、规格和金额保留确认当时的快照。')
     absent(ui,MANUAL,'单份 · ¥9')
@@ -218,7 +218,7 @@ def journal(ui,out,item,shown,report):
         tap(ui,'记录')
         see(ui,'近 7 天 · 2 餐',MANUAL,HERO)
         shot(ui,rec,'timeline')
-        tap(ui,YESTERDAY+'，1 餐')
+        tap(ui,'近 7 天 · 2 餐',YESTERDAY+'，1 餐')
         see(ui,'查看全部日期')
         receipt_screen(ui,rec,item,shown,report,False)
         tap(ui,HERO)
@@ -232,7 +232,7 @@ def journal(ui,out,item,shown,report):
         absent(ui,'同款参考','本店实拍','暂无可用图片','暂无图片',REASON)
         shot(ui,rec,'manual')
         tap(ui,'返回列表')
-        see(ui,'就餐记录',MANUAL,HERO)
+        see(ui,'用餐记录',MANUAL,HERO)
 
 
 def collection(ui,out,item,shown,report,history):
@@ -257,7 +257,7 @@ def collection(ui,out,item,shown,report,history):
         # Check the offer served today, not the receipt's frozen Sunday price.
         start = len(requests)
         tap(ui,HERO)
-        see(ui,'详情',HERO,'¥9 · 单份',LOCATION)
+        see(ui,'菜品详情',HERO,'¥9','单份',LOCATION.replace('·演示','（演示）'))
         if shown:
             ui.wait(credit(item),15,True)
             ui.wait('同款参考',10,True)
@@ -288,7 +288,7 @@ def other_account(ui,out,trace,item):
 
     def empty_journal(rec,key):
         tap(ui,'记录')
-        empty_view('就餐记录','还没有符合条件的就餐记录。')
+        empty_view('用餐记录','还没有符合条件的就餐记录。')
         see(ui,'近 7 天 · 0 餐')
         shot(ui,rec,key)
 

@@ -196,7 +196,7 @@ def final_screen(ui,rec,mode):
     if mode=='deleted':
         ui.wait(REMOVED,22,True)
         settled(ui)
-        see(ui,'就餐记录','近 7 天 · 1 餐',NAME,'另一份 · ¥7.7')
+        see(ui,'用餐记录','近 7 天 · 1 餐',NAME,'另一份','¥7.70')
         assert_no_receipt(ui.nodes())
         rec.shot('other-row-only')
         return
@@ -207,7 +207,7 @@ def final_screen(ui,rec,mode):
     texts={n['text'] for n in ui.nodes()}
     # Both sides of the undo slot are in view. A newer write prevents stale undo.
     assert {'份 · ¥10','补充反馈'}<=texts
-    assert not texts.intersection({'撤销记餐','撤销修改',RETRY,'就吃这个','另一份 · ¥7.7'})
+    assert not texts.intersection({'撤销记餐','撤销修改',RETRY,'就吃这个','另一份 · ¥7.7','另一份','¥7.70'})
     rec.shot('resolved')
 
 
@@ -238,7 +238,7 @@ def race(ui,rec,mode,db,proxy,clock,before):
         hook.stale=None
     if mode!='deleted':
         tap(ui,'查看记录')
-        see(ui,'近 7 天 · 2 餐','另一份 · ¥7.7',supply.RECEIPT)
+        see(ui,'近 7 天 · 2 餐','另一份','¥7.70','一食堂 · 03 号窗口 · 份','¥10')
         assert all(n['text']!='撤销修改' for n in ui.nodes())
         rec.shot('two-prices')
     assert identity(db,A)==hook.final

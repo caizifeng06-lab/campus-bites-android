@@ -35,7 +35,7 @@ def stores(ids, out):
             ui.wait('牛肉炒河粉', 15, True)
             rec.shot('search')
             findtap(ui, '牛肉炒河粉')
-            ui.wait('详情', 15, True)
+            ui.wait('菜品详情', 15, True)
             rec.shot('detail')
             ui.back()
             ui.wait('周边商家', 15)

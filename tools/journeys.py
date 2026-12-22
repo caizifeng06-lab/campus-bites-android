@@ -257,10 +257,11 @@ def ui(clients,db,proxy,clock):
                 confirmed=dashboard(clients,db,proxy,clock))
 
 def _check_dashboard(tab, lines):
-    # Only this exact, dated warning belongs on the isolated debug home screen.
-    notice=f"隔离演示 · {SCOPE['day']} {SCOPE['period']} · 非实际在售"
-    assert lines.count(notice)==int(tab=='选餐')
-    other=' '.join(line for line in lines if line!=notice)
+    # Plan A puts the isolation badge in the shared brand header.
+    notice="演示 · 非在售"
+    assert tab in ('选餐','发现','我的','记录') and lines.count(notice)==1
+    assert lines.count('导入订单')==int(tab=='记录')
+    other=' '.join(line for line in lines if line not in (notice,'导入订单'))
     assert all(word not in other for word in ('备份','本机模式','演示','示例菜单','订单'))
 
 def dashboard(clients,db,proxy,clock):
@@ -273,7 +274,7 @@ def dashboard(clients,db,proxy,clock):
     login(u)
     for tab in ['选餐','记录','我的','发现']:
         if tab!='选餐':u.tap(tab,True)
-        u.wait({'选餐':'本餐条件','记录':'近 7 天 · 3 餐','我的':'studenta','发现':'周边商家'}[tab],15)
+        u.wait({'选餐':'午餐吃什么？','记录':'近 7 天 · 3 餐','我的':'studenta','发现':'周边商家'}[tab],15)
         screen(u,'student-'+tab)
         _check_dashboard(tab,visible(u))
         if tab=='记录':

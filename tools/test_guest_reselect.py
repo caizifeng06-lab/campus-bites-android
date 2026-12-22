@@ -6,7 +6,7 @@ import entry_ui as entry
 
 
 class ChangedOffer(unittest.TestCase):
-    def exercise(self, *, detail='¥11 · 份', confirm='¥11 · 份 · 供应',
+    def exercise(self, *, detail=('¥11','份'), confirm='¥11 · 份 · 供应',
                  account_writes=False, cached=False, offer_auth=False, inspect_auth=True,
                  missing_inspect=False, wrong_order=False, duplicate=False):
         name=entry.FIXTURE[0][0]
@@ -14,7 +14,7 @@ class ChangedOffer(unittest.TestCase):
         calls=[]
         ui.nodes.side_effect=lambda:[{'text':s,'content-desc':'','password':'false'}
                                      for s in ('一食堂 · 03 号窗口', name,
-                                               confirm if ui.screen=='mark' else detail)]
+                                               *((confirm,) if ui.screen=='mark' else detail))]
         ui.screen='search'
         def tap(_ui,target):
             if target==name:
@@ -55,7 +55,7 @@ class ChangedOffer(unittest.TestCase):
                 self.exercise(**override)
 
     def test_stale_or_missing_target_blocks_evidence(self):
-        for override in (dict(detail='¥10 · 份'),dict(confirm='¥10 · 份 · 供应'),
+        for override in (dict(detail=('¥10','份')),dict(detail=('¥11','大份')),dict(confirm='¥10 · 份 · 供应'),
                          dict(account_writes=True),dict(cached=True)):
             with self.subTest(override=override),self.assertRaises(AssertionError):
                 self.exercise(**override)

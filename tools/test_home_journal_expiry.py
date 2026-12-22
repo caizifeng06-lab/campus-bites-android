@@ -40,9 +40,9 @@ class HomeJournalExpiryTests(unittest.TestCase):
 
     def test_views_reject_missing_price_stale_credit_and_wrong_state(self):
         for journal,labels,fallback in [
-                (False,['本餐条件','牛肉炒河粉','就吃这个',h.LOCATION,'¥9'],'面食 · 类别示意'),
+                (False,['午餐吃什么？','牛肉炒河粉','就吃这个',h.LOCATION.replace('·演示','（演示）'),'¥9'],'面食 · 类别示意'),
                 (True,['近 7 天 · 1 餐','牛肉炒河粉','2026-12-21 · 午餐 · 推荐',
-                       h.LOCATION+' · 单份 · ¥9'],'暂无可用图片')]:
+                       h.LOCATION+' · 单份','¥9'],'暂无可用图片')]:
             rows=[{'text':label,'content-desc':''} for label in labels]
             live={'text':'本店实拍','content-desc':h.LABEL}
             missing={'text':'' if journal else fallback,'content-desc':fallback if journal else ''}

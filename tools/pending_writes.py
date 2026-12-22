@@ -219,9 +219,10 @@ def changed_guest(ui,out,db):
     with clip(ui,out,'pending-guest-before','本餐条件',NAME) as rec:
         shot(ui,rec,'guest-home','本餐条件',NAME)
         assert entry._detail(ui)==NAME
-        find(ui,'¥10 · 份')
+        find(ui,'¥10')
+        find(ui,'份')
         entry._check_guest_reads(requests[start:])
-        shot(ui,rec,'old-detail','详情',NAME)
+        shot(ui,rec,'old-detail','菜品详情',NAME)
     at=len(requests)
     findtap(ui,'收藏')
     entry._guard(ui,'收藏',at)
@@ -237,7 +238,7 @@ def changed_guest(ui,out,db):
     with Recording(ui.serial,out,'pending-reselect',ui=ui) as rec:
         rec.shot('updated')
         entry.reselect(ui,db,NAME,difference,sign)
-        shot(ui,rec,'cancelled','详情',NAME)
+        shot(ui,rec,'cancelled','菜品详情',NAME)
     require_motion(rec.info)
     for label in ('guest-price-updated','guest-updated-detail','guest-recheck-cancelled'):
         img=out/(label+'.png')

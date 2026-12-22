@@ -127,6 +127,9 @@ class Proxy:
         self.inject=None
     def __call__(self,env,start):
         entry=dict(path=env['PATH_INFO'],method=env['REQUEST_METHOD'],auth=bool(env.get('HTTP_AUTHORIZATION')),status=0)
+        if entry['path'].startswith('/v2/reviews/'):
+            # Only retain whether this is the single public preview. Never log query strings.
+            entry['exactPreview']=env.get('QUERY_STRING')=='sort=recent&hasText=true&preview=true&limit=1'
         requests.append(entry)
         def respond(status,headers,*args):
             entry['status']=int(status.split()[0])

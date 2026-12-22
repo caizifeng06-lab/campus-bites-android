@@ -132,7 +132,8 @@ def picture(ui,rec,tag,*,receipt,visible):
         find(ui,'单份 · ¥15')
     else:
         ui.wait('近 7 天 · 1 餐',20,True)
-        find(ui,PLACE+' · 单份 · ¥15')
+        find(ui,PLACE+' · 单份')
+        find(ui,'¥15')
     find(ui,DISH)
     ui.wait(LABEL if visible else MISSING,15,True)
     if not visible:

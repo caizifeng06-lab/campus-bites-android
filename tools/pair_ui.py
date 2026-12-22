@@ -169,7 +169,7 @@ def browse(u,term=NAME):
     u.field(0,term[:-1])
     u.wait(term,12,True)
     tap(u,term)
-    u.wait("详情",15,True)
+    u.wait("菜品详情",15,True)
 
 
 def refresh_snapshot(u,side,label):
@@ -212,8 +212,10 @@ def snapshot(u,side,watch,label,expected,pins,photo,cfg):
     browse(u)
     find(u,NAME)
     price="待核价" if expected["price"] is None else "¥"+str(expected["price"]//100)
-    find(u,price+" · 份")
-    find(u," · ".join(expected["tags"]) or "口味待核实")
+    find(u,price)
+    find(u,"份")
+    for tag in expected["tags"] or ["口味待核实"]:
+        find(u,tag)
     if active:
         find(u,"午餐 12:00 核实",False)
     else:
@@ -340,7 +342,8 @@ def student_and_reviewer(a,b,db,watch):
         rank=watch.last(start)
         assert rank["versions"][0]==old and rank["target"]["price"]==1200
         browse(u)
-        find(u,"¥12 · 份")
+        find(u,"¥12")
+        find(u,"份")
     choose(a)
     tap(b,"我的","审核")
     b.wait("仅可审核他人提交的申请",15)
@@ -444,7 +447,7 @@ def shared(a,b,db,watch):
     assert "喜欢 · 太油 · 以后少油" not in _visible(b)
     assert "撤回反馈" not in _visible(b)
     tap(b,"返回列表")
-    find(b,"就餐记录")
+    find(b,"用餐记录")
     after_retraction=watch.last(start)["ids"]
     assert after_retraction[0]==uid(1)
     tap(b,"番茄滑蛋饭")

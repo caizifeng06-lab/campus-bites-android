@@ -347,14 +347,20 @@ def enter(ui,rec,path,dish,stars):
     ui.wait('周边商家',20,True)
     ui.field(0,dish[:-1])
     ui.wait(dish,20,True)
-    see(ui,STORE,caption(stars))
+    see(ui,STORE,'查看店铺口碑，'+caption(stars))
     find(ui,'分店编号 ',exact=False)
     shot(rec,ui,'directory')
     tap(ui,'进店')
-    see(ui,'返回发现',caption(stars))
+    see(ui,'返回发现','查看店铺口碑，'+caption(stars))
+    if stars in (LOW,HIGH):
+        see(ui,'匿名同学',COMMENT)
+    elif not stars:
+        find(ui,'还没有人评价')
+    else:
+        find(ui,'其他人暂时只评了星级')
     shot(rec,ui,'store')
     start = len(requests)
-    tap(ui,'评店铺')
+    tap(ui,f'看店评 · 全部 {len(stars)} 条')
     see(ui,'店铺口碑',SCOPE['campus']+' · '+STORE,caption(stars))
     find(ui,'分店编号 ',exact=False)
     find(ui,'窗口 ' if dish==NAME else '目录菜品 ',exact=False)
@@ -391,8 +397,43 @@ def sort_read(ui,path,order,stars,*,member):
                          e['path']==path and e['auth']==member for e in reads), 'wrong review readback'
 
 
+def text_filter(ui,rec,path,stars,comment=None):
+    """Keep sort and text independent, with the unfiltered public denominator."""
+    start=len(requests)
+    tap(ui,'有文字')
+    see(ui,caption(stars),'只看文字，评分统计包含全部公开评价。','有文字')
+    assert welcome.option_active(ui.nodes(),'有文字')
+    if comment:
+        find(ui,comment)
+        assert not any(n['text']=='只评了星级' for n in ui.nodes())
+        shot(rec,ui,'text-only')
+        sort_read(ui,path,'相关',stars,member=True)
+        assert welcome.option_active(ui.nodes(),'有文字')
+        find(ui,comment)
+        assert not any(n['text']=='只评了星级' for n in ui.nodes())
+        shot(rec,ui,'related-text')
+        tap(ui,'有文字')
+        see(ui,'只评了星级',caption(stars),'相关')
+        assert welcome.option_active(ui.nodes(),'相关')
+    else:
+        see(ui,'没有其他人写下短评','清除筛选')
+        shot(rec,ui,'text-empty')
+        tap(ui,'清除筛选')
+        see(ui,'只评了星级',caption(stars),'有文字')
+    assert not welcome.option_active(ui.nodes(),'有文字')
+    only_write(requests[start:])
+    reads=[e for e in requests[start:] if e['path'].startswith(REVIEWS)]
+    assert len(reads)==(3 if comment else 2)
+    assert all(e['path']==path and e['method']=='GET' and e['auth'] and e['status']==200 for e in reads)
+
+
 def guest_stars(ui,labels,order):
-    rows=welcome.view(ui,*labels,'退出','写评价',caption(BASE))
+    # Plan A removes the global exit control from the reading surface. The
+    # write action announces the guest gate, which we also exercise below.
+    rows=welcome.view(ui,*labels,'写评价')
+    values={n.get(k,'') for n in rows for k in ('text','content-desc')}
+    assert '游客，登录后写评价' in values or '退出' in values, 'missing guest indicator'
+    assert caption(BASE) in values, 'changed public rating count'
     assert welcome.option_active(rows,order)
     possible={f'{s} 星' for s in range(1,6)}
     stars=sorted(n['text'] for n in rows if n['text'] in possible)
@@ -409,8 +450,7 @@ def cancel_login(ui,out,key,path,start,*labels):
     guest_stars(ui,labels,'近期')
     only_write(requests[start:])
     assert not any(e['auth'] or e['path']=='/v1/login' for e in requests[start:])
-    # Only public, stable labels may start the new clip. The guest's exit
-    # action and same-name branch/specification must still be on this screen.
+    # The same guest gate and same-name branch/specification must remain visible.
     regions=welcome.regions(ui,labels)
     first,second=welcome.frame(ui),welcome.frame(ui)
     if welcome.regions(ui,labels)!=regions or not welcome.visible_pair(first,second,regions):
@@ -447,13 +487,17 @@ def guest(ui,out,path,other):
     ui.field(0,A)
     ui.field(1,PASSWORD)
     tap(ui,'登录')
-    ui.wait('店铺口碑',22,True)
-    see(ui,caption(BASE),'写评价')
+    ui.wait('写评价',22,True)
+    see(ui,SCOPE['campus']+' · '+STORE,'预览评价','2 星')
+    assert any(e['method']=='GET' and e['path']==path and e['auth'] and e['status']==200
+               for e in requests[start:])
+    tap(ui,'取消')
+    see(ui,'店铺口碑',SCOPE['campus']+' · '+STORE,caption(BASE),'写评价')
     only_write(requests[start:])
 
 
 def publish(ui,out,path,edit=False):
-    operation = '保存修改' if edit else '发布评价'
+    operation = '预览修改' if edit else '预览评价'
     stars = HIGH if edit else LOW
     start = len(requests)
     with Recording(ui.serial,out,'store-edit' if edit else 'store-publish',ui=ui) as rec:
@@ -482,6 +526,7 @@ def report(ui,out,path,key,tag):
     with Recording(ui.serial,out,'store-report',ui=ui) as rec:
         refresh(ui,path,LOW)
         distribution(ui,rec,LOW,tag)
+        text_filter(ui,rec,path,LOW,COMMENT)
         tap(ui,'低分')
         see(ui,'2 星',COMMENT)
         assert not any(n['text'] in ('修改评价','撤回评价') for n in ui.nodes())
@@ -587,7 +632,7 @@ def pending_ui(a,b,out,api,other):
         tap(a,'写评价','2 星')
         find(a,'短评（选填）')
         a.field(0,PENDING)
-        tap(a,'发布评价')
+        tap(a,'预览评价')
         see(a,'确认匿名公开 2 星评价？',PENDING)
         only_write(requests[start:])
         tap(a,'确认发布')
@@ -670,6 +715,7 @@ def exercise(a,b,out,db,proxy,api,targets,result):
     sign_in(b,B)
     with Recording(b.serial,out,'store-peer',ui=b) as rec:
         enter(b,rec,path,NAME,BASE)
+        text_filter(b,rec,path,BASE)
     stage('two-stars')
     with replay_once(proxy,api,path,'PUT'):
         publish(a,out,path)

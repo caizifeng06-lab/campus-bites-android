@@ -132,7 +132,7 @@ def compare(ui,rec,screen,row,api):
         # Avoid unrelated search/pagination. Both details are resolved by the running APK.
         layout.shell(ui.serial,ui.avd,'am','start','-W','-a','android.intent.action.VIEW',
                      '-d','campusbites://open/detail/'+dish(name).uid,'-p',PACKAGE)
-        ui.wait('详情',15,True)
+        ui.wait('菜品详情',15,True)
         check_inspection(at)
         find(ui,name)
         findtap(ui,action)
@@ -233,7 +233,7 @@ def consent(ui,rec,screen,row,api):
     frame(ui,rec,'confirm')
     findtap(ui,'暂不上传')
     findtap(ui,'取消并返回')
-    find(ui,'详情')
+    find(ui,'菜品详情')
     find(ui,'宫保鸡丁')
     frame(ui,rec,'returned')
 

@@ -221,22 +221,25 @@ def detail(ui, rec, label, row):
         find(ui,'售罄')
         rec.shot(label+'-search')
     tap(ui,NAME)
-    ui.wait('详情',15,True)
+    ui.wait('菜品详情',15,True)
     find(ui,NAME)
     find(ui,'一食堂 · 03 号窗口')
     if row['status']=='供应':
-        find(ui,'¥'+str(row['priceCents']//100)+' · 份')
+        find(ui,'¥'+str(row['priceCents']//100))
+        find(ui,'份')
         find(ui,'价格与供应有效至 '+stamp(row['expiresAt']))
         if row['ingredientState']=='verified':
             find(ui,'配料核实有效至 '+stamp(row['ingredientExpiresAt']))
-            find(ui,' · '.join(row['tags']))
+            for tag in row['tags']:
+                find(ui,tag)
         else:
             find(ui,'配料未核实，不能确认不含忌口食材')
         rec.shot(label+'-detail')
         find(ui,'就吃这个')
         find(ui,'已核实不含 · '+('、'.join(row['knownFree']) or '暂无证据'))
     else:
-        find(ui,'待核价 · 份')
+        find(ui,'待核价')
+        find(ui,'份')
         find(ui,'尚未核实为本餐供应')
         find(ui,'本餐售罄至 '+stamp(row['expiresAt'],False))
         rec.shot(label+'-detail')

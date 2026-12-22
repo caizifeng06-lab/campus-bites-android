@@ -41,7 +41,13 @@ class NavigationTests(unittest.TestCase):
             call("/v2/selection/inspect", "POST"),
         ]
         entry_ui._check_guest_reads(requests)
+        preview=dict(call("/v2/reviews/offer/"+uid(1)),exactPreview=True)
+        entry_ui._check_guest_reads(requests+[preview])
         for extra in [
+            dict(preview,exactPreview=False), dict(preview,auth=True),
+            dict(preview,path="/v2/reviews/offer/"+uid(2)), dict(preview,method="POST"),
+            dict(preview,path="/v2/reviews/place/"+uid(1)), dict(preview,status=403),
+            call("/v2/reviews/offer/"+uid(1)),
             call("/v2/me"), call("/v2/me/report"), call("/v2/media-changes"),
             call("/v1/changes"), call("/v2/me/meals", "POST"),
             call("/v2/directory/write", "POST"), call("/v1/menus", "POST"),
@@ -54,18 +60,38 @@ class NavigationTests(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 entry_ui._check_guest_reads(requests[:index]+requests[index+1:])
 
+    def test_guest_preview_probe_classifies_exact_query_without_logging_it(self):
+        import client_lab
+        recorded=[]
+        def api(env,start):
+            start("200 OK",[])
+            return []
+        query="sort=recent&hasText=true&preview=true&limit=1"
+        with patch.object(client_lab,"requests",recorded):
+            for raw in (query,query+"&limit=9",query+"&cursor=private","",query.replace("true","false")):
+                client_lab.Proxy(api)(dict(PATH_INFO="/v2/reviews/offer/"+uid(1),
+                    REQUEST_METHOD="GET",QUERY_STRING=raw),lambda *_:None)
+        self.assertEqual([r["exactPreview"] for r in recorded],[True,False,False,False,False])
+        self.assertNotIn("private",str(recorded))
+        self.assertNotIn("sort=",str(recorded))
+
     def test_only_exact_isolation_notice_allowed_on_home(self):
-        label = f"隔离演示 · {SCOPE['day']} {SCOPE['period']} · 非实际在售"
-        journeys._check_dashboard("选餐", ["本餐条件", label])
-        journeys._check_dashboard("发现", ["周边商家"])
+        label = "演示 · 非在售"
+        journeys._check_dashboard("选餐", ["午餐吃什么？", label])
+        journeys._check_dashboard("发现", ["周边商家", label])
+        journeys._check_dashboard("记录", ["用餐记录",label,"导入订单"])
+        journeys._check_dashboard("我的", [label,"口味档案"])
         for lines in [
-            [], [label, label], [label+" · 示例菜单"], [label.replace("午餐","晚餐")],
+            [], [label, label], [label+" · 示例菜单"], [label.replace("非在售","在售")],
             [label, "演示"], [label, "备份"], [label, "本机模式"], [label, "订单"],
         ]:
             with self.subTest(lines=lines), self.assertRaises(AssertionError):
                 journeys._check_dashboard("选餐", lines)
         with self.assertRaises(AssertionError):
             journeys._check_dashboard("记录", [label])
+        for invalid in (["导入订单"],[label,"导入订单","我的订单"],[label,"导入订单","导入订单"]):
+            with self.assertRaises(AssertionError):
+                journeys._check_dashboard("记录", invalid)
 
     def test_search_and_detail_require_correct_window_and_live_lookup(self):
         for target in (1, 3):

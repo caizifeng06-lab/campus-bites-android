@@ -68,7 +68,7 @@ class MediaJourneyTests(unittest.TestCase):
         live='本店实拍 · '+m.ALIAS+' · 作者授权'
         ref='同款参考 · 来源 · CC BY'
         image=[node('本店实拍'),node(desc=live)]
-        detail=[node('详情'),node('宫保鸡丁'),node(m.WEST+' · 01 铁板')]
+        detail=[node('菜品详情'),node('宫保鸡丁'),node(m.WEST.replace('·演示','（演示）')+' · 01 铁板')]
         missing=[node('饭类 · 暂无可用图片')]
         verify_view(detail+image,live,ref,False,True)
         verify_view(detail+missing,live,ref,False,False)
@@ -198,7 +198,7 @@ class MediaJourneyTests(unittest.TestCase):
         with patch.object(m,'find') as find:
             m.guest_return(ui,rec,[])
             ui.back.assert_called_once()
-            self.assertEqual(find.call_args_list,[call(ui,'详情'),call(ui,'宫保鸡丁'),call(ui,m.WEST,False),call(ui,'补充实拍')])
+            self.assertEqual(find.call_args_list,[call(ui,'菜品详情'),call(ui,'宫保鸡丁'),call(ui,m.WEST.replace('·演示','（演示）'),False),call(ui,'补充实拍')])
             rec.shot.assert_called_once_with('return')
             with self.assertRaises(AssertionError):
                 m.guest_return(ui,rec,[{'operation':'upload'}])

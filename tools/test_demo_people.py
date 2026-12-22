@@ -22,7 +22,9 @@ class People(unittest.TestCase):
             file=Path(tmp)/"people.json"
             records=[dict(user=f"diner{i+1}",password=secrets.token_hex(12)) for i in range(3)]
             file.write_text(json.dumps(records),"utf8")
-            with patch.dict(os.environ,{"CB_DEMO_ACCOUNTS":str(file)}),demo.database("demo") as (db,_),closing(server.connect(db)) as conn:
+            # Do not clear/restore the native Windows environment. Restoring
+            # an empty variable via putenv drops it for later Git subprocesses.
+            with patch.object(os,"environ",dict(os.environ,CB_DEMO_ACCOUNTS=str(file))),demo.database("demo") as (db,_),closing(server.connect(db)) as conn:
                 keys=set()
                 for actor in records:
                     self.assertTrue(server.login(conn,**dict(name=actor["user"],password=actor["password"]))["token"])

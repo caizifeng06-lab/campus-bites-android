@@ -136,24 +136,27 @@ def detail(ui,name,note=None):
     ui.wait(name,15,True)
     at=len(requests)
     findtap(ui,name)
-    ui.wait('详情',15,True)
+    ui.wait('菜品详情',15,True)
     check_inspection(at)
     item=dish(name)
     find(ui,name)
-    find(ui,item.place+' · '+item.stall)
+    find(ui,item.place.replace('·演示','（演示）')+' · '+item.stall)
     if item.asset:
         find(ui,'同款参考')
     else:
         find(ui,item.category+' · 暂无可用图片')
     if item.status=='供应':
-        money=f'{item.cents/100:.2f}'.rstrip('0').rstrip('.')
-        find(ui,'¥'+money+' · '+item.spec)
+        money=str(item.cents//100) if item.cents%100==0 else f'{item.cents/100:.2f}'
+        find(ui,'¥'+money)
+        find(ui,item.spec)
         find(ui,'午餐 12:00 核实 · '+NOON_SCOPE['day'])
-        find(ui,item.tags.replace(' ',' · '))
+        for tag in item.tags.split():
+            find(ui,tag)
         find(ui,note or NOTES[name])
     else:
         find(ui,'尚未核实为本餐供应')
-        find(ui,'待核价 · '+item.spec)
+        find(ui,'待核价')
+        find(ui,item.spec)
     find(ui,'来源 · 隔离演示 · 非实际在售')
 
 
@@ -162,7 +165,7 @@ def check_block(ui,db,user):
     before=identity(db,user)
     findtap(ui,'就吃这个')
     time.sleep(.4)
-    find(ui,'详情')
+    find(ui,'菜品详情')
     assert not any(r['path'] in ('/v2/selection','/v2/me/history','/v2/me/meals') for r in requests[at:])
     assert identity(db,user)==before
 

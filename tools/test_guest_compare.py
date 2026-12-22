@@ -59,6 +59,12 @@ class CompareGuest(unittest.TestCase):
         rows=[dict(method=method,path=path,auth=False,status=200) for method,path in [
             ('POST',g.SELECT),('GET',g.PAIR),('POST',g.INSPECT),('POST',g.SELECT)]]
         g.public(rows)
+        preview=dict(path="/v2/reviews/offer/"+g.IDS[0],method="GET",auth=False,status=200,exactPreview=True)
+        g.public(rows+[preview])
+        for wrong in (dict(preview,auth=True),dict(preview,exactPreview=False),
+                      dict(preview,path="/v2/reviews/offer/"+uid(5)),dict(preview,method="POST")):
+            with self.assertRaises(AssertionError):
+                g.public(rows+[wrong])
         for bad in [dict(auth=True),dict(status=401),dict(path='/v2/me/history'),
                     dict(path='/v2/me/meals'),dict(path='/v1/login'),dict(path='/v2/me'),
                     dict(path='/v2/compare',method='POST'),dict(method='DELETE')]:

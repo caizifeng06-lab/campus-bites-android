@@ -316,7 +316,7 @@ def discarded(ui,db,mode,rec):
         find(ui,INVALID)
         rec.shot('invalid')
     tap(ui,'记录')
-    find(ui,'就餐记录')
+    find(ui,'用餐记录')
     if mode=='changed':
         find(ui,OTHER_NAME)
         find(ui,'¥9.2')

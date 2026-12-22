@@ -95,8 +95,8 @@ def broken_restore(api,photo):
 def check(rows,journal,visible):
     labels=[n['text'] for n in rows]
     desc=[n['content-desc'] for n in rows]
-    needed=('近 7 天 · 1 餐',SCOPE['day']+' · 午餐 · 推荐',LOCATION+' · 单份 · ¥9') if journal else (
-        '本餐条件',LOCATION,'¥9','就吃这个')
+    needed=('近 7 天 · 1 餐',SCOPE['day']+' · 午餐 · 推荐',LOCATION+' · 单份','¥9') if journal else (
+        '午餐吃什么？',LOCATION.replace('·演示','（演示）'),'¥9','就吃这个')
     assert HERO in labels and all(term in labels for term in needed)
     if visible:
         assert desc.count(LABEL)==1 and '本店实拍' in labels

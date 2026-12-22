@@ -284,23 +284,29 @@ def reject_private(ui):
             assert PRIVATE not in node.get(key,''), 'private meal text in public review UI'
 
 
-def open_offer(ui,rec,index,rows,stars,price=1000):
+def open_offer(ui,rec,index,rows,stars,price=1000,*,owner=False):
     tap(ui,'发现')
     ui.wait('周边商家',20,True)
     ui.field(0,ALIASES[index])
     ui.wait(NAME,20,True)
-    see(ui,'菜品 '+caption(stars))
+    see(ui,'查看菜品口碑，'+caption(stars))
     shot(rec,ui,'search')
     tap(ui,NAME)
-    see(ui,'详情',NAME,' · '.join(LOCATIONS[index][:2]),'菜品 '+caption(stars),
-        '店铺 '+caption(STORE_STARS if index!=3 else ()))
+    see(ui,'菜品详情',NAME,' · '.join(LOCATIONS[index]),'查看菜品口碑，'+caption(stars),
+        '查看店铺口碑，'+caption(STORE_STARS if index!=3 else ()))
     if not index:
-        find(ui,f'¥{price//100} · 份')
+        see(ui,f'¥{price//100}',' · '.join(LOCATIONS[index]))
     else:
         find(ui,'尚未核实为本餐供应')
+    if not index and stars in (LOW,HIGH) and not owner:
+        see(ui,'匿名同学',COMMENT)
+    else:
+        find(ui,'其他人暂时只评了星级')
+        assert all(COMMENT not in n['text'] for n in ui.nodes())
+    reject_private(ui)
     shot(rec,ui,'detail')
     start = len(requests)
-    tap(ui,'评这道菜')
+    tap(ui,f'全部 {len(stars)} 条')
     see(ui,'菜品口碑','粤海 · '+NAME,' · '.join(LOCATIONS[index]),caption(stars))
     assert any(e['path']==route(rows[index]) and e['method']=='GET' and e['status']==200
                for e in requests[start:])
@@ -316,11 +322,11 @@ def guest(ui,out,rows,index):
     with Recording(ui.serial,out,'offer-guest-'+str(index),ui=ui) as rec:
         open_offer(ui,rec,index,rows,OTHERS[index-1] if index else LOW,1100)
         if not index:
-            see(ui,'2 星 · 自报吃过',COMMENT)
+            see(ui,'2 星','自报吃过',COMMENT)
             reject_private(ui)
             shot(rec,ui,'linked')
             ui.back()
-            find(ui,'详情')
+            find(ui,'菜品详情')
             tap(ui,'评店铺')
             see(ui,'店铺口碑','粤海 · 一食堂',caption(STORE_STARS))
             for star in range(5,0,-1):
@@ -331,10 +337,19 @@ def guest(ui,out,rows,index):
     assert not any(e['auth'] for e in requests[start:])
 
 
+def check_home_ratings(ui,stars):
+    """Check the selected offer, then the separate branch rating on its detail."""
+    see(ui,NAME,'查看菜品口碑，'+caption(stars))
+    tap(ui,NAME+' · 详情')
+    see(ui,'菜品详情',NAME,LABEL,'查看菜品口碑，'+caption(stars),'查看店铺口碑，'+caption(STORE_STARS))
+    ui.back()
+    see(ui,NAME,'查看菜品口碑，'+caption(stars),'就吃这个')
+
+
 def record_private(ui,out,db):
     start = len(requests)
     with Recording(ui.serial,out,'offer-meal',ui=ui) as rec:
-        see(ui,NAME,'菜品 '+caption(BASE),'店铺 '+caption(STORE_STARS))
+        check_home_ratings(ui,BASE)
         shot(rec,ui,'home')
         tap(ui,'就吃这个','记餐并反馈')
         see(ui,'确认吃过',NAME)
@@ -368,7 +383,7 @@ def preview(ui,rec,stars,existing):
         ui.field(0,COMMENT)
         tap(ui,LINK)
     find(ui,COMMENT)
-    tap(ui,'保存修改' if existing else '发布评价')
+    tap(ui,'预览修改' if existing else '预览评价')
     see(ui,f'确认匿名公开 {stars} 星评价？',COMMENT,'确认发布')
     if not existing:
         find(ui,'自报吃过')
@@ -385,7 +400,7 @@ def publish(ui,out,api,proxy,meal=None):
     with Recording(ui.serial,out,'offer-edit' if editing else 'offer-first',ui=ui) as rec:
         preview(ui,rec,stars[-1],editing)
         tap(ui,'取消')
-        submit = '保存修改' if editing else '发布评价'
+        submit = '预览修改' if editing else '预览评价'
         see(ui,LINK,submit)
         only_write(requests[start:])
         tap(ui,submit)
@@ -405,8 +420,9 @@ def peer_report(ui,out,api,key):
     with Recording(ui.serial,out,'offer-peer-report',ui=ui) as rec:
         refresh(ui,PATH,LOW)
         places.distribution(ui,rec,LOW,api.tag)
+        places.text_filter(ui,rec,PATH,LOW,COMMENT)
         tap(ui,'低分')
-        see(ui,'2 星 · 自报吃过',COMMENT)
+        see(ui,'2 星','自报吃过',COMMENT)
         reject_private(ui)
         assert not any(n['text'] in ('修改评价','撤回评价') for n in ui.nodes())
         shot(rec,ui,'linked')
@@ -449,18 +465,29 @@ def stale(ui,out):
         shot(rec,ui,'reread')
 
 
+def detail_reads(events,opens=1):
+    # Opening details can check consent once. Never permit recording a visit.
+    checks=[e for e in events if e['path']=='/v2/heat/settings']
+    assert len(checks)<=opens and all(e['auth'] and e['status']==200 and e['method']=='POST' for e in checks)
+    return [e for e in events if e['path']!='/v2/heat/settings']
+
+
 def home_rating(ui,rec,stars,oracle):
     start=len(requests)
+    ui.back()
+    find(ui,'菜品详情')
+    ui.back()
     tap(ui,'选餐')
-    see(ui,NAME,'菜品 '+caption(stars),'店铺 '+caption(STORE_STARS),'¥11')
+    check_home_ratings(ui,stars)
+    find(ui,'¥11')
     shot(rec,ui,'home')
-    tap(ui,'为什么')
+    tap(ui,'为什么推荐'+NAME)
     see(ui,'为什么选这道',NAME+' · ¥11',oracle['reason'])
     assert all('因此排到前面' not in n['text'] and '去掉这项会排第' not in n['text']
                for n in ui.nodes())
     shot(rec,ui,'why')
     tap(ui,'收起依据')
-    only_write(requests[start:])
+    only_write(detail_reads(requests[start:],opens=2))
     assert any(x['path']=='/v2/selection' and x['auth'] and x['status']==200 for x in requests[start:])
 
 
@@ -487,15 +514,17 @@ def guest_star(a,b,out,api,rows,db):
     b.field(0,B)
     b.field(1,PASSWORD)
     tap(b,'登录')
-    b.wait('菜品口碑',22,True)
-    see(b,'粤海 · '+NAME,LABEL,caption(BASE),'写评价')
+    b.wait('写评价',22,True)
+    see(b,'粤海 · '+NAME,LABEL,'预览评价','5 星')
+    tap(b,'取消')
+    see(b,'菜品口碑','粤海 · '+NAME,LABEL,caption(BASE),'写评价')
     only_write(requests[start:])
     assert any(e['method']=='GET' and e['path']==PATH and e['auth'] and e['status']==200
                for e in requests[start:])
     with Recording(b.serial,out,'offer-star-only',ui=b) as rec:
         shot(rec,b,'returned')
         start=len(requests)
-        tap(b,'写评价','5 星','发布评价')
+        tap(b,'写评价','5 星','预览评价')
         see(b,'确认匿名公开 5 星评价？','确认发布')
         assert not any('自报吃过' in n['text'] for n in b.nodes())
         only_write(requests[start:])
@@ -511,11 +540,11 @@ def guest_star(a,b,out,api,rows,db):
         shot(rec,a,'published')
     with Recording(b.serial,out,'offer-star-remove',ui=b) as rec:
         start=len(requests)
-        tap(b,'详情','评这道菜')
+        tap(b,NAME+' · 详情',f'全部 {len(HIGH)} 条')
         see(b,'菜品口碑',LABEL,caption(HIGH),'撤回评价')
         tap(b,'撤回评价','确认撤回')
         see(b,'我的评价 · 已撤回',caption(BASE))
-        only_write(requests[start:],'DELETE',PATH)
+        only_write(detail_reads(requests[start:]),'DELETE',PATH)
         removed=rank_oracle(api,BASE)
         home_rating(b,rec,BASE,removed)
     with Recording(a.serial,out,'offer-star-removed',ui=a) as rec:
@@ -545,6 +574,7 @@ def exercise(a,b,out,db,proxy,api,rows,result):
     sign_in(b,B)
     with Recording(b.serial,out,'offer-peer-baseline',ui=b) as rec:
         open_offer(b,rec,0,rows,BASE)
+        places.text_filter(b,rec,PATH,BASE)
     stage('private-feedback')
     sign_in(a,A)
     meal = record_private(a,out,db)
@@ -569,7 +599,7 @@ def exercise(a,b,out,db,proxy,api,rows,result):
     stage('same-author-earlier-draft')
     sign_in(b,A)
     with Recording(b.serial,out,'offer-draft',ui=b) as rec:
-        open_offer(b,rec,0,rows,LOW,1100)
+        open_offer(b,rec,0,rows,LOW,1100,owner=True)
         start = len(requests)
         preview(b,rec,3,True)
         only_write(requests[start:])
@@ -604,6 +634,7 @@ def exercise(a,b,out,db,proxy,api,rows,result):
         shot(rec,b,'unlinked')
     stage('my-reviews')
     with Recording(a.serial,out,'offer-mine',ui=a) as rec:
+        a.back()
         tap(a,'我的','我的评价')
         see(a,NAME,LABEL,COMMENT,'已公开')
         shot(rec,a,'list')
@@ -627,7 +658,7 @@ def exercise(a,b,out,db,proxy,api,rows,result):
             b.scroll()
         shot(rec,b,'removed')
         b.back()
-        see(b,'详情','菜品 '+caption(BASE),'店铺 '+caption(STORE_STARS),'¥11 · 份')
+        see(b,'菜品详情','查看菜品口碑，'+caption(BASE),'查看店铺口碑，'+caption(STORE_STARS),'¥11',LABEL)
         shot(rec,b,'detail-return')
     with Recording(a.serial,out,'offer-mine-final',ui=a) as rec:
         a.back()
