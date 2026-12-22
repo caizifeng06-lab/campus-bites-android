@@ -75,6 +75,77 @@ EXCERPTS={
 }
 
 
+# US31. Keep the historical proposal IDs, but test actual service routes and minimum samples.
+ADMIN={
+    'SESSION':('GET','session','permissions expires authRevision role scopes'),
+    'USERS':('GET','users','items nextCursor total'),
+    'ACCESS':('POST','users/{uid}/access','revision revokedSessions traceId'),
+    'SUMMARY':('GET','summary','campus day period total verified missingImages pending asOf heat'),
+    'HEAT':('GET','summary','heat.items.views24h heat.items.consentedToday heat.threshold heat.updatedAt'),
+    'QUEUE':('GET','changes','items nextCursor total'),
+    'QUEUE-ONE':('GET','changes/{id}','mine canReview old.price item.price current.price'),
+    'VENUES':('GET','venues','campus items nextCursor total catalog_version'),
+    'VENUE-PREVIEW':('POST','venue-changes/preview','preview diff affectedOffers requiresVerification withdrawMedia'),
+    'VENUE-CHANGE':('POST','venue-changes','id state base affectedOffers traceId'),
+    'VENUE-REVIEW':('POST','venue-changes/{id}/review','state catalog_version media_version traceId'),
+    'ADMIN-SOLD':('POST','/v1/changes','result'),
+    'ADMIN-MEDIA':('GET','media','items.actions items.base items.assetRevision items.applicationState items.state media_version total nextCursor'),
+    'ADMIN-ACTION':('POST','media/{id}/actions','state media_version assetRevision traceId'),
+    'EFFECTIVE':('GET','config','campus config_version starts ends editable values.defaultBudget'),
+    'DRAFTS':('GET','config/drafts','items total nextCursor config_version campus'),
+    'DRAFT-ONE':('GET','config/drafts/{id}','state diff base revision canReview stale'),
+    'CONFIG-PREVIEW':('POST','config/preview','base campus warnings diff.field diff.before diff.after diff.unit'),
+    'CONFIG-SAVE':('POST','config/drafts','id revision state base traceId'),
+    'CONFIG-CANCEL':('POST','config/drafts/{id}/withdraw','state revision traceId'),
+    'CONFIG-REVIEW':('POST','config/drafts/{id}/review','state config_version effectiveVersion traceId'),
+    'CONFIG-HISTORY':('GET','config/history','items.canRestore items.config_version total nextCursor config_version'),
+    'REVIEW-REPORTS':('GET','review-reports','items.reviewId items.category items.traceId items.count items.status items.decisions total nextCursor rating_version'),
+    'AUDIT':('GET','audit','items nextCursor total'),
+    'REVERT':('POST','audit/{id}/revert','original state traceId'),
+    'LINK':('POST','/v1/changes/{id}/review','result item.priceCents'),
+}
+EXCERPTS.update({k:(method,path if path.startswith('/') else '/v2/admin/'+path,keys)
+                 for k,(method,path,keys) in ADMIN.items()})
+ADMIN_SUITES={
+    'test_admin_api.py':'SESSION USERS ACCESS SUMMARY HEAT QUEUE QUEUE-ONE AUDIT REVERT LINK',
+    'test_admin_config.py':'EFFECTIVE DRAFTS DRAFT-ONE CONFIG-PREVIEW CONFIG-SAVE CONFIG-CANCEL CONFIG-REVIEW CONFIG-HISTORY',
+    'test_admin_media.py':'ADMIN-MEDIA ADMIN-ACTION REVIEW-REPORTS',
+    'test_admin_venues.py':'VENUES VENUE-PREVIEW VENUE-CHANGE VENUE-REVIEW',
+    'test_supply.py':'ADMIN-SOLD',
+}
+
+
+def validate_admin(row,sample):
+    key=row['编号']
+    suite=next(name for name,keys in ADMIN_SUITES.items() if key in keys.split())
+    require('US31' in row['故事'].split() and suite in row['测试命令'] and '提案' not in row['版本与兼容性'],
+            f'{key} 缺 P1 服务测试入口或实际版本')
+    if row['服务实测']=='PASS':
+        require('P1-api.md' in row['实测证据'] and suite in row['实测证据'],f'{key} 缺服务专项证据')
+    if row['路径'].startswith('/v2/admin/') and row['Web接入']!='lab 未放行':
+        require('代理证据=' in row['实测证据'],f'{key} 管理路由开放须有单独代理证据')
+    for case in ('超时','限流','服务异常'):
+        if re.search(r'已实测|实测通过|已复测|已通过|已测|PASS',row[case]):
+            require(case+'=' in row['实测证据'],f'{key} 需单独记录故障注入')
+    if row['方法']=='POST' and row['路径'].startswith('/v2/admin/') and not key.endswith('-PREVIEW'):
+        require(all(k in row['参数类型与单位'] for k in ('requestId','base','reason')) and
+                identifier(sample.get('traceId')) and 'traceId' in row['幂等及重试'],f'{key} 缺写入、修订或跟踪')
+    if key=='HEAT':
+        heat=sample['heat']
+        require(isinstance(heat,dict) and version(heat['threshold']) and heat['threshold']>=5
+                and isinstance(heat['items'],list) and heat['items'],'缺有效热度阈值或窗口样例')
+        for item in heat['items']:
+            require(isinstance(item,dict) and {'views24h','consentedToday'}<=item.keys(),'窗口样本字段不全')
+            require(all(v is None or (version(v) and v>=heat['threshold'])
+                        for v in (item['views24h'],item['consentedToday'])),'热度小样本必须隐藏')
+    if key=='DRAFT-ONE':
+        require(version(sample['base']) and sample['base']>0 and version(sample['revision'])
+                and sample['revision']==1 and sample['state']=='pending','待审草稿区分策略基准和草稿修订')
+    if key=='REVIEW-REPORTS':
+        require(not re.search(r'"(?:stars|comment|actor|reason|mealId|appeal|author)"\s*:',row['返回样例'],re.I),
+                '管理举报清单不能回显评价、申诉、操作者或私密记录')
+
+
 def require(ok,message):
     if not ok:
         raise ValueError(message)
@@ -308,6 +379,8 @@ def validate(rows):
         require(isinstance(sample,dict) and sample,f'{key} 返回样例')
         if key in EXCERPTS:
             validate_excerpt(row,sample)
+        if key in ADMIN:
+            validate_admin(row,sample)
         require(not re.search(r'\b[A-Za-z]:[\\/]|/Users/|/home/|PRIVATE KEY|Bearer\s+\S|github_pat_|gh[pousr]_\w{20,}',
                               ' '.join(row.values())),f'{key} 需脱敏')
         require(not re.search(r'"(?:token|password|secret|credential|address|email|jpeg|uid)"\s*:',

@@ -148,6 +148,48 @@ class TableTests(unittest.TestCase):
             with self.subTest(key=key,field=field),self.assertRaises(ValueError):
                 table.validate(rows)
 
+    def test_p1_requires_real_routes_evidence_and_no_privacy_leak(self):
+        for key,field,value in (
+            ("ADMIN-ACTION","方法","PUT"),("EFFECTIVE","路径","/v2/bootstrap"),
+            ("CONFIG-REVIEW","参数类型与单位","ok 布尔"),
+            ("VENUE-PREVIEW","测试命令","python -m unittest discover -s server"),
+            ("ADMIN-MEDIA","Web接入","lab 已放行"),("SESSION","版本与兼容性","仅提案"),
+            ("USERS","实测证据","服务实测=其他"),("HEAT","返回样例",'{"views24h":null,"consentedToday":null}'),
+            ("REVIEW-REPORTS","返回样例",'{"items":[{"comment":"私密原评"}],"nextCursor":null,"total":1,"rating_version":2}'),
+            ("CONFIG-REVIEW","返回样例",'{"state":"approved","config_version":1,"effectiveVersion":1,"traceId":"bad"}'),
+            ("ACCESS","限流","429 已实测通过"),("SESSION","限流","429 已测"),("LINK","跨端实测","PASS")):
+            rows=deepcopy(self.rows)
+            entry=next(r for r in rows if r["编号"]==key)
+            entry[field]=value
+            if key=="LINK":
+                entry["实测证据"]="服务实测=P1-api.md test_admin_api.py"
+            with self.subTest(key=key,field=field),self.assertRaises(ValueError):
+                table.validate(rows)
+
+    def test_p1_heat_every_sample_including_later_windows(self):
+        for invalid in (None, {}, {"views24h": 0, "consentedToday": 8}, "5"):
+            rows=deepcopy(self.rows)
+            entry=next(r for r in rows if r["编号"]=="HEAT")
+            data=json.loads(entry["返回样例"])
+            data["heat"]["items"].append(invalid)
+            entry["返回样例"]=json.dumps(data)
+            with self.subTest(invalid=invalid),self.assertRaises(ValueError):
+                table.validate(rows)
+
+    def test_p1_heat_minimum_and_draft_revision(self):
+        for key in ("HEAT","DRAFT-ONE"):
+            for invalid in (False,-1,0,1.1,"7"):
+                rows=deepcopy(self.rows)
+                entry=next(r for r in rows if r["编号"]==key)
+                data=json.loads(entry["返回样例"])
+                if key=="HEAT":
+                    data["heat"]["items"][0]["views24h"]=invalid
+                else:
+                    data["revision"]=invalid
+                entry["返回样例"]=json.dumps(data,ensure_ascii=False)
+                with self.subTest(key=key,invalid=invalid),self.assertRaises(ValueError):
+                    table.validate(rows)
+
     def test_review_endpoints_stay_separate_from_admin_proposal(self):
         rows = {r["编号"]:r for r in self.rows}
         names = ["PLACE-REVIEWS","PLACE-RATE","PLACE-WITHDRAW","OFFER-REVIEWS","OFFER-RATE","OFFER-WITHDRAW",
