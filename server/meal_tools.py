@@ -10,6 +10,7 @@ else:
 Problem = store.Problem
 TAGS = ("清淡", "少油", "家常", "浓味", "甜口", "香辣", "不辣")
 AVOID = ("花生", "香菜", "猪肉", "牛肉", "鸡蛋", "海鲜")
+CATEGORIES = ("饭类", "面食", "小吃", "轻食", "饮品", "其他")
 LIMIT = dict(type="integer", minimum=1, maximum=5)
 HANDLE = dict(type="string", description="本次搜索结果中的 handle，如 m1。不能用菜名、序号或猜测。")
 
@@ -20,13 +21,16 @@ def _labels(allowed):
 
 
 SEARCH = dict(limit=LIMIT, keyword=dict(type="string", minLength=1, maxLength=30,
-              description="仅用户明确提及的菜名或食堂名片段，不填口味、价格或泛称"),
+              description="仅明确提及的菜名、食堂、窗口、规格片段。口味用 softLikes，类别用 category"),
+              category=dict(type="string", enum=list(CATEGORIES), description="仅指定类别，如想吃米饭用饭类，想吃面用面食"),
               budgetCents=dict(type="integer", minimum=1, maximum=50000,
                                description="只在用户明确要求更低上限时填写，单位是分"),
               light=dict(type="boolean", enum=[True], description="明确要求清淡"),
               strict=dict(type="boolean", enum=[True], description="明确要求严格不辣"),
               yesterday=dict(type="boolean", enum=[True], description="明确排除昨天吃过的菜"),
-              softLikes=_labels(TAGS), avoid=_labels(AVOID))
+              softLikes=dict(_labels(TAGS),description="本次点明的口味优先于长期偏好，如想吃辣用香辣、重口味用浓味"),
+              avoidTags=dict(_labels(TAGS),description="明确不喜欢的口味，如不喜欢清淡填清淡。不吃辣请使用 strict。"),
+              avoid=_labels(AVOID))
 
 
 def _spec(name, description, properties, *required):
@@ -64,6 +68,8 @@ def _validate(name, args):
             _require(type(value) is int and spec["minimum"] <= value <= spec["maximum"])
         elif key == "keyword":
             _require(type(value) is str and 1 <= len(value) <= 30 and value.strip() and value.isprintable())
+        elif key == "category":
+            _require(type(value) is str and value in CATEGORIES)
         elif key == "handle":
             _require(type(value) is str)
         else:
@@ -77,6 +83,8 @@ def _validate(name, args):
 def _scope(conn, state, initial, args):
     _require(initial.get("action","rank") == "rank" and not {"offer","revision","previous"} & initial.keys())
     cfg, meta, effective = ranking._request(conn, state, initial)
+    if "category" in args:
+        _require(args["category"] in cfg["categories"])
     if initial["day"] != policy.today(conn, initial["campus"]):
         raise Problem(409, "changed")
     cents = args.get("budgetCents", effective["budgetCents"])
@@ -96,15 +104,19 @@ def _scope(conn, state, initial, args):
     return scope
 
 
-def _search(conn, state, scope, limit, *, keyword="", distinct=False, previous=None):
+def _search(conn, state, scope, limit, *, keyword="", category="", priority=(), avoided=(), distinct=False, previous=None):
     # Filter by stable ids, then use the normal ranking rules. A name match never
     # implies that the offer is in stock, within budget or safe for this account.
     skip = set(scope.get("skipped", []))
     places = {}
-    if keyword or distinct:
+    if keyword or category or distinct or avoided:
         word = store.normalized(keyword)
         for row in store.select_items(conn, scope["campus"],scope["day"],scope["period"]):
-            if word and not any(word in store.normalized(row[k]) for k in ("name","place")):
+            if not set(avoided).isdisjoint(row["tags"]):
+                skip.add(row["id"])
+            if category and row["category"] != category:
+                skip.add(row["id"])
+            if word and not any(word in store.normalized(row[k]) for k in ("name","place","stall","spec")):
                 skip.add(row["id"])
             places.setdefault(row["placeId"],set()).add(row["id"])
     query = dict(scope, action="replace", previous=previous) if previous else scope
@@ -112,7 +124,7 @@ def _search(conn, state, scope, limit, *, keyword="", distinct=False, previous=N
     unique = False
     # ranking.select returns up to three cards. Bound the number of extra pages.
     for _ in range(limit):
-        result = ranking.select(conn,state,dict(query,skipped=sorted(skip)))
+        result = ranking.select(conn,state,dict(query,skipped=sorted(skip)),meal_priority=priority)
         if not items:
             unique = result["total"] == 1
         page = result["items"]
@@ -188,7 +200,11 @@ def execute(conn, user, name, args, context):
     limit = args.get("limit",3)
     extra = {}
     if name in ("search_meals","list_places"):
-        items,unique = _search(conn,state,scope,limit,keyword=args.get("keyword",""),distinct=name=="list_places")
+        filters = dict(priority=tuple(args.get("softLikes",[])),category=args.get("category",""),
+                       avoided=tuple(args.get("avoidTags",[])))
+        items,unique = _search(conn,state,scope,limit,keyword=args.get("keyword",""),
+                               distinct=name=="list_places",**filters)
+        context["_filters"] = filters
     elif name == "compare_meals":
         items = [_lookup(conn,state,scope,offers,h) for h in args["handles"]]
         extra["differenceCents"] = api.compare(items)["differenceCents"]
@@ -196,7 +212,7 @@ def execute(conn, user, name, args, context):
         row = _lookup(conn,state,scope,offers,args["handle"])
         items = [row]
         if name == "find_alternatives":
-            items,unique = _search(conn,state,scope,limit,previous=row["id"])
+            items,unique = _search(conn,state,scope,limit,previous=row["id"],**context.get("_filters",{}))
         elif name in ("prepare_favorite","prepare_meal"):
             extra["action"] = name.removeprefix("prepare_")
             _require_intent(context,extra["action"],args["handle"],row)

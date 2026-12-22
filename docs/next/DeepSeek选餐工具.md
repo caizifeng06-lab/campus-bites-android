@@ -18,31 +18,43 @@
 
 | 调用名称 | 示例 | 结果与限制 |
 | --- | --- | --- |
-| search_meals | 十五元以内，清淡点，不吃花生，别太油腻 | 按本餐条件查询 1–5 道可售菜。用整数分计价，优先考虑口味，不能自动加预算 |
+| search_meals | 十五元以内，清淡点，不吃花生，别太油腻 | 按本餐条件查询 1–5 道可售菜。用整数分计价，优先考虑本次口味，不能自动加预算 |
 | list_places | 十五元以内，按食堂找，每家推荐一道 | 每个地点最多一道符合条件的代表菜 |
+| select_meals | 今天想吃辣，推荐两道菜 | 在本轮最多五份合格候选中按需选取，明确口味优先于长期偏好 |
+| answer_question | 为什么推荐这些？第二道和第一道差在哪？ | 直接回答，保留刚才的卡片，不重新发起选餐 |
+| answer_question 附 entry | 想找人一起吃，在哪里参加？ | 提供「打开一起吃」，学生点开后再决定是否加入 |
+| next_batch | 换一批 | 保留预算和忌口，排除已展示的菜品。换餐厅时按店铺编号排除 |
+| out_of_scope | 写一段代码 | 固定回复「让我们专注到选餐吧」，无操作入口，不污染前面的对话 |
 | compare_meals | 十五元以内，帮我比较两道菜 | 引用本次两份不同候选。相同规格才给出可比价差 |
 | check_offer | 帮我核实第一道是否还有供应 | 再查候选的供应、价格和版本 |
-| find_alternatives | 换一道同窗口的菜 | 根据本轮查出的候选找替代，优先同一窗口 |
+| find_alternatives | 换一道同窗口的菜 | 旧工具协议用于当次同窗口替换。对话模式使用 next_batch |
 | prepare_favorite | 推荐两道菜，帮我收藏第一道 | 仅当动作和指代匹配时给出草稿，由本人点收藏再确认 |
 | prepare_meal | 推荐两道菜，帮我记下第二道 | 由本人点去记餐，确认菜品、金额和反馈，再保存 |
 
-每次输入独立查询。「第一道」指本轮结果顺序，不能跨对话猜测。准备操作不写数据库。没有下单、支付、自动发表评价、删除记录、修改档案或访问管理功能的工具。
+「第一道」指同一对话中最近展示的菜。Android 可回看最近四轮摘要。新对话移除手机内存中的引用，关闭页面需重新同意。准备操作不写数据库。没有下单、支付、自动发表评价、删除记录、修改档案或访问管理功能的工具。
+
+例如本餐上限为 15 元，问「我不喜欢辣也不喜欢清淡的菜，预算20元吃什么？」时，对话保留 15 元上限，选择明确标有不辣、没有香辣和清淡标签的候选。清淡与辣度分开判断。avoidTags 在选菜、按店查找和换一批时生效，返回的 avoidedTags 供手机复核。若原话上限更高，返回 requestedBudgetCents 并显示实际采用的上限。若希望提高预算，需自己调整本餐条件并开始新对话。
+
+餐厅推荐依据校内当餐已核实菜品，展示餐厅名、店铺评分、代表菜和价格。点「进店看菜单」进入该店，查看周边参考信息可以打开「发现」。功能入口只支持选餐、发现、记录、手填记餐、报表、美团订单导入、口味档案、收藏与避雷、清单、计划、一起吃、热度、我的评价及推荐历史。模型不能传入任意链接，入口不会自动提交、加入房间或读取图片。
 
 ## 协议与数据边界
 
 - GET /v2/bootstrap 仅在后端已启用模型时声明 mealAssistant，直接查菜需要 toolsVersion 为 1。普通服务和自动测试默认不启用外部调用。Android 不接收模型密钥。
 - POST /v2/ai/tools 要求学生 Bearer 会话、version 为 1、requestId 为小写 UUID v4、consent 为 true、text 为 1–200 字、scope 为当前本餐的 rank 请求。scope 保留校区、日期、餐次、排除项、偏好、跳过列表、moneyVersion 2 与三个版本号。不可传任意工具、用户编号、网址、SQL 或自定义系统提示。
-- 模型第一轮调用查菜或按店查询。按店查询和无候选时直接结束。需要第二轮时，食间仅回传本轮临时编号、价格分值、白名单口味标签和数量。模型可进一步调用工具，或以 show_results 结束并由食间重新查询。消息中不附加身份、档案、订单、原始菜名、店名、菜单文案或图片。用户主动写入句子里的信息会随句子发出，客户端和服务端均做基础敏感信息拦截。
-- 只接受一个合法函数调用，最多两轮。服务器在模型返回后重新读取登录状态、用户数据版本、目录、配置和供应。只有后端查得的菜品进入 items。返回 version、tools、items、scope、action、tokens，同规格比较另含 differenceCents。可用动作是 choose、favorite、meal。手机核对授权、预算、配料、价格与版本，然后才能进入既有操作页。
+- 支持 conversationVersion 1 时，请求可带 conversation 对象，包含 version 1 和可选的 previous。previous 只能是上次成功返回的 conversation.id。服务端会话仅驻留内存，每条引用 10 分钟有效，最多保留 128 条，后续访问时清理过期条目。它与登录会话、账号、餐次及数据版本绑定，失效返回 409。上下文保留最近四条用户或助手消息、已核实的候选引用及最近展示编号。超范围问题不加入后续模型上下文。
+- 用户确认后，对话模式发送本次输入、有限的近期对话，以及需要解释或选择时的临时编号、公开菜名、类别、规格、价格、标签、店名、窗口和汇总评分。不会主动附加账号、订单、私人评价、长期口味档案、数据库主键或图片。用户写入句子的信息可能被发送，客户端和服务端均做基础敏感信息拦截。旧版未声明 conversation 时继续使用原有最小字段。
+- 模型用受限工具区分解释、功能引导、超范围请求和查找。文字回答返回 action 为 answer、items 为空，conversation 中有 answer 和可选 entry，无 scope。文字不能直接变为菜品或操作。无关话题由模型判别，服务端生成固定提示。问题分类和自然语言解释仍可能有误，不能据此确认过敏安全。
+- 每步只接受一个合法函数调用，每次发送最多两步。服务器在模型返回后重新读取登录状态、用户数据版本、目录、配置和供应。只有后端查得的菜品进入 items。返回 version、tools、items、scope、action、tokens，同规格比较另含 differenceCents。菜品卡片可用动作是 choose、favorite、meal。手机核对授权、预算、配料、价格与版本，然后才能进入既有操作页。
 - 400 表示条件不清、字段或工具参数错误，401 需要重新登录，403 表示权限或授权不符，409 表示候选、请求或版本已变，429 表示限流或额度耗尽，502、503、504 表示返回不可信、服务不可用或超时。请求失败不自动重发。用户可回到本机识别或手选。离开等待页无法撤销已发出的模型请求。
 - 两条 AI 路径共享单进程限制。每名学生每分钟最多 6 次模型请求，每人同时 1 次，服务同时 3 次，单次服务启动累计 30 次，失败也计数。5 分钟内同账号同请求的旧草稿可重用，工具请求重复则拒绝，防止旧菜价复用。单次 HTTPS 套接字超时 12 秒，手机工具请求读取超时 38 秒。用量统计来自模型返回值，不等价于实际账单。多进程共享计量和公网托管不在本机演示范围。
 
 ## 复核入口
 
-服务使用 [DeepSeek Chat Completions](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/) 的函数工具格式，模型为 [deepseek-flash](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)。[本轮记录](../reviews/AI-live-tools.md) 区分真实调用和离线断言。运行以下命令不会发起付费请求。
+服务使用 [DeepSeek Chat Completions](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/) 的函数工具格式，模型为 [deepseek-flash](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)。[初版工具](../reviews/AI-live-tools.md)和[对话复测](../reviews/AI-dialogue.md)分别记录真实调用和离线断言。运行以下命令不会发起付费请求。
 
 ~~~powershell
-python -B -m unittest discover -s server -p test_ai_dispatch.py -v
+python -B -m unittest discover -s server -p 'test_ai*.py' -v
+python -B -m unittest discover -s tools -p test_ai_priority.py -v
 python -B -m unittest discover -s server -p 'test_meal*.py' -v
 .\gradlew.bat --offline testDebugUnitTest assembleDebug
 ~~~

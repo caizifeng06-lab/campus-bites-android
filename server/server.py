@@ -315,7 +315,8 @@ def application(db):
                                                     "/v2/compare") or path.startswith("/v2/offers/")):
                     result = public_api.read(conn,path,env.get("QUERY_STRING",""))
                     if path=="/v2/bootstrap" and meal_assistant.engine.key:
-                        result["mealAssistant"]=dict(version=1,provider="DeepSeek",text=True,images=False,toolsVersion=1)
+                        result["mealAssistant"]=dict(version=1,provider="DeepSeek",text=True,images=False,
+                                                     toolsVersion=1,conversationVersion=1)
                 else:
                     result = route(conn, method, path, env.get("HTTP_AUTHORIZATION",""), body,
                                    env.get("QUERY_STRING",""))

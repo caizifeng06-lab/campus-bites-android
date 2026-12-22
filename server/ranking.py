@@ -4,6 +4,7 @@ import json
 from collections import Counter
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
+from itertools import groupby
 
 if __package__:
     from . import explore, catalog_store as store, policy, public_api as api, reviews
@@ -279,8 +280,16 @@ def _order(row):
     return -row["score"], row["priceCents"], row["id"]
 
 
-def _ordered(rows, f):
+def _ordered(rows, f, meal_priority=frozenset()):
     ordered = sorted(rows,key=_order)
+    if meal_priority:
+        # Compare this request's taste matches before scores. Neither the stored
+        # profile nor exploration can move an unmatched dish ahead of a match.
+        def hits(row):
+            return len(meal_priority.intersection(row["tags"]))
+        ordered.sort(key=hits, reverse=True)
+        if f.get("explore"):
+            return [row for _,group in groupby(ordered,hits) for row in explore.diversify(list(group))]
     return explore.diversify(ordered) if f.get("explore") else ordered
 
 
@@ -318,7 +327,9 @@ def _why(first, other, alternate, signals):
     rival = other["name"]
     if rival==first["name"]:
         rival = "另一份"+rival+"（"+other["stall"]+" "+other["spec"]+"）"
-    if first["score"]==other["score"]:
+    requested = signals.get("mealPriority", frozenset())
+    if first["score"]==other["score"] and (
+            len(requested.intersection(first["tags"])) == len(requested.intersection(other["tags"]))):
         gap = other["priceCents"]-first["priceCents"]
         if not gap:
             return "和"+rival+"同价，偏好匹配也并列。"
@@ -326,6 +337,8 @@ def _why(first, other, alternate, signals):
     for factor in sorted(first["factors"],key=lambda x:x["points"],reverse=True):
         positions = alternate[factor["key"]]
         if factor["promoted"] and positions[other["id"]] < positions[first["id"]]:
+            if factor["key"].startswith("meal:") and factor["key"][5:] in requested:
+                return "这份符合你这餐的「"+factor["key"][5:]+"」偏好。不考虑这项，"+rival+"会排在它前面。"
             return "这份"+factor["label"]+"。不考虑这项，"+rival+"会排在它前面。"
     for factor in other["factors"]:
         positions = alternate[factor["key"]]
@@ -338,6 +351,7 @@ def _explain(choices, cfg, f, signals, action):
     """Recompute across the same eligible population, including unseen rows."""
     visible = choices[:min(cfg["topN"], 3)]
     normal = action in ("rank", "batch")
+    requested = (signals or {}).get("mealPriority", frozenset())
     alternate = {}
     minimum = min((row["priceCents"] for row in choices), default=None)
     for rank, row in enumerate(visible, 1):
@@ -348,8 +362,9 @@ def _explain(choices, cfg, f, signals, action):
             if normal and key not in alternate:
                 # Removing a taste may admit a third tag into the two counted preferences.
                 rescored = (_ranked(other, cfg, f, signals, None, key) for other in choices)
+                remaining = requested - {key[5:]} if key.startswith("meal:") else requested
                 alternate[key] = {other["id"]: pos for pos, other in
-                                  enumerate(_ordered(rescored,f), 1)}
+                                  enumerate(_ordered(rescored,f,remaining), 1)}
             without = alternate[key][row["id"]] if normal else rank
             factor.update(withoutRank=without, promoted=normal and without > rank and factor["points"] > 0)
         promoted = [x for x in row["factors"] if x["promoted"]]
@@ -363,12 +378,13 @@ def _explain(choices, cfg, f, signals, action):
             def priority(x):
                 positions = alternate[x["key"]]
                 reversed_pair = rank < len(choices) and positions[choices[rank]["id"]] < x["withoutRank"]
-                return reversed_pair, x["withoutRank"], x["points"]
+                explicit = x["key"].startswith("meal:") and x["key"][5:] in requested
+                return explicit, reversed_pair, x["withoutRank"], x["points"]
             decisive = max(promoted, key=priority)
             fact = decisive["label"]+"，因此排到前面"
         elif rank == 1 and signals["recent"] and row["id"] not in signals["recent"] and any(
                 r["id"] in signals["recent"] for r in choices):
-            restored = _ordered((_ranked(other,cfg,f,signals,None,"recent") for other in choices),f)
+            restored = _ordered((_ranked(other,cfg,f,signals,None,"recent") for other in choices),f,requested)
             position = next(i for i,other in enumerate(restored,1) if other["id"] == row["id"])
             if position > 1:
                 row["comparison"] = dict(key="recent",label="近期吃过",source="meals",withoutRank=position)
@@ -455,7 +471,7 @@ def _trial(rows, meta, f, signals, batch, key, value):
                        for r in added[:3]])
 
 
-def select(conn, state, body):
+def select(conn, state, body, *, meal_priority=()):
     confirming = type(body) is dict and body.get("action") == "confirm"
     cfg, meta, f = _request(conn, state, body, require_version=confirming)
     previous = None
@@ -468,6 +484,8 @@ def select(conn, state, body):
     else:
         rows = list(store.select_items(conn, meta["campus"], meta["day"], meta["period"]))
         signals = _signals(cfg, meta, state, rows)
+        requested = frozenset(meal_priority).intersection(f["softLikes"])
+        signals["mealPriority"] = requested
         if f["explore"]:
             signals["activity"]=explore.recent(conn,state,meta["day"])
             signals["anchor"]=next((r for r in rows if r["id"]==f["anchor"]),None)
@@ -497,9 +515,10 @@ def select(conn, state, body):
         choices = [_ranked(row,cfg,f,signals,previous) for row in choices]
         if previous:
             window = previous["windowId"]
-            choices.sort(key=lambda r: (not (window and window == r["windowId"]), r["priceCents"], r["id"]))
+            choices.sort(key=lambda r: (-len(requested.intersection(r["tags"])),
+                                        not (window and window == r["windowId"]), r["priceCents"], r["id"]))
         else:
-            choices = _ordered(choices,f)
+            choices = _ordered(choices,f,requested)
         if choices:
             status = "ok"
         elif not available:

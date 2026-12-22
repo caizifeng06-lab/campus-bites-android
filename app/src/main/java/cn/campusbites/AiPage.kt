@@ -26,10 +26,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** May return from a comparison. Never reuse a draft across menu refreshes or accounts. */
-internal class AiPreview(val text:String,val result:ToolResult,private val cfg:J,private val me:J,
-                         private val scope:MealScope){
+internal data class AiExchange(val question:String,val answer:String)
+
+/** Only the latest verified cards are actionable. History is display-only and stays in memory. */
+internal class AiPreview(val text:String,val result:ToolResult?,private val cfg:J,private val me:J,
+                         private val scope:MealScope,val turn:AiConversation?,val history:List<AiExchange>){
     fun current(b:Bites)=b.cfg===cfg && b.me===me && b.f==scope && b.member
+    fun rebound(b:Bites)=AiPreview(text,result,b.cfg,b.me,b.f,turn,history)
+    fun recap()=AiExchange(text,turn?.answer ?: result?.items.orEmpty().joinToString("、"){it.s("name")}
+        .ifEmpty{"当时没有符合条件的菜"})
 }
 
 private fun Bites.aiEnabled()=cfg.o("mealAssistant").run{
@@ -38,6 +43,11 @@ private fun Bites.aiEnabled()=cfg.o("mealAssistant").run{
 
 @Composable
 internal fun AiPage(b:Bites,send:suspend (J)->J?={b.background("/v2/ai/tools",it)}){
+    key(b.epoch,b.me.s("uid"),b.f.campus,b.f.period,b.f.day){AiThread(b,send)}
+}
+
+@Composable
+private fun AiThread(b:Bites,send:suspend (J)->J?){
     val cfg=b.cfg
     val scope=b.f
     val me=b.me
@@ -46,7 +56,8 @@ internal fun AiPage(b:Bites,send:suspend (J)->J?={b.background("/v2/ai/tools",it
     val resume=remember { b.spokenReturn }
     var input by remember { mutableStateOf(resume?.input.orEmpty()) }
     LaunchedEffect(resume){if(b.spokenReturn===resume)b.spokenReturn=null}
-    var approved by remember(me.s("uid")){mutableStateOf(false)}
+    val chat=cfg.o("mealAssistant").opt("conversationVersion")==1
+    var approved by remember(me.s("uid"),chat){mutableStateOf(false)}
     var confirm by remember(cfg,me,scope){mutableStateOf(false)}
     var last by remember {mutableStateOf(b.aiPreview?.takeIf { it.current(b) }?.text.orEmpty())}
     var preview by remember {mutableStateOf(b.aiPreview?.takeIf { it.current(b) })}
@@ -70,7 +81,8 @@ internal fun AiPage(b:Bites,send:suspend (J)->J?={b.background("/v2/ai/tools",it
         if(scope.softLikes.isNotEmpty())add("优先"+scope.softLikes.joinToString("、"))
     }.joinToString(" · ")
     val scroll=rememberScrollState()
-    val cards=preview?.takeIf { it.current(b) }?.result
+    val current=preview?.takeIf { it.current(b) }
+    val cards=current?.result
     val problem=when{
         input.length>200->"请缩短到 200 字以内"
         privateMealInput(input)->"请先删去个人信息"
@@ -103,33 +115,53 @@ internal fun AiPage(b:Bites,send:suspend (J)->J?={b.background("/v2/ai/tools",it
         if(!approved){confirm=true;return}
         val ticket=++sequence
         last=sentence
-        preview=null
-        b.aiPreview=null
         error=""
         val task=coroutine.launch(start=kotlinx.coroutines.CoroutineStart.LAZY){
             try{
                 requireNotNull(ceiling)
                 val body=obj("version" to 1,"consent" to true,"text" to sentence,
                     "requestId" to UUID.randomUUID().toString(),"scope" to aiToolScope(scope,cfg))
+                if(chat)body.put("conversation",obj("version" to 1).apply{
+                    current?.turn?.let{put("previous",it.id)}
+                })
                 val reply=send(body) ?: error("session expired")
                 if(ticket!=sequence)return@launch
-                val result=aiToolResult(reply,scope,cfg,ceiling,me.o("profile"))
-                val answer=AiPreview(sentence,result,cfg,me,scope)
+                val turn=if(chat)aiConversation(reply) else null
+                val result=if(turn?.answer!=null)cards else aiToolResult(reply,scope,cfg,ceiling,me.o("profile"))
+                val history=if(chat && current!=null)(current.history+current.recap()).takeLast(4) else emptyList()
+                val answer=AiPreview(sentence,result,cfg,me,scope,turn,history)
                 if(answer.current(b)){
                     preview=answer
                     b.aiPreview=answer
                     input=""
                 }else error="菜单或本餐条件变了，请重新发送。"
             }catch(e:CancellationException){throw e}
-            catch(e:Exception){if(ticket==sequence)error=toolError(e)}
+            catch(e:Exception){
+                if(ticket==sequence){
+                    if(e is CloudError && e.status==409 && e.code=="context_expired"){
+                        approved=false
+                        preview=null
+                        b.aiPreview=null
+                    }
+                    error=toolError(e)
+                }
+            }
             finally{if(ticket==sequence)running=null}
         }
         running=task
         task.start()
     }
     fun select(x:J,route:Route){
-        if(cards==null || b.busy || waiting || preview?.current(b)!=true || !enabled)return
+        if(current==null || cards==null || b.busy || waiting || !current.current(b) || !enabled)return
         focus.clearFocus()
+        if(route==Route.Discover){
+            val placeId=x.s("placeId")
+            if(cards.places && validId(placeId) && x in cards.items){
+                b.discovery=DiscoveryState().apply{enter(placeId)}
+                b.go(Route.Discover)
+            }
+            return
+        }
         b.change(cards.scope,trial=true,keepDraft=true,afterChange={
             when{
                 b.f!=cards.scope || !b.member || b.me.s("uid")!=me.s("uid") ||
@@ -138,11 +170,19 @@ internal fun AiPage(b:Bites,send:suspend (J)->J?={b.background("/v2/ai/tools",it
                 route==Route.Favorite && x.id() in b.me.strings("favorites")->b.message="这道菜已收藏"
                 route==Route.Home->b.choose(x)
                 else->{
-                    b.aiPreview=AiPreview(last,cards,b.cfg,b.me,b.f)
+                    b.aiPreview=current.rebound(b)
                     if(route==Route.Compare)b.compare(cards.items[0],cards.items[1]) else b.go(route,x)
                 }
             }
         })
+    }
+    fun openEntry(){
+        if(current==null)return
+        val entry=current.turn?.entry ?:return
+        if(b.busy || waiting || !current.current(b) || !enabled)return
+        focus.clearFocus()
+        if(entry.route==Route.Discover)b.discovery=DiscoveryState()
+        b.go(entry.route)
     }
     fun cancel(){
         stop()
@@ -151,11 +191,12 @@ internal fun AiPage(b:Bites,send:suspend (J)->J?={b.background("/v2/ai/tools",it
     BackHandler(waiting){cancel()}
     LaunchedEffect(sequence){scroll.scrollTo(0)}
     if(confirm)AlertDialog(onDismissRequest={confirm=false},containerColor=Color.White,
-        title={Text("用 DeepSeek 帮你选餐？",style=MaterialTheme.typography.headlineSmall)},
+        title={Text(if(chat)"和 DeepSeek 对话？" else "用 DeepSeek 帮你选餐？",style=MaterialTheme.typography.headlineSmall)},
         text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
             Text(input,Modifier.fillMaxWidth().background(Mint,RoundedCornerShape(14.dp)).padding(14.dp))
-            Text("本次对话中，你发送的每句话都会交给 DeepSeek。比较菜品时还会发送临时编号、价格和口味标签。请删去个人信息。")
-            Text("每句话最多调用两次，按用量计费。不会附带账号、订单或历史。收藏和记餐仍由你确认。",color=Muted)
+            Text(if(chat)"DeepSeek 会看到你这次的输入、近期提问，以及少量候选的公开菜名、价格、口味标签、商家和评分。请删去个人信息。"
+                else "DeepSeek 会收到你发送的每句话、候选临时编号、价格和口味标签。请删去个人信息。")
+            Text("每句话最多调用两次，按用量计费。不会附带账号、订单或长期口味档案。收藏和记餐仍由你确认。",color=Muted)
         }},
         confirmButton={TextButton({
             if(confirm && !b.busy && b.member && b.cfg===cfg && b.me===me && b.f==scope){
@@ -192,7 +233,7 @@ internal fun AiPage(b:Bites,send:suspend (J)->J?={b.background("/v2/ai/tools",it
                     initial->AiWelcome(height>=490.dp,!b.busy && !confirm,limits,ceiling,::ask)
                     else->{
                         Row(Modifier.align(Alignment.End),verticalAlignment=Alignment.CenterVertically){
-                            if(!waiting && input.isEmpty())IconButton({input=last},enabled=!b.busy){
+                            if(!waiting && input.isEmpty() && current?.turn?.focusOnly!=true)IconButton({input=last},enabled=!b.busy){
                                 Icon(Icons.Outlined.Edit,"修改原话",Modifier.size(18.dp),tint=Muted)
                             }
                             Text(last,Modifier.background(Color(0xFFFFE2D6),RoundedCornerShape(18.dp,18.dp,4.dp,18.dp))
@@ -202,13 +243,15 @@ internal fun AiPage(b:Bites,send:suspend (J)->J?={b.background("/v2/ai/tools",it
                             waiting->{
                                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                     AiSpark(Modifier.size(20.dp))
-                                    Text("AI 正在为你选餐…",Modifier.semantics{liveRegion=LiveRegionMode.Polite},
+                                    Text("AI 正在思考…",Modifier.semantics{liveRegion=LiveRegionMode.Polite},
                                         style=MaterialTheme.typography.titleMedium)
                                 }
                                 LinearProgressIndicator(Modifier.fillMaxWidth())
                                 TextButton(::cancel){Text("停止等待")}
                             }
-                            cards!=null->AiAnswer(cards,me,!b.busy,::select)
+                            current!=null && error.isEmpty()->key(current){
+                                AiResponse(current,me,!b.busy,::select,::ask,::openEntry)
+                            }
                             else->{
                                 Text(error.ifEmpty{"菜单或本餐条件变了，请重新核对。"},
                                     Modifier.semantics{liveRegion=LiveRegionMode.Polite},color=Jade)
@@ -224,7 +267,7 @@ internal fun AiPage(b:Bites,send:suspend (J)->J?={b.background("/v2/ai/tools",it
                 problem.isNotBlank()->problem
                 !b.member->"登录后可使用 AI，原话会为你保留"
                 waiting->"收藏和记餐都需要你确认"
-                approved->"每次单独查找，请写完整要求 · DeepSeek"
+                approved && chat->"可以继续追问，也可以换个口味 · DeepSeek"
                 else->"由 DeepSeek 提供支持 · 请勿输入个人信息"
             }
             AiComposer(if(waiting)"" else input,{input=it},hint,!waiting && !b.busy && !confirm,

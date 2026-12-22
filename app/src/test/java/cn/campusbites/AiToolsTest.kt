@@ -26,6 +26,15 @@ class AiToolsTest {
         return obj("version" to 1,"scope" to returned,"tools" to listOf("search_meals","prepare_favorite"),
             "action" to "favorite","items" to listOf(item))
     }
+    @Test fun dislikesAndLowerCeilingStayVisibleAndChecked(){
+        val r=reply().put("avoidedTags",A(listOf("清淡"))).put("requestedBudgetCents",2000)
+        val result=aiToolResult(r,scope,cfg,1500)
+        assertTrue(result.conditions.contains("本餐上限"))
+        assertTrue(result.conditions.contains("不选清淡"))
+        item.put("tags",A(listOf("不辣","清淡")))
+        assertTrue(runCatching{aiToolResult(r,scope,cfg,1500)}.isFailure)
+        assertTrue(toolError(CloudError(400,"bad_tool_arguments")).contains("条件"))
+    }
     @Test fun rankRequestRetainsPinsSkipsAndPreciseBudget(){
         val request=aiToolScope(scope.withLimit(949),cfg)
         assertEquals(949,request.i("budgetCents"))
@@ -35,6 +44,24 @@ class AiToolsTest {
         assertTrue(request.strings("seen").isEmpty())
         assertEquals(scope.skipped,request.strings("skipped"))
         assertEquals(scope.exclude,request.strings("exclude").toSet())
+    }
+    @Test fun strictWhitelistForTextLinksAndPlaceIds(){
+        val turn=obj("id" to offerId,"version" to 1,"answer" to "可在应用内查看。")
+        val speech=obj("version" to 1,"conversation" to turn,"tools" to listOf("answer_question"),
+            "action" to "answer","items" to A())
+        val routes=listOf(Route.Home,Route.Discover,Route.Records,Route.Manual,Route.Report,Route.Profile,
+            Route.Marks,Route.Lists,Route.Plans,Route.Room,Route.Heat,Route.MyReviews,Route.History)
+        for(route in routes){
+            turn.put("entry",route.link)
+            assertEquals(route,aiConversation(speech).entry?.route)
+        }
+        for(bad in listOf("rating-queue","review","campusbites://open/report","https://example.org","logout",123)){
+            turn.put("entry",bad)
+            assertTrue(runCatching{aiConversation(speech)}.isFailure)
+        }
+        val places=reply().put("tools",A(listOf("list_places"))).put("action","choose")
+        item.put("placeId","not-an-id")
+        assertTrue(runCatching{aiToolResult(places,scope,cfg,1500)}.isFailure)
     }
     @Test fun onlyVerifiedOffersAndTighterLimitsMayBeActedOn(){
         val choice=aiToolResult(reply(),scope,cfg,1500)

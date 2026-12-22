@@ -32,10 +32,17 @@ def invoke(key,messages,second,requested):
     elif second:
         specs=[s for s in specs if not s["function"]["name"].startswith("prepare_")]
         specs.append(SHOW)
+    return complete_tool(key,messages,specs)
+
+
+def complete_tool(key,messages,specs,*,dialog=False):
     allowed={s["function"]["name"] for s in specs}
     answer,usage=ai.chat(key,dict(model="deepseek-flash",thinking={"type":"disabled"},stream=False,
-                                   max_tokens=320,messages=messages,tools=specs,tool_choice="required"))
+                                   max_tokens=560 if dialog else 320,messages=messages,tools=specs,
+                                   tool_choice="required"))
     calls=answer["message"].get("tool_calls")
+    if dialog and not calls and answer["finish_reason"]=="stop":
+        return (None,"out_of_scope",{}),usage
     if answer["finish_reason"]!="tool_calls" or type(calls)!=list or len(calls)!=1:
         raise Problem(502,"bad_tool_call")
     call=calls[0]
@@ -61,7 +68,7 @@ def snapshot(conn):
 
 def run(conn,user,method,data,query,authenticate):
     if user["role"]!="student":raise Problem(403,"forbidden")
-    if method!="POST" or query or set(data)!={"version","requestId","consent","text","scope"}:
+    if method!="POST" or query or type(data)!=dict or set(data)-{"conversation"}!={"version","requestId","consent","text","scope"}:
         raise Problem(400,"bad_fields")
     if data["consent"] is not True:raise Problem(403,"consent_required")
     text=ai.clean_text(data["text"])
@@ -74,6 +81,12 @@ def run(conn,user,method,data,query,authenticate):
             any(type(scope[k])!=int for k in public_api.PINS)):
         raise Problem(400,"bad_scope")
     uid=user["uid"]
+    if "conversation" in data:
+        if __package__:
+            from . import ai_conversation
+        else:
+            import ai_conversation
+        return ai_conversation.respond(conn,user,data,authenticate,text)
     with snapshot(conn):
         state=ledger.state(conn,uid)
         cfg,meta,effective=ranking._request(conn,state,scope)

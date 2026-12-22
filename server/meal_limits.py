@@ -46,7 +46,7 @@ def _number(word):
     _ask()
 
 
-def _budget(line, out):
+def _budget(line, out, spoken=None):
     found = set()
 
     def consume(m):
@@ -77,6 +77,8 @@ def _budget(line, out):
         _ask()
     if found:
         cap = found.pop()
+        if spoken is not None:
+            spoken["budgetCents"] = cap
         if "budget" in out:
             cap = min(cap,100*out.pop("budget"))
         out.update(budgetCents=min(cap,out.get("budgetCents",cap)),moneyVersion=2)
@@ -90,14 +92,25 @@ _NO_PLACE = rf"(?:不要去|不要|不想去|别去|不去|避开|排除){_YDAY}
 _NO_DISH = rf"(?:{_NO}{_YDAY}(?:吃过的|吃的|的|那)(?:那道菜|那道|道菜|菜品|菜)?|{_YDAY}(?:吃过的|吃的|的)(?:菜)?(?:不要|别推荐|不吃)了?|排除昨天)"
 
 
-def protect(text, scope, cfg):
+def protect(text, scope, cfg, *, spoken=None):
     if not isinstance(text,str) or not 1 <= len(text.strip()) <= 200:
         _ask()
     line = "".join(unicodedata.normalize("NFKC",text).split())
     if re.search(r"以外|除了|不是不|不要不|并非|不一定|并不|或者|还是吃|或|不过敏|不清淡|不要清淡|不想清淡|[两二三四五六七八九0-9]+个?人",line):
         _ask()
     out = deepcopy(scope)
-    line = _budget(line,out)
+    line = _budget(line,out,spoken)
+    if spoken is not None:
+        # Record explicit negative tastes before matching the positive word 清淡.
+        # Leave ambiguous lists intact for the ordinary restriction checks.
+        def dislike(match):
+            tag = match[1]
+            if tag in ("辣","香辣"):
+                out["strict"] = True
+            else:
+                spoken.setdefault("avoidTags",set()).add(tag)
+            return ","
+        line = re.sub(r"(?:不喜欢吃?|不爱吃?|不想吃|不要吃?)(香辣|辣|清淡|甜口|浓味|家常)(?![、和跟及])",dislike,line)
     if re.search(rf"{_SPICE}[、和跟及]",line):
         _ask()
     for key,pattern in (("yesterdayPlace",_NO_PLACE),("yesterday",_NO_DISH),
@@ -106,6 +119,8 @@ def protect(text, scope, cfg):
         if count:
             out[key] = True
     if out.get("strict") and ("辣" in line or "香辣" in out.get("softLikes",[])):
+        _ask()
+    if spoken is not None and out.get("light") and "清淡" in spoken.get("avoidTags",()):
         _ask()
     allergens = set(cfg.get("allergens",[]))
     categories = set(cfg.get("categories",[]))
