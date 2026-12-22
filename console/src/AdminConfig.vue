@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { ElDrawer } from 'element-plus'
-import { site, boot, filter, drawer, busy, modalError, service } from './store'
+import { site, boot, filter, drawer, busy, modalError, service, managesUsers } from './store'
 import { type Settings, clone } from './domain'
 import { usePanel, label, when, type Diff } from './operations'
 import ChangeDiff from './ChangeDiff.vue'
@@ -66,8 +66,18 @@ const fields = [
   { k: 'reviewTrendDays', min: 1, max: 3650, title: '评价趋势天数' },
   { k: 'reviewWeightPercent', min: 0, max: 100, title: '评价权重（%）' },
 ] as const
+const production = __LIVE__
 const live = computed(() => tab.value === '当前配置')
-const usage = computed(() => current.value?.assistantUsage)
+// The gateway also checks the role. Never render an unexpected field, even on a stale response.
+const usage = computed(() => {
+  const u = current.value?.assistantUsage
+  if (!managesUsers.value || u === undefined) return
+  if (!u || typeof u.enabled !== 'boolean') return null
+  const counters = [u.attempts, u.remaining, u.limit, u.active, u.successes, u.reportedTokens, u.cooldown]
+  if (counters.some(n => !Number.isSafeInteger(n) || n < 0) ||
+      u.limit !== u.remaining + u.attempts || u.successes + u.active > u.attempts) return null
+  return u
+})
 const history = computed(() => tab.value === '发布历史')
 const toStamp = (raw: string) => (raw ? Date.parse(raw + ':00+08:00') / 1000 : undefined)
 function load(name: string, direction = 0) {
@@ -77,6 +87,8 @@ function load(name: string, direction = 0) {
   begins.value = ''
   ends.value = ''
   close()
+  current.value = undefined
+  draft.value = undefined
   if (live.value)
     return run(
       () => service().admin<Config>('config', { campus: site.value }),
@@ -169,16 +181,20 @@ function action(k: 'withdraw' | 'approve' | 'reject' | 'submit') {
     <div v-if="failure" class="notice">
       {{ failure }} <button class="link" @click="load(tab)">重新读取</button>
     </div>
-    <section v-if="usage && live && !loading && !failure && !editing" class="ai-usage" aria-label="选餐助手用量">
-      <strong>DeepSeek · 一句话选餐</strong>
-      <span v-if="!usage.enabled">已关闭</span>
+    <section v-if="usage !== undefined && live && current && !loading && !failure && !editing"
+      class="ai-usage" aria-label="选餐助手用量" aria-live="polite">
+      <strong>DeepSeek · 选餐助手</strong>
+      <span v-if="!usage">用量数据异常，请重新读取</span>
+      <span v-else-if="!usage.enabled">已关闭</span>
       <template v-else>
-        <span>{{ !usage.remaining ? '额度已用完' : usage.cooldown ? '冷却中 ' + usage.cooldown + ' 秒' : '已启用' }}</span>
+        <span>{{ !usage.remaining ? '额度已用完' : usage.cooldown ? '冷却中 · 读取时剩余 ' + usage.cooldown + ' 秒' : '已启用' }}</span>
         <span>已请求 {{ usage.attempts }} / {{ usage.limit }} 次 · 剩余 {{ usage.remaining }} 次</span>
         <span>处理中 {{ usage.active }} · 成功 {{ usage.successes }} · 已报告 {{ usage.reportedTokens }} tokens</span>
       </template>
       <button class="link" type="button" @click="load(tab)">刷新用量</button>
-      <small>本次服务启动以来的全校区合计。超时也占用次数，费用以服务商账单为准。</small>
+      <small v-if="production">与 Android 共用的正式服务进程 · {{ when(current.server_time) }} 读取 · 重启后重新计数。</small>
+      <small v-else>本控制台服务进程 · {{ when(current.server_time) }} 读取 · 重启后重新计数，不含独立 Android 服务。</small>
+      <small v-if="usage?.enabled">全校区合计，超时也占次数。费用以服务商账单为准。</small>
     </section>
     <form v-if="!loading && live && draft && current" class="config" @submit.prevent="preview()">
       <fieldset :disabled="!editing">
@@ -285,7 +301,10 @@ function action(k: 'withdraw' | 'approve' | 'reject' | 'submit') {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 18px;
-  padding: 16px 0;
+  padding: 14px 16px;
+  margin: 14px 0;
+  border-radius: 10px;
+  background: #f1f8f5;
   font-size: 14px;
 }
 .ai-usage small {

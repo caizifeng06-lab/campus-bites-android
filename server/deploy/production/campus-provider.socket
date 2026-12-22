@@ -1,0 +1,11 @@
+[Unit]
+Description=CampusBites fixed HTTPS upstream
+[Socket]
+ListenStream=/run/campus-provider.sock
+SocketUser=campusbites
+SocketMode=0600
+Accept=yes
+MaxConnections=6
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

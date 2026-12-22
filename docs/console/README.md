@@ -1,5 +1,7 @@
 # 食间 · Web 管理控制台
 
+**2026-12-23 交接**　[生产交付单、唯一管理员与复验记录](handoff-62.md) · [Android 正式服务操作](../../server/deploy/production/README.md)。管理站与手机共用正式服务，旧演示环境已停用。
+
 **联网版交接**　[13 项导航、真实构建与公网检查](../reviews/Console-connected.md) · [服务与站点配置](../../console/deploy/README.md)。联网候选使用同域 /console-api，静态原型不能调用接口。以下为原版交接和历史演示边界。
 
 > 分级交付沿用[双机协作记录](coordination.md)。Android 和共享 Python 服务含管理 API 由移动端工作树承接，Web 页面、交互和站点由控制台负责人独立维护。P0 先验证供给和媒体。P1 US31 需要真实 APK 与隔离浏览器共用临时库验证 10 元记餐和 11 元纠错。下列原型演示与隔离服务测试分别保留，不能替代跨端验收。

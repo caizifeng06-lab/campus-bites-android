@@ -7,6 +7,7 @@
     "dev": "vite --host 127.0.0.1",
     "lab": "vite --host 127.0.0.1 --mode lab",
     "build": "vue-tsc --noEmit && vite build",
+    "build:live": "vue-tsc --noEmit && vite build --mode live",
     "build:connected": "vue-tsc --noEmit && vite build --mode connected",
     "preview": "vite preview --host 127.0.0.1",
     "test": "vitest run tests/domain.test.ts src/routes.test.ts",
