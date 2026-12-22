@@ -85,6 +85,24 @@ class SpokenDialogTest {
         assertTrue(closed && sent.isEmpty())
         assertEquals(initial,b.f)
     }
+    @Test fun networkFailurePreservesEditedRestrictionsInManualFormUntilCancel(){
+        b.f=initial
+        b.cfg=obj("campuses" to listOf("粤海"),"periods" to listOf("午餐"),
+            "tags" to listOf("清淡","不辣"),"allergens" to listOf("牛肉","花生","香菜"),
+            "categories" to listOf("面食","饭类"),"budgets" to listOf(10,12,15,18,20),
+            "placesByCampus" to obj("粤海" to listOf("一食堂")),"flags" to J())
+        b.rank=obj("effective" to obj("budget" to 19),"items" to emptyList<J>())
+        ui.setContent { MealTheme { Home(b) } }
+        tap("一句话选餐")
+        say("十二元以内，不吃花生")
+        ui.runOnIdle{b.error="服务暂不可用，请稍后重试"}
+        tap("改用手选")
+        ui.onNodeWithText("12 元").assertIsSelected()
+        ui.onNodeWithText("花生").assertIsSelected()
+        ui.onNodeWithText("牛肉").assertIsSelected()
+        tap("取消")
+        ui.runOnIdle{assertEquals(initial,b.f)}
+    }
     @Test fun missingYesterdayAndStaleEditsBlockSubmission(){
         start(records=0)
         say("不要昨天吃过的")

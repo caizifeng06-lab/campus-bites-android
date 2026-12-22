@@ -43,6 +43,7 @@ fun Home(b: Bites) {
         return
     }
     var panel by remember(b.rank) { mutableStateOf(HomePanel.Results) }
+    var manualDraft by remember(b.rank) { mutableStateOf<MealScope?>(null) }
     val scroll = b.scroll()
     // Preserve the reading position when returning from a detail or cancelled sign-in.
     var last by remember { mutableStateOf(b.rank) }
@@ -53,12 +54,16 @@ fun Home(b: Bites) {
         }
     }
     if (panel != HomePanel.Results) {
-        val close = { panel = HomePanel.Results }
+        val close = { manualDraft=null; panel = HomePanel.Results }
         BackHandler { if (!b.busy) close() }
         when(panel){
             HomePanel.Explore -> ExplorePanel(b,close)
-            HomePanel.Spoken -> SpokenDialog(b,close){panel=HomePanel.Filters}
-            HomePanel.Filters -> FilterEditor(b,close)
+            HomePanel.Spoken -> SpokenDialog(b,close){draft->
+                manualDraft=draft
+                b.error=if(draft==null)"请手动核对本餐条件，尚未应用口语输入" else ""
+                panel=HomePanel.Filters
+            }
+            HomePanel.Filters -> FilterEditor(b,close,manualDraft)
             else -> ResetMeal(b,close)
         }
         return
@@ -496,12 +501,12 @@ private fun ExplorePanel(b:Bites,close:()->Unit){
 }
 
 @Composable
-private fun FilterEditor(b: Bites, close: () -> Unit) {
+private fun FilterEditor(b: Bites, close: () -> Unit, transferred:MealScope?) {
     val initial = b.f
     val cfg = b.cfg
     val fixed = b.me.o("profile").strings("avoids")
-    var draft by remember { mutableStateOf(initial) }
-    var amount by remember { mutableStateOf(initial.budget?.toString().orEmpty()) }
+    var draft by remember { mutableStateOf(transferred?:initial) }
+    var amount by remember { mutableStateOf(draft.budget?.toString().orEmpty()) }
     Column(Modifier.fillMaxSize().imePadding()) {
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -509,6 +514,8 @@ private fun FilterEditor(b: Bites, close: () -> Unit) {
                 Text("调整条件", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
                 HomeLink("取消", b, action = close)
             }
+            if(transferred!=null)
+                Text("已带入识别条件，核对后再应用。",color=Muted,style=MaterialTheme.typography.bodySmall)
             ChoiceLabel("校区")
             ChoiceGroup {
                 cfg.strings("campuses").forEach { site ->
@@ -542,6 +549,17 @@ private fun FilterEditor(b: Bites, close: () -> Unit) {
                     }
                 }
             }
+            if(draft.yesterday || draft.yesterdayPlace || draft.softLikes.isNotEmpty() ||
+                draft.avoidCategories.isNotEmpty() || draft.explore){
+                ChoiceLabel("其他条件","点按可移除")
+                ChoiceGroup{
+                    if(draft.yesterday)ChoicePill("排除昨天已吃",true){draft=draft.copy(yesterday=false)}
+                    if(draft.yesterdayPlace)ChoicePill("排除昨天门店",true){draft=draft.copy(yesterdayPlace=false)}
+                    if(draft.explore)ChoicePill("尝鲜 "+draft.lockTag,true){draft=draft.exploring(false)}
+                    draft.softLikes.forEach{v->ChoicePill("优先"+v,true){draft=draft.copy(softLikes=draft.softLikes-v)}}
+                    draft.avoidCategories.forEach{v->ChoicePill("排除"+v,true){draft=draft.copy(avoidCategories=draft.avoidCategories-v)}}
+                }
+            }
             ChoiceLabel("用餐地点")
             ChoicePlace(b.placesFor(draft.campus), draft.place, true) { draft = draft.copy(place = it) }
         }
@@ -555,7 +573,9 @@ private fun FilterEditor(b: Bites, close: () -> Unit) {
             if (want == initial) close() else {
                 val switched = want.period != initial.period || want.campus != initial.campus
                 b.change(want.copy(seen = emptySet(), action = "rank", previous = "",
-                    skipped = if (switched) emptyList() else initial.skipped))
+                    skipped = if (switched) emptyList() else initial.skipped,
+                    lockTag = if(switched)"" else want.lockTag,anchor = if(switched)"" else want.anchor),
+                    trial=transferred!=null,keepDraft=transferred!=null)
             }
         }
     }

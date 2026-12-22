@@ -61,12 +61,12 @@ internal fun spokenWarning(draft:MealScope,member:Boolean,count:Int,unknown:Int,
 }
 
 @Composable
-fun SpokenDialog(b:Bites,close:()->Unit,onManual:()->Unit) {
+fun SpokenDialog(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit) {
     SpokenEditor(b,close,onManual){want->b.change(want,trial=true,keepDraft=true)}
 }
 
 @Composable
-internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:()->Unit,apply:(MealScope)->Unit) {
+internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,apply:(MealScope)->Unit) {
     key(b.epoch,b.f,b.cfg,b.me) {
         val lex=remember { b.vocabulary() }
         val original=b.f
@@ -206,7 +206,10 @@ internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:()->Unit,apply:(MealSc
                     if(original.campus!=draft.campus || original.period!=draft.period)
                         SpokenNotice("切换校区或餐次后会清空本餐跳过和已看记录。")
                 }
-                ProfileAction("改用手选",!busy,onManual)
+                ProfileAction("改用手选",!busy){
+                    // Never apply an ambiguous, unreviewed interpretation to the manual editor.
+                    onManual(if(review!=null && ready)draft else null)
+                }
             }
             if(review!=null){
                 Column(Modifier.fillMaxWidth().heightIn(max=120.dp).verticalScroll(rememberScrollState())
