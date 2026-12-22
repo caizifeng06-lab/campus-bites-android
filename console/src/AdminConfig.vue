@@ -13,6 +13,16 @@ type Values = Settings & {
   reviewTrendDays: number
 }
 interface Config {
+  assistantUsage?: {
+    enabled: boolean
+    attempts: number
+    limit: number
+    remaining: number
+    active: number
+    successes: number
+    reportedTokens: number
+    cooldown: number
+  }
   config_version: number
   server_time: number
   editable: string[]
@@ -57,6 +67,7 @@ const fields = [
   { k: 'reviewWeightPercent', min: 0, max: 100, title: '评价权重（%）' },
 ] as const
 const live = computed(() => tab.value === '当前配置')
+const usage = computed(() => current.value?.assistantUsage)
 const history = computed(() => tab.value === '发布历史')
 const toStamp = (raw: string) => (raw ? Date.parse(raw + ':00+08:00') / 1000 : undefined)
 function load(name: string, direction = 0) {
@@ -158,6 +169,17 @@ function action(k: 'withdraw' | 'approve' | 'reject' | 'submit') {
     <div v-if="failure" class="notice">
       {{ failure }} <button class="link" @click="load(tab)">重新读取</button>
     </div>
+    <section v-if="usage && live && !loading && !failure && !editing" class="ai-usage" aria-label="选餐助手用量">
+      <strong>DeepSeek · 一句话选餐</strong>
+      <span v-if="!usage.enabled">已关闭</span>
+      <template v-else>
+        <span>{{ !usage.remaining ? '额度已用完' : usage.cooldown ? '冷却中 ' + usage.cooldown + ' 秒' : '已启用' }}</span>
+        <span>已请求 {{ usage.attempts }} / {{ usage.limit }} 次 · 剩余 {{ usage.remaining }} 次</span>
+        <span>处理中 {{ usage.active }} · 成功 {{ usage.successes }} · 已报告 {{ usage.reportedTokens }} tokens</span>
+      </template>
+      <button class="link" type="button" @click="load(tab)">刷新用量</button>
+      <small>本次服务启动以来的全校区合计。超时也占用次数，费用以服务商账单为准。</small>
+    </section>
     <form v-if="!loading && live && draft && current" class="config" @submit.prevent="preview()">
       <fieldset :disabled="!editing">
         <div class="form-grid">
@@ -256,3 +278,18 @@ function action(k: 'withdraw' | 'approve' | 'reject' | 'submit') {
     >
   </ElDrawer>
 </template>
+
+<style scoped>
+.ai-usage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  padding: 16px 0;
+  font-size: 14px;
+}
+.ai-usage small {
+  width: 100%;
+  color: #596575;
+}
+</style>
