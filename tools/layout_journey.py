@@ -322,6 +322,9 @@ def home(ui,rec,screen,mode,row):
     x,y=reach(ui,CTA,screen)
     row['swipesBeforeChoice']=ui.actions.get('swipe',0)-swipes
     rec.shot('action')
+    row['actionFrame']=measure(ui.nodes(),screen,rec.info['screens'][-1]['content_px'])
+    if not row['actionFrame']['actionVisible']:
+        row['findings'].append('selection target still clipped after focus and scrolling')
     row['step']='selection'
     before=ui.actions.get('tap',0)
     ui.tap_xy(x,y)

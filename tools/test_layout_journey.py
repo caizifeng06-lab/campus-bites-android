@@ -173,6 +173,8 @@ class LayoutChecks(unittest.TestCase):
             check.assert_called_once_with(ui,rec,PRIMARY,"demo")
         self.assertEqual(row["a11yChoice"],{"restored":True})
         self.assertEqual(row["selectionTaps"],1)
+        self.assertTrue(row["actionFrame"]["actionVisible"])
+        self.assertIsNot(row["actionFrame"],row["first"])
         self.assertEqual(row["chosenHeading"],"这餐选好了")
         ui.wait.assert_any_call("本餐已选",.45,True)
         ui.wait.assert_any_call("尚未记餐，吃过后再确认。",.45,True)
