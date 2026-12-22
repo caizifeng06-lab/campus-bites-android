@@ -254,6 +254,29 @@ def _favorites(db, user):
                     WHERE u.name=? AND m.kind='favorite' ORDER BY m.offer""", (user,))]
 
 
+def reselect(ui,db,name,difference,sign):
+    """Stay signed in after a changed offer. Reopen at the new price and cancel."""
+    key=OFFER_IDS[name]
+    assert (difference['offer'],difference['oldCents'],difference['newCents'])==(key,1000,1100)
+    ui.wait(name,exact=True,timeout=20)
+    start=len(requests)
+    findtap(ui,name)
+    ui.wait('详情',exact=True,timeout=20)
+    expected=(name,'一食堂 · 03 号窗口')
+    assert {*expected,'¥11 · 份'}<=_visible(ui)
+    assert any(r['path']=='/v2/offers/'+key and r['method']=='GET' and
+               r['auth'] and r['status']==200 for r in requests[start:])
+    rendered_shot(ui,'guest-updated-detail',expected)
+    findtap(ui,'收藏')
+    ui.wait('确认收藏',exact=True,timeout=20)
+    assert {*expected,'¥11 · 份 · 供应'}<=_visible(ui)
+    findtap(ui,'取消')
+    ui.wait('详情',exact=True,timeout=20)
+    rendered_shot(ui,'guest-recheck-cancelled',expected)
+    assert not _favorites(db,'studenta')
+    assert not any(r['path']=='/v2/me/marks' and r['method']=='POST' for r in requests[sign:])
+
+
 def guest(ui, db, apk, old):
     launch(ui)
     _welcome(ui)
@@ -304,6 +327,7 @@ def guest(ui, db, apk, old):
     assert not _favorites(db,"studenta")
     assert not any(r["path"] == "/v2/me/marks" and r["method"] == "POST" for r in requests[sign:])
 
+    reselect(ui,db,name,difference,sign)
     _restart(ui)
     _guest_home(ui)
     name2 = _detail(ui)
@@ -345,5 +369,5 @@ def guest(ui, db, apk, old):
     return dict(publicRequests=len(public), publicWrites=0, first=first, next=changed,
                 registeredReadTarget="我的",
                 restrictedLinks=links, protectedTabs=["记录","我的"], cancelledDetail=name,
-                changedDuringLogin=difference, staleWrites=0, confirmedOffer=OFFER_IDS[name2],
+                changedDuringLogin=difference, reselectedThenCancelled=True, staleWrites=0, confirmedOffer=OFFER_IDS[name2],
                 favoritesBefore=0, favoritesAfter=1, otherAccountFavorites=0)
