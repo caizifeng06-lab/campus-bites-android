@@ -68,7 +68,13 @@ class MainActivity : ComponentActivity(){
         val parts=uri.pathSegments
         if(parts.size !in 1..2)return
         val r=routeOf(parts.first())?:return
-        val id=parts.getOrNull(1)?.takeIf(::validId).orEmpty()
+        val raw=parts.getOrNull(1).orEmpty()
+        val id=when(r){
+            Route.Lists,Route.Plans -> raw.uppercase().takeIf{it.matches(Regex("[A-F0-9]{16}"))}
+            Route.Room -> raw.uppercase().takeIf{it.matches(Regex("[A-HJ-NP-Z2-9]{8}"))}
+            else -> raw.takeIf(::validId)
+        }.orEmpty()
+        if(raw.isNotEmpty() && id.isEmpty())return
         state.link(Target(r,id=id))
         setIntent(Intent(this,MainActivity::class.java))
     }

@@ -9,6 +9,11 @@ import kotlinx.coroutines.*
 
 val tabs=listOf(Route.Home,Route.Discover,Route.Records,Route.Mine)
 private fun CloudError.messageForUi()=when(code){
+    "locked_meal"->"该餐已锁定，请先解锁再修改"
+    "share_expired"->"分享已过期或撤回"
+    "collection_changed"->"内容已更新，请重新读取"
+    "invalid_collection"->"请检查名称、日期和预算"
+    "collection_not_found"->"内容不存在或已删除"
     "bad_tags"->"请重新选择评价标签"
     "bad_comment"->"请检查短评长度和内容"
     "already_reported"->"这条评价已举报，请勿重复提交"
@@ -395,12 +400,12 @@ class Bites:ViewModel(){
             }
         }
     }
-    fun change(want:MealScope,trial:Boolean=false){
+    fun change(want:MealScope,trial:Boolean=false,keepDraft:Boolean=false){
         val prior=if(trial)f else null
         val key=session
         val showMenu=tab==1
         val manual=want.period!=f.period && want.period.isNotEmpty()
-        work({loadSnapshot(key,want,showMenu)},::loadError){p->
+        work({loadSnapshot(key,want,showMenu)},{e->if(keepDraft)error=e.messageForUi() else loadError(e)}){p->
             if(manual)autoPeriod=false
             completed=null
             clearChoice()
@@ -413,6 +418,17 @@ class Bites:ViewModel(){
     fun resetScope(){change(MealScope(campus=f.campus,day=f.day,period=f.period,exclude=f.exclude))}
     fun undoSkip(){
         change(f.copy(skipped=f.skipped.dropLast(1),seen=emptySet(),previous="",action="rank"))
+    }
+    internal suspend fun background(path:String,body:J):J? {
+        val key=session?:return null
+        val data=try{withContext(Dispatchers.IO){CloudApi.call(path,body,key)}}
+        catch(ex:CloudError){
+            if(session!=key)return null
+            if(ex.status!=401)throw ex
+            expireSession()
+            return null
+        }
+        return data.takeIf{session==key}
     }
     fun fetch(path:String,body:J?=null,done:(J)->Unit){
         val key=session?:return

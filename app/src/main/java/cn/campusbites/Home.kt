@@ -32,7 +32,7 @@ private fun HomeLink(text: String, b: Bites, icon: ImageVector? = null, label: S
     }
 }
 
-private enum class HomePanel { Results, Filters, Reset, Explore }
+private enum class HomePanel { Results, Filters, Reset, Explore, Spoken }
 
 @Composable
 fun Home(b: Bites) {
@@ -57,6 +57,7 @@ fun Home(b: Bites) {
         BackHandler { if (!b.busy) close() }
         when(panel){
             HomePanel.Explore -> ExplorePanel(b,close)
+            HomePanel.Spoken -> SpokenDialog(b,close){panel=HomePanel.Filters}
             HomePanel.Filters -> FilterEditor(b,close)
             else -> ResetMeal(b,close)
         }
@@ -90,7 +91,7 @@ fun Home(b: Bites) {
                 color=Muted,style=MaterialTheme.typography.labelSmall)
             if(chosen==null){
                 if(largeText)HomeLink(if(b.f.explore)"尝鲜中" else "换口味",b){panel=HomePanel.Explore}
-                Conditions(b,largeText,inlineProfile){panel=HomePanel.Filters}
+                Conditions(b,largeText,inlineProfile,{panel=HomePanel.Spoken}){panel=HomePanel.Filters}
                 b.priorTrial?.let{before->
                     HomeLink("撤销本次调整",b,Icons.AutoMirrored.Outlined.Undo){b.change(before)}
                 }
@@ -151,7 +152,7 @@ private fun profileNeedsChoices(profile:J):Boolean =
     !profile.optBoolean("strictNoSpice")
 
 @Composable
-private fun Conditions(b:Bites,largeText:Boolean,inlineProfile:Boolean,edit:()->Unit){
+private fun Conditions(b:Bites,largeText:Boolean,inlineProfile:Boolean,spoken:()->Unit,edit:()->Unit){
     val f=b.f
     val effective=b.rank.o("effective")
     val origin=when(effective.s("budgetSource")){
@@ -189,9 +190,11 @@ private fun Conditions(b:Bites,largeText:Boolean,inlineProfile:Boolean,edit:()->
             Text(if(largeText)budget else "$budget · $origin",style=MaterialTheme.typography.titleSmall)
             if(largeText)Text(origin,style=MaterialTheme.typography.labelSmall,color=Muted)
         }
+        if(!largeText && !inlineProfile) HomeLink("一句话",b,action=spoken)
         if(inlineProfile)HomeLink("补充口味",b){b.go(Route.Profile)}
         HomeLink("调整条件",b,Icons.Outlined.Tune,action=edit)
     }
+    if(largeText || inlineProfile)HomeLink("一句话选餐",b,action=spoken)
     if(text.isNotEmpty())Text(text.joinToString(" · "),color=Muted,style=MaterialTheme.typography.bodySmall)
     if(f.skipped.isNotEmpty())Row(verticalAlignment=Alignment.CenterVertically){
         Text("已跳过 "+f.skipped.size+" 道",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
@@ -257,6 +260,7 @@ private fun Featured(b:Bites,item:J,chosen:Boolean,height:Dp,adjust:()->Unit){
             Text("尚未记餐，吃过后再确认。",color=Muted,style=MaterialTheme.typography.bodySmall)
             Primary("吃过了，记一餐",Modifier.fillMaxWidth(),!b.busy && b.uncertain==null){b.recordNow(item)}
             ChoiceGroup{
+                HomeLink("一起吃",b){b.go(Route.Room)}
                 HomeLink("记餐并反馈",b){b.go(Route.Eat,item)}
                 HomeLink("卖完了，换一道",b){b.skip(item)}
                 HomeLink("调整条件",b,Icons.Outlined.Tune,action=adjust)

@@ -125,6 +125,7 @@ private fun OfferFacts(b:Bites,x:J,compact:Boolean){
 
 @Composable
 private fun Details(b:Bites,x:J){
+    if(b.member)HeatVisit(b,x)
     val d=b.discovery
     Column(Modifier.fillMaxSize().verticalScroll(b.scroll()).padding(horizontal=18.dp,vertical=8.dp),
         verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -134,6 +135,8 @@ private fun Details(b:Bites,x:J){
             Secondary(if(x.id() in b.me.strings("favorites"))"已收藏" else "收藏",enabled=!b.busy){b.go(Route.Favorite,x)}
             Secondary(if(x.id() in b.me.strings("blocked"))"已避雷" else "避雷",enabled=!b.busy){b.go(Route.Block,x)}
             Secondary("纠错",enabled=!b.busy){b.go(Route.Correction,x)}
+            Secondary("加入清单",enabled=!b.busy){b.go(Route.Lists,x)}
+            Secondary("食堂热度",enabled=!b.busy){b.open(Target(Route.Heat,id=x.s("placeId")))}
             PlaceReviewLink(b,x.s("placeId"))
             OfferReviewLink(b,x.id())
         }

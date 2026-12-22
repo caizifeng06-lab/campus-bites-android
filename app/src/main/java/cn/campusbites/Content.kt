@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.automirrored.outlined.Rule
+import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -25,6 +26,9 @@ import androidx.compose.ui.unit.dp
 fun Content(b:Bites){
     when(b.route){
         Route.Home,Route.Yesterday->Home(b)
+        Route.Lists,Route.Plans->ListsPlans(b)
+        Route.Room->RoomPage(b)
+        Route.Heat->HeatPage(b)
         Route.Profile->Profile(b)
         Route.Photo->PhotoContribution(b,b.target.item)
         Route.Discover,Route.Detail,Route.Compare->Discovery(b)
@@ -112,6 +116,10 @@ private fun Account(b:Bites){
         }.joinToString(" · ").ifEmpty{"常用预算、喜好与忌口"}){b.go(Route.Profile)}
         AccountLine("收藏与避雷",Icons.Outlined.BookmarkBorder,
             "收藏 "+info.strings("favorites").size+" · 避雷 "+info.strings("blocked").size){b.go(Route.Marks)}
+        AccountLine("我的清单",Icons.AutoMirrored.Outlined.List){b.go(Route.Lists)}
+        AccountLine("饮食计划",Icons.Outlined.DateRange){b.go(Route.Plans)}
+        AccountLine("一起吃",Icons.Outlined.Group){b.go(Route.Room)}
+        AccountLine("食堂热度",Icons.Outlined.Whatshot){b.go(Route.Heat)}
         AccountLine("推荐历史",Icons.Outlined.History){b.go(Route.History)}
         if(info.s("role")=="student")AccountLine("我的评价",Icons.Outlined.RateReview,b.f.campus){b.go(Route.MyReviews)}
         AccountLine("反馈来源",Icons.Outlined.Forum){b.go(Route.Feedback)}

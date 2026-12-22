@@ -64,6 +64,7 @@ enum class Route(val title:String,val link:String,val locked:Boolean=true,val ne
     MyReviews("我的评价","my-reviews"),
     RatingQueue("评价审核","rating-queue"),
     Groups("维护小组","groups"),Changes("纠错进度","changes"),Review("审核","review"),Marks("收藏与避雷","marks"),
+    Lists("清单","lists"),Plans("饮食计划","plans"),Room("一起吃","rooms"),Heat("食堂热度","heat"),
     Photo("照片维护","photo",true,true)
 }
 
