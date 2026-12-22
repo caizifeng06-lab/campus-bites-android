@@ -32,8 +32,8 @@ def outcome(history,row):
     return "近30日已记录" if known else "近30日未记录"
 
 
-def bonuses(row,signals,f,tags):
-    for tag in sorted(tags.intersection(f.get("softLikes",[])))[:2]:
+def bonuses(row,signals,f,tags,omit=None):
+    for tag in [t for t in sorted(tags.intersection(f.get("softLikes",[]))) if "meal:"+t!=omit][:2]:
         yield "meal:"+tag,"这餐想吃"+tag,1,"meal"
     h = signals.get("activity")
     if not h:
@@ -43,8 +43,9 @@ def bonuses(row,signals,f,tags):
     if h["windows"] and row["windowId"] and row["windowId"] not in h["windows"]:
         yield "newWindow","近30日未记录的窗口",1,"meals"
     ref = signals.get("anchor")
-    if ref and ref["category"] and row["category"] and row["category"]!=ref["category"]:
-        yield "staple","换成"+row["category"],1,"meal"
+    if (ref and ref.get("hasStaple") is True and row.get("hasStaple") is True
+            and row["stapleKind"]!=ref["stapleKind"]):
+        yield "staple","从"+ref["stapleKind"]+"换成"+row["stapleKind"],1,"meal"
 
 
 def diversify(ordered):

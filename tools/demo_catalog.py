@@ -45,11 +45,12 @@ class Dish:
     asset: str = ''
     stall: str = FRY
     spec: str = '单份'
-    category: str = '饭类'
+    category: str = '其他'
     place: str = MAIN
     campus: str = '粤海'
     period: str = '午餐'
     status: str = '供应'
+    staple: str = ''  # Explicit recipe declaration; empty means not checked.
 
     @property
     def uid(self):
@@ -57,42 +58,42 @@ class Dish:
 
 
 DISHES = [
-    Dish('牛肉炒河粉',900,'家常 不辣','花生 香菜 海鲜','ref_2_9',NOODLES,category='面食'),
-    Dish('清汤抄手',950,'清淡 少油 不辣','花生 牛肉 海鲜','ref_wontons',NOODLES,category='面食'),
+    Dish('牛肉炒河粉',900,'家常 不辣','花生 香菜 海鲜','ref_2_9',NOODLES,category='面食',staple='面食'),
+    Dish('清汤抄手',950,'清淡 少油 不辣','花生 牛肉 海鲜','ref_wontons',NOODLES,category='面食',staple='面食'),
     Dish('西红柿炒蛋',1000,'家常 不辣','花生 香菜 牛肉 猪肉 海鲜','ref_9_0'),
     Dish('烧鸭套餐',1100,'浓味 家常','花生 香菜 牛肉 鸡蛋','ref_79_0',RICE,'套餐'),
-    Dish('炸酱面',1150,'家常 浓味','海鲜 牛肉','ref_paste_noodles',NOODLES,category='面食'),
+    Dish('炸酱面',1150,'家常 浓味','海鲜 牛肉','ref_paste_noodles',NOODLES,category='面食',staple='面食'),
     Dish('宫保鸡丁',1200,'香辣 家常','海鲜 牛肉 猪肉','ref_8_3'),
-    Dish('红油抄手',1250,'香辣 浓味','花生 牛肉','ref_chili_wontons',NOODLES,category='面食'),
+    Dish('红油抄手',1250,'香辣 浓味','花生 牛肉','ref_chili_wontons',NOODLES,category='面食',staple='面食'),
     Dish('地三鲜',1300,'家常 不辣','花生 香菜 牛肉 猪肉 鸡蛋 海鲜','ref_44_1'),
     Dish('麻婆豆腐',1350,'香辣 浓味','花生 香菜 海鲜','ref_1_0'),
     Dish('辣子鸡',1450,'香辣 浓味','牛肉 海鲜','ref_chili_chicken'),
     Dish('川味回锅肉',1500,'香辣 家常','花生 牛肉','ref_twice_pork'),
     Dish('重庆口水鸡',1600,'香辣','牛肉 猪肉','ref_spicy_chicken'),
     Dish('酸菜鱼',1850,'浓味','花生 牛肉','ref_pickle_fish'),
-    Dish('牛肉炒河粉',1250,'家常 不辣',stall=RICE,category='面食'),
-    Dish('牛肉炒河粉',1350,'家常 不辣','花生 香菜 海鲜',stall=NOODLES,spec='大份',category='面食'),
-    Dish('香菇滑鸡饭',1400,'清淡 不辣','花生 海鲜',stall=RICE),
-    Dish('三丝汤面',1050,'清淡 少油 不辣','花生 香菜 牛肉',stall=NOODLES,category='面食'),
-    Dish('鱼片粥',1100,'少油 不辣',stall=RICE),
-    Dish('豉汁排骨饭',1600,'浓味 家常',stall=RICE),
-    Dish('清蒸鲈鱼饭',1800,'清淡 少油 不辣','花生 香菜 牛肉 猪肉',stall=RICE),
-    Dish('菌菇鸡汤面',1200,'清淡 少油',stall=NOODLES,category='面食'),
-    Dish('茄汁猪扒饭',1380,'甜口 家常',stall=RICE),
-    Dish('黑椒牛柳饭',1550,'浓味',stall=RICE),
+    Dish('牛肉炒河粉',1250,'家常 不辣',stall=RICE,category='面食',staple='面食'),
+    Dish('牛肉炒河粉',1350,'家常 不辣','花生 香菜 海鲜',stall=NOODLES,spec='大份',category='面食',staple='面食'),
+    Dish('香菇滑鸡饭',1400,'清淡 不辣','花生 海鲜',stall=RICE,category='饭类',staple='饭类'),
+    Dish('三丝汤面',1050,'清淡 少油 不辣','花生 香菜 牛肉',stall=NOODLES,category='面食',staple='面食'),
+    Dish('鱼片粥',1100,'少油 不辣',stall=RICE,staple='粥'),
+    Dish('豉汁排骨饭',1600,'浓味 家常',stall=RICE,category='饭类',staple='饭类'),
+    Dish('清蒸鲈鱼饭',1800,'清淡 少油 不辣','花生 香菜 牛肉 猪肉',stall=RICE,category='饭类',staple='饭类'),
+    Dish('菌菇鸡汤面',1200,'清淡 少油',stall=NOODLES,category='面食',staple='面食'),
+    Dish('茄汁猪扒饭',1380,'甜口 家常',stall=RICE,category='饭类',staple='饭类'),
+    Dish('黑椒牛柳饭',1550,'浓味',stall=RICE,category='饭类',staple='饭类'),
     Dish('手撕包菜',1050,'香辣','花生 鸡蛋'),
-    Dish('咖喱鸡盖浇饭',1200,'浓味','花生 牛肉','ref_curry_rice','二楼盖浇饭窗口',place=CURRY),
-    Dish('萝卜牛腩饭',1450,'浓味',stall='二楼盖浇饭窗口',place=CURRY),
-    Dish('猪扒饭',1350,'浓味','花生 牛肉','ref_pork_chop','01 铁板',place=WEST),
+    Dish('咖喱鸡盖浇饭',1200,'浓味','花生 牛肉','ref_curry_rice','二楼盖浇饭窗口',place=CURRY,category='饭类',staple='饭类'),
+    Dish('萝卜牛腩饭',1450,'浓味',stall='二楼盖浇饭窗口',place=CURRY,category='饭类',staple='饭类'),
+    Dish('猪扒饭',1350,'浓味','花生 牛肉','ref_pork_chop','01 铁板',place=WEST,category='饭类',staple='饭类'),
     Dish('宫保鸡丁',1500,'香辣 家常',stall='01 铁板',place=WEST),
-    Dish('石锅拌饭',1390,'浓味','花生','ref_40_0','02 石锅',place=NORTH,campus='丽湖'),
-    Dish('菌菇拌饭',1200,'清淡 不辣','花生',stall='02 石锅',place=NORTH,campus='丽湖'),
-    Dish('煲仔饭',1600,'浓味',stall=RICE,status='暂停供应'),
-    Dish('鲜虾云吞',1300,'清淡',stall=NOODLES,status='待核实'),
-    Dish('水饺',700,'家常','牛肉','ref_38_11',NOODLES,'早餐','面食',period='早餐'),
-    Dish('南瓜粥',400,'甜口 少油 不辣',stall=RICE,period='早餐'),
-    Dish('生煎包子',800,'家常','牛肉','ref_shengjian',NOODLES,'晚餐','面食',period='晚餐'),
-    Dish('煎饺',900,'家常','牛肉','ref_fried_dumplings',NOODLES,'晚餐','面食',period='晚餐'),
+    Dish('石锅拌饭',1390,'浓味','花生','ref_40_0','02 石锅',place=NORTH,campus='丽湖',category='饭类',staple='饭类'),
+    Dish('菌菇拌饭',1200,'清淡 不辣','花生',stall='02 石锅',place=NORTH,campus='丽湖',category='饭类',staple='饭类'),
+    Dish('煲仔饭',1600,'浓味',stall=RICE,status='暂停供应',category='饭类',staple='饭类'),
+    Dish('鲜虾云吞',1300,'清淡',stall=NOODLES,status='待核实',category='面食'),
+    Dish('水饺',700,'家常','牛肉','ref_38_11',NOODLES,'早餐','面食',period='早餐',staple='面食'),
+    Dish('南瓜粥',400,'甜口 少油 不辣',stall=RICE,period='早餐',staple='粥'),
+    Dish('生煎包子',800,'家常','牛肉','ref_shengjian',NOODLES,'晚餐','面食',period='晚餐',staple='面食'),
+    Dish('煎饺',900,'家常','牛肉','ref_fried_dumplings',NOODLES,'晚餐','面食',period='晚餐',staple='面食'),
 ]
 
 
@@ -161,6 +162,8 @@ def _check(conn,dish,at,status,price):
         item = next(store.select_items(conn,dish.campus,day,period,dish.uid))
         item.update(checked=day,period=period,tags=dish.tags.split(),
                     knownFree=dish.free.split(),price=price/100)
+        if dish.staple and status=='供应':
+            item.update(ingredientMode='verify',ingredientProof='本餐配方声明',stapleDeclaration=dish.staple)
         op = '核实供应' if status=='供应' else '暂停供应'
         author = dict(name='democook',role='maintainer')
         reviewer = dict(name='demoaudit',role='maintainer')
@@ -220,6 +223,8 @@ def _seed_demo(conn,source):
         hours = {'早餐':-4,'午餐':0,'晚餐':6}[dish.period]
         _check(conn,dish,NOON+hours*3600,dish.status,dish.cents)
     _nearby(conn,source)
+    import demo_people
+    demo_people.seed(conn,DISHES)
     if conn.execute('PRAGMA foreign_key_check').fetchone():
         raise ValueError('invalid demo dependencies')
 

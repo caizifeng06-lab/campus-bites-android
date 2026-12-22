@@ -15,7 +15,7 @@ else:
     import reviews
 
 Problem = store.Problem
-FIELDS = {"campus", "period", "day", "budget", "place", "light", "strict", "yesterday", "exclude",
+FIELDS = {"campus", "period", "day", "budget", "budgetCents", "moneyVersion", "place", "light", "strict", "yesterday", "exclude",
           "skipped", "seen", "previous", "action", "offer", "revision", "rating_version", *api.PINS,
           "explore","lockTag","anchor","yesterdayPlace","avoidCategories","softLikes"}
 
@@ -36,6 +36,18 @@ def _list(values):
     _check(type(values) is list and len(values) <= 10000 and
            all(type(x) is str for x in values) and len(values) == len(set(values)))
     return values
+
+
+def limit_cents(data, key="budget", maximum=50000, *, nullable=False):
+    """Accept old whole-yuan writes at the boundary only. Never round either wire format."""
+    old, cents = data.get(key), data.get(key+"Cents")
+    for name, value, cap in ((key, old, maximum//100), (key+"Cents", cents, maximum)):
+        if name in data and not (nullable and value is None):
+            _check(type(value) is int and 1 <= value <= cap, "bad_budget")
+    if old is not None:
+        _check(cents is None or cents == old*100, "bad_budget")
+        return old*100
+    return cents
 
 
 def _request(conn, state, body, *, require_version=False):
@@ -82,13 +94,13 @@ def _request(conn, state, body, *, require_version=False):
     effective.update(lockTag=lock,anchor=anchor,softLikes=likes,avoidCategories=excluded)
     history = explore.recent(conn,state,body["day"])
     effective.update(yesterdayPlaces=history["places"],unknownYesterdayPlaces=history["unknown"])
-    if "budget" in body:
-        budget, source = body["budget"], "meal"
-    elif profile.get("budget") is not None:
-        budget, source = profile["budget"], "profile"
-    else:
-        budget, source = cfg["defaultBudget"], "default"
-    _check(type(budget) is int and 1 <= budget <= 500, "bad_budget")
+    _check(type(body.get("moneyVersion",1)) is int and body.get("moneyVersion",1) in (1,2), "bad_budget")
+    cents, source = limit_cents(body), "meal"
+    if cents is None:
+        cents, source = limit_cents(profile,nullable=True), "profile"
+    if cents is None:
+        cents, source = limit_cents(cfg,"defaultBudget"), "default"
+    budget = cents//100 if cents%100 == 0 else None
     place = body.get("place", profile.get("place", "") if profile.get("campus") == body["campus"] else "")
     _check(type(place) is str and len(place) <= 100 and place == place.strip() and place.isprintable())
     temporary = _list(body.get("exclude", []))
@@ -106,7 +118,7 @@ def _request(conn, state, body, *, require_version=False):
         previous = _id(body.get("previous"))
         if previous not in skipped:
             skipped.append(previous)
-    effective.update(budget=budget, budgetSource=source, place=place, exclude=temporary,
+    effective.update(budget=budget, budgetCents=cents, budgetSource=source, place=place, exclude=temporary,
                      avoids=avoids, skipped=skipped, seen=seen,
                      profileAvoids=profile.get("avoids", []), profileLikes=profile.get("likes", []),
                      profileSpice=profile.get("spice", ""),
@@ -133,7 +145,8 @@ def _signals(cfg, meta, state, rows):
     typed = {store.normalized(m["name"]) for m in yesterday if not m["offer"]}
     blocked = set(member.get("blocked", []))
     blocked.update(m["offer"] for m in eaten if m.get("action") == "只避开这道菜")
-    return dict(less_oil=any(m.get("action") == "以后少油" for m in eaten),
+    oil_source = next((m for m in eaten if m.get("action") == "以后少油"),None)
+    return dict(less_oil=oil_source is not None, oil_source=oil_source,
                 blocked=blocked, favorites=set(member.get("favorites", [])),
                 profile=member.get("profile", {}), dishes=dishes, typed=typed, prior_ids=prior_ids,
                 recent={m["offer"] for m in eaten if start <= m["day"] <= meta["day"]},
@@ -186,7 +199,7 @@ def _exclude(row, f, signals, batch):
         return "昨天已吃过"
     if batch and row["id"] in f["seen"]:
         return "本轮已看过"
-    if row["priceCents"] > f["budget"] * 100:
+    if row["priceCents"] > f["budgetCents"]:
         return "超预算"
     return None
 
@@ -241,7 +254,7 @@ def _ranked(row, cfg, f, signals, previous, omit=None):
                 factors.append(dict(key=key, label=reason, source=sources[key], points=points))
             reasons.append(reason)
     if previous is None:
-        for key,label,points,source in explore.bonuses(row,signals,f,tags):
+        for key,label,points,source in explore.bonuses(row,signals,f,tags,omit):
             if key!=omit:
                 factors.append(dict(key=key,label=label,source=source,points=points))
                 reasons.append(label)
@@ -278,6 +291,49 @@ def _gap(cents):
     return "比预算少 "+amount+" 元"
 
 
+def _why(first, other, alternate, signals):
+    """Explain the actual visible pair. Demotion alone does not prove a pair reversal."""
+    labels = {"profile":"口味档案", "meal":"本餐要求", "favorites":"我的收藏",
+              "meals":"就餐记录", "reviews":"菜品评价", "campus":"校区推荐", "feedback":"用餐反馈"}
+    details = []
+    for factor in first["factors"]:
+        label = factor["label"]
+        if factor["key"]=="lessOil":
+            meal = signals["oil_source"]
+            note = "觉得太油，" if meal.get("note")=="太油" else ""
+            source = ("吃"+meal["name"]+"时，" if meal.get("name") else "用餐时，")
+            label = "你"+source+note+"选择了以后少油"
+        if factor["points"]>0:
+            effect = ("不考虑这项，会排到第 "+str(factor["withoutRank"])+" 位"
+                      if factor["promoted"] else "不考虑这项，仍是首选")
+            details.append(labels[factor["source"]]+" · "+label+"。"+effect+"。")
+        else:
+            details.append(labels[factor["source"]]+" · "+label+"。")
+    if first.get("comparison"):
+        details.append("就餐记录 · 不考虑近期重复，这道菜会排到第 "+
+                       str(first["comparison"]["withoutRank"])+" 位。")
+    first["whyDetails"] = details + ["当餐价格 · "+_gap(first["budgetGapCents"])+"。"]
+    if not other:
+        return "只有这一道符合本餐条件。"
+    rival = other["name"]
+    if rival==first["name"]:
+        rival = "另一份"+rival+"（"+other["stall"]+" "+other["spec"]+"）"
+    if first["score"]==other["score"]:
+        gap = other["priceCents"]-first["priceCents"]
+        if not gap:
+            return "和"+rival+"同价，偏好匹配也并列。"
+        return ("和"+rival+"匹配度并列，这份便宜 "+str(gap//100)+"."+f"{gap%100:02}"+" 元。")
+    for factor in sorted(first["factors"],key=lambda x:x["points"],reverse=True):
+        positions = alternate[factor["key"]]
+        if factor["promoted"] and positions[other["id"]] < positions[first["id"]]:
+            return "这份"+factor["label"]+"。不考虑这项，"+rival+"会排在它前面。"
+    for factor in other["factors"]:
+        positions = alternate[factor["key"]]
+        if factor["points"] < 0 and positions[other["id"]] < positions[first["id"]]:
+            return rival+"有一项不利条件（"+factor["label"]+"）。不考虑这项，它会排在前面。"
+    return "结合本次偏好和记录，这份比"+rival+"更合适。"
+
+
 def _explain(choices, cfg, f, signals, action):
     """Recompute across the same eligible population, including unseen rows."""
     visible = choices[:min(cfg["topN"], 3)]
@@ -285,7 +341,7 @@ def _explain(choices, cfg, f, signals, action):
     alternate = {}
     minimum = min((row["priceCents"] for row in choices), default=None)
     for rank, row in enumerate(visible, 1):
-        gap = f["budget"]*100-row["priceCents"]
+        gap = f["budgetCents"]-row["priceCents"]
         row.update(rank=rank, budgetGapCents=gap)
         for factor in row["factors"]:
             key = factor["key"]
@@ -338,6 +394,8 @@ def _explain(choices, cfg, f, signals, action):
         if f.get("lockTag") and normal:
             fact = "保留"+f["lockTag"]+" · "+fact
         row["shortReason"] = fact+" · "+_gap(gap)
+    if normal and visible:
+        visible[0]["whyAhead"] = _why(visible[0],visible[1] if len(visible)>1 else None,alternate,signals)
     return visible
 
 
@@ -430,8 +488,7 @@ def select(conn, state, body):
                 if reason == "超预算" and row["priceCents"] <= 50000 and (
                         suggestion is None or (row["priceCents"],row["id"]) <
                         (suggestion["priceCents"],suggestion["id"])):
-                    suggestion = dict(id=row["id"], name=row["name"], priceCents=row["priceCents"],
-                                      budget=(row["priceCents"]+99)//100)
+                    suggestion = dict(id=row["id"], name=row["name"], priceCents=row["priceCents"])
             else:
                 choices.append(row)
         # Hold the same contribution map for every counterfactual ordering.
@@ -456,10 +513,18 @@ def select(conn, state, body):
     trials = []
     if status == "filtered":
         if suggestion:
-            budget = suggestion["budget"]
-            trial = _trial(rows,meta,f,signals,batch,"budget",budget)
-            trial["deltaCents"] = (budget-f["budget"])*100
-            suggestion.update(trial, priceOverCents=suggestion["priceCents"]-f["budget"]*100)
+            price = suggestion["priceCents"]
+            # A legacy integer-only client cannot express a fractional trial. New clients
+            # opt in even for default or whole-yuan limits, before the first price gap.
+            legacy = body.get("moneyVersion",1)==1 and "budgetCents" not in body and f["budget"] is not None
+            target = ((price+99)//100)*100 if legacy else price
+            trial = _trial(rows,meta,f,signals,batch,"budgetCents",target)
+            trial.update(budgetCents=target,deltaCents=target-f["budgetCents"])
+            if target%100 == 0:
+                suggestion["budget"] = target//100
+            if legacy:
+                trial.update(key="budget",value=target//100)
+            suggestion.update(trial, priceOverCents=price-f["budgetCents"])
             trials.append(trial)
         for key, value in (("place",""),("light",False)):
             if f[key]:
@@ -504,7 +569,7 @@ def inspect_offers(conn,state,body):
     for row in rows:
         unavailable = _unavailable(row,meta)
         reason = unavailable or _exclude(row,f,signals,False)
-        gap = None if unavailable else f["budget"]*100-row["priceCents"]
+        gap = None if unavailable else f["budgetCents"]-row["priceCents"]
         if reason is None:
             ranked = _ranked(row,cfg,f,signals,None)
             facts = [s for s in ranked["reasons"] if s!="预算内"]

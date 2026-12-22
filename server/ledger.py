@@ -61,7 +61,7 @@ CREATE INDEX IF NOT EXISTS ledger_versions ON ledger_changes(uid,area,field,revi
 """
 PROFILE = ("campus","place","budget","likes","avoids","spice")
 # Explicit v2 choices only. v1 imports keep their exact six-field readback.
-PROFILE_DEFAULTS = dict(onboardingState="", strictNoSpice=False)
+PROFILE_DEFAULTS = dict(onboardingState="", strictNoSpice=False, budgetCents=None)
 FEEDBACK = ("rating","note","action","comment")
 RESOURCES = ("profile","marks","meals","feedback","history","orders")
 REQUEST = re.compile(r"[A-Za-z0-9_-]{16,64}")
@@ -82,9 +82,11 @@ def check_profile_shape(profile):
     # A snapshot can predate today's catalog. Check the stored types without
     # invalidating older campus names or tags due to a later policy update.
     budget = profile.get("budget")
+    cents = profile.get("budgetCents")
     if (not set(PROFILE) <= profile.keys() or profile.keys()-set(PROFILE)-PROFILE_DEFAULTS.keys()
             or any(type(profile[k]) is not str for k in ("campus","place","spice"))
             or (budget is not None and (type(budget) is not int or not 1 <= budget <= 500))
+            or (cents is not None and (budget is not None or type(cents) is not int or not 1 <= cents <= 50000))
             or type(profile.get("strictNoSpice",False)) is not bool
             or profile.get("onboardingState","") not in ("","skipped","completed")):
         raise Problem(503,"ledger_inconsistent")
@@ -352,8 +354,15 @@ def profile_patch(conn, old, data, *, undo=False):
     if place and not conn.execute("SELECT 1 FROM menu_places WHERE campus=? AND name=?", (site,place)).fetchone():
         raise Problem(400,"bad_place")
     profile["place"] = place
-    budget = profile["budget"]
-    need(budget is None or (type(budget) is int and 1<=budget<=500),"bad_budget")
+    if "budget" in data or "budgetCents" in data:
+        if __package__:
+            from . import ranking
+        else:
+            import ranking
+        cents = ranking.limit_cents(data,nullable=True)
+        # One logical limit. Whole yuan stay readable by legacy clients.
+        whole = cents is not None and cents%100 == 0
+        profile.update(budget=cents//100 if whole else None, budgetCents=None if whole else cents)
     store.labels(profile["likes"],cfg["tags"])
     store.labels(profile["avoids"],cfg["allergens"])
     need(profile["spice"]=="" or profile["spice"] in cfg["spice"],"bad_spice")
@@ -410,7 +419,12 @@ def patch(conn, personal, area, data, now):
     """Build a list of (scope, field, replacement) before touching any personal rows."""
     if area=="profile":
         profile = profile_patch(conn,personal["profile"],data)
-        return [("profile",k,profile[k]) for k in data if profile[k]!=personal["profile"][k]], profile
+        changed = {k for k,v in profile.items() if v!=personal["profile"].get(k)}
+        # Undo is sparse by field. Always version both encodings, even when one
+        # stays null, so a stale undo can never resurrect an overlapping amount.
+        if changed & {"budget","budgetCents"}:
+            changed.update(("budget","budgetCents"))
+        return [("profile",k,profile[k]) for k in sorted(changed)], profile
     if area=="marks":
         need(data.get("kind") in ("favorite","blocked") and type(data.get("enabled")) is bool)
         need({"offer","kind","enabled"}<=data.keys() and not data.keys()-{"offer","kind","enabled","context"})
@@ -423,8 +437,27 @@ def patch(conn, personal, area, data, now):
     campus = personal["profile"]["campus"] or None
     cfg,today = policy.get(conn,campus),policy.today(conn,campus)
     if area=="orders":
+        if data.get("kind")=="order_import":
+            if __package__:
+                from . import order_import
+            else:
+                import order_import
+            return order_import.batch(data,personal["orders"],cfg,today,now)
         allowed={"id","delete","source","day","name","period","category","location","priceCents","spec"}
         need(not data.keys()-allowed and data.get("source","手录订单")=="手录订单")
+        current=next((r for r in personal["orders"] if data.get("id")==r["id"]),None)
+        if current and current.get("sourceKey") and not data.get("delete"):
+            need(len(data)>1 and not data.keys()-{"id","day","name","period","location","priceCents"})
+            revised=current|data
+            for k in ("name","location"):
+                revised[k]=store.field(revised[k],100,True)
+            need(bool(revised["name"] or revised["location"]))
+            if revised["day"]!="":
+                known_day(revised["day"],today)
+            need(revised["period"]=="" or revised["period"] in cfg["periods"])
+            price=revised["priceCents"]
+            need(price is None or type(price) is int and 0<=price<=1_000_000)
+            return [("orders",current["id"],revised)],revised
         fields=dict(data)
         if "id" not in fields:
             fields["source"]="手填"
@@ -617,7 +650,7 @@ def report(personal, query, today):
     def bucket(m,k):
         return m[k] or missing.get(k,"")
     items,placed = [],[]
-    for m in personal["meals"]+personal.get("orders",[]):
+    for pos,m in enumerate(personal["meals"]+personal.get("orders",[])):
         day = m["day"]
         if scope in offsets and not start<=day<=today:
             continue
@@ -625,7 +658,7 @@ def report(personal, query, today):
             continue
         if any((v not in m[k] if k in ("name","location") else v!=bucket(m,k)) for k,v in params.items()):
             continue
-        (placed if m["source"]=="手录订单" else items).append(m)
+        (items if pos<len(personal["meals"]) else placed).append(m)
     items.sort(key=lambda m:(m["day"],m["at"]),reverse=True)
     return dict(ordered=len(placed),orders=placed,count=len(items),meals=items,priceCents=sum(m["priceCents"] or 0 for m in items),
                 unpriced=sum(m["priceCents"] is None for m in items),

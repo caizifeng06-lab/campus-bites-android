@@ -216,11 +216,10 @@ def show_list(c,state,doc,scope):
 
 
 def limits(source,key,maximum):
-    if key not in source:
+    cents=ranking.limit_cents(source,key,maximum*100)
+    if cents is None:
         return {}
-    value=source[key]
-    need(type(value) is int and 1<=value<=maximum)
-    return {key:value}
+    return {key+'Cents':cents} if key+'Cents' in source else {key:cents//100}
 
 
 def identity(row):
@@ -228,7 +227,7 @@ def identity(row):
 
 
 def normalize_plan(c,owner,doc,old):
-    exact(doc,('title','campus','day','slots'),('dayBudget','sourceListId','placeId'))
+    exact(doc,('title','campus','day','slots'),('dayBudget','dayBudgetCents','sourceListId','placeId'))
     plan=header(c,doc) | limits(doc,'dayBudget',2000)
     try:
         day=date.fromisoformat(doc['day'])
@@ -250,7 +249,7 @@ def normalize_plan(c,owner,doc,old):
     need(type(doc['slots']) is list and 1<=len(doc['slots'])<=len(periods))
     previous={slot['period']:slot for slot in old.get('slots',[])}
     for item in doc['slots']:
-        exact(item,('period',),('offer','manual','locked','budget'))
+        exact(item,('period',),('offer','manual','locked','budget','budgetCents'))
         meal=item['period']
         need(type(meal) is str and meal in periods)
         periods.remove(meal)
@@ -347,8 +346,11 @@ def show_plan(c,owner,state,doc,scope,generate=False):
     reasons=[]
     for item in doc['slots']:
         current=dict(scope,day=doc['day'],period=item['period'])
-        if item.get('budget'):
-            current['budget']=min(current.get('budget',500),item['budget'])
+        slot_cap=ranking.limit_cents(item)
+        if slot_cap is not None:
+            requested=ranking.limit_cents(current)
+            current.pop('budget',None)
+            current['budgetCents']=min(requested or 50000,slot_cap)
         rows=catalog(c,state,current,score=True) if scope['campus']==site else []
         if doc.get('placeId'):
             extra['sourcePlace']=next((r['place'] for r in rows if r['placeId']==doc['placeId']),'原地点已移除')
@@ -376,7 +378,7 @@ def show_plan(c,owner,state,doc,scope,generate=False):
                 '待选择' if pool else why)
         current_item=item|identity(selected) if selected else item
         slots.append(dict(current_item,detail=card(selected) if selected else None,reason=reason))
-    cap=doc.get('dayBudget',2000)*100
+    cap=ranking.limit_cents(doc,'dayBudget',200000) or 200000
     remaining=cap
     reserved=[]
     free=[]
@@ -395,8 +397,7 @@ def show_plan(c,owner,state,doc,scope,generate=False):
         old=slots[i]
         new=dict(period=old['period'],locked=False,manual='',offer='',detail=None,
                  reason='全日预算不足' if pools[i] else reasons[i])
-        if 'budget' in old:
-            new['budget']=old['budget']
+        new.update(limits(old,'budget',500))
         if row:
             new.update(identity(row),detail=card(row),offer=row['id'],reason='')
             remaining-=row['priceCents']

@@ -67,6 +67,35 @@ class Admin(unittest.TestCase):
         self.api("/v1/changes/"+rev["traceId"]+"/review",decide,"rankauthor")
         self.assertEqual(self.api("changes/"+key)["current"]["price"],10)
 
+    def test_reverse_uses_applied_revision_across_other_offer_updates(self):
+        def update(n,price):
+            row=next(r for r in store.select_items(self.conn,**f.SCOPE) if r["id"]==f.uid(n))
+            body=dict(id=str(uuid4()),operation="价格变更",proof="价签",item=dict(row,price=price))
+            key=self.api("/v1/changes",body,"rankauthor")["id"]
+            approved=self.api("/v1/changes/"+key+"/review",dict(ok=True,reason="已核实"))
+            self.assertEqual(approved["result"],"已采纳")
+            return approved
+
+        update(2,15)
+        approved=update(1,11)
+        base=approved["item"]["revision"]
+        target=approved["baseRevision"]
+        self.assertGreater(base,target+1)
+        update(2,16)
+        path="audit/"+approved["id"]+"/revert"
+        data=dict(requestId=str(uuid4()),base=base,targetVersion=target,reason="复核原价")
+        self.deny(409,path,dict(data,base=target+1))
+        self.deny(409,path,dict(data,targetVersion=target+1))
+        proposal=self.api(path,data)
+        self.assertEqual(proposal["state"],"pending")
+        self.assertEqual(self.api("changes/"+proposal["traceId"])["item"]["price"],10)
+        latest=update(1,12)["item"]["revision"]
+        self.deny(409,path,dict(data,requestId=str(uuid4()),base=latest))
+        self.deny(409,path,dict(data,requestId=str(uuid4())))
+        conflict=self.api("/v1/changes/"+proposal["traceId"]+"/review",dict(ok=True,reason="核准"),"rankauthor")
+        self.assertEqual(conflict["result"],"版本冲突")
+        self.assertEqual(self.api("changes/"+approved["id"])["current"]["price"],12)
+
     def test_disable_enforces_session_and_separate_authority(self):
         self.conn.execute("INSERT INTO admin_operators VALUES('rankreviewer')")
         self.assertEqual(self.api("users")["total"],2)

@@ -38,7 +38,10 @@ def seed(conn):
                     source="隔离测试", date=SCOPE["day"], url="", price=None, status="待核实")
         store.insert_offer(conn, item, 0)
         free = [] if contains is None else [x for x in policy.get(conn)["allergens"] if x != contains]
-        item.update(revision=0, price=price, tags=tags, knownFree=free,
+        # The seven test recipes explicitly specify their staples. No inference from a name.
+        staple = {1:"饭类",2:"饭类",3:"饭类",4:"面食",5:"饭类",6:"饭类",7:"饭类"}[n]
+        item.update(ingredientMode="verify",ingredientProof="固定配方复核",stapleDeclaration=staple,
+                    revision=0, price=price, tags=tags, knownFree=free,
                     checked=SCOPE["day"], period=SCOPE["period"])
         change = store.create(conn, dict(name="rankauthor", role="maintainer"),
                               dict(operation="核实供应", item=item, proof="合成证据", id=str(uuid4())))

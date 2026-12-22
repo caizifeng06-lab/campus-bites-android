@@ -12,6 +12,7 @@ REFERENCE = "周边纠错"
 WINDOW = ("窗口关闭", "窗口暂停", "窗口复业")
 SUPPLY = ("新增", "核实供应", "价格变更", "重新供应")
 UNAVAILABLE = ("暂停供应", "售罄")
+STAPLES = ("饭类", "面食", "粥", "无主食")
 AMBIGUOUS = re.compile(r"^[一二三四五六0-9]+楼$|[、,，/]|[一二三四五六七八九十0-9]号?[-至~—和及][一二三四五六七八九十0-9]|教师窗口|花宝街|广式夜茶")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS menu_head (
@@ -178,7 +179,8 @@ def _ingredients(conn, row, item, day, period):
     if type(stamp) is not int or not 0 < stamp <= row["verified_at"]:
         return
     tags, free = json.loads(row["tags"]), json.loads(row["known_free"])
-    if not (tags or free) and evidence.get("state") != "expired":
+    staple = evidence.get("stapleDeclaration")
+    if not (tags or free or staple in STAPLES) and evidence.get("state") != "expired":
         return
     version = evidence.get("verifiedConfigVersion", 0) if evidence else row["verified_version"]
     end = policy.expires(conn, row["campus"], stamp, verified_version=version)
@@ -187,11 +189,18 @@ def _ingredients(conn, row, item, day, period):
         item["ingredientState"] = "expired"
     elif evidence.get("state") != "expired":
         item.update(ingredientState="verified", tags=tags, knownFree=free)
+        # A dish category (or a price-only edit) is never evidence of a side of rice.
+        origin_version = evidence.get("stapleVersion")
+        if (staple in STAPLES and type(origin_version) is int and origin_version > 0
+                and evidence.get("state") == "verified" and item["status"] == "供应"):
+            item.update(hasStaple=staple!="无主食", stapleKind=staple if staple!="无主食" else "",
+                        stapleSource="本餐配料复核", stapleVersion=origin_version)
 
 
 def _supply(conn, row, item, day, period):
     """Expose only a verified meal-specific quote or the distinct historical reference."""
     reference = _cents(item["price"])
+    item.update(hasStaple=None, stapleKind="", stapleSource="", stapleVersion=0)
     item.update(referencePriceCents=reference, priceCents=reference, supplySource="",
                 supplyState="closed" if row["state"] else "pending", supplyIssue="",
                 lastVerifiedAt=0, lastExpiresAt=0, verifiedAt=0, expiresAt=0,
@@ -314,6 +323,11 @@ def from_request(conn, op, item):
         raise Problem(400, "ambiguous_window")
     if op not in SUPPLY and ("ingredientMode" in item or "ingredientProof" in item):
         raise Problem(400, "bad_ingredient_mode")
+    if "stapleDeclaration" in item:
+        if (op not in SUPPLY or item.get("ingredientMode")!="verify"
+                or item["stapleDeclaration"] not in STAPLES):
+            raise Problem(400, "bad_staple")
+        values["stapleDeclaration"] = item["stapleDeclaration"]
     if op in SUPPLY or op==REFERENCE:
         price = item.get("price")
         if type(price) not in (int, float) or not 0 <= price <= 999.99 or round(price, 2) != price:
@@ -329,7 +343,7 @@ def from_request(conn, op, item):
             mode = item.get("ingredientMode")
             if mode not in ("omit", "clear", "verify"):
                 raise Problem(400, "bad_ingredient_mode")
-            supplied = bool(values["tags"] or values["knownFree"])
+            supplied = bool(values["tags"] or values["knownFree"] or "stapleDeclaration" in values)
             if (mode == "verify") != supplied or (mode != "verify" and "ingredientProof" in item):
                 raise Problem(400, "bad_ingredient_mode")
             if mode != "omit" and not {"tags","knownFree"} <= item.keys():
@@ -418,6 +432,8 @@ def _plan(conn, key, op, proof, values, old, *, approving=False):
     audit = dict(mode=mode, state="unknown", verifiedAt=0, origin="", proof="")
     if mode == "verify":
         audit.update(origin=key, proof=values.get("ingredientProof", proof))
+        if "stapleDeclaration" in values:
+            audit["stapleDeclaration"] = values["stapleDeclaration"]
         if approving:
             audit.update(state="verified", verifiedAt=policy.now())
     elif mode == "clear":
@@ -443,6 +459,8 @@ def _plan(conn, key, op, proof, values, old, *, approving=False):
             audit["origin"] = source["origin"] if source else previous["id"]
             # A new price cannot move an older ingredient check across a policy change.
             audit["verifiedConfigVersion"] = (source or approved).get("verifiedConfigVersion", 0)
+            if source and old["hasStaple"] is not None:
+                audit.update(stapleDeclaration=source["stapleDeclaration"],stapleVersion=source["stapleVersion"])
         audit.update(state=old["ingredientState"], verifiedAt=old["ingredientVerifiedAt"])
     return audit, tags, free
 
@@ -498,6 +516,9 @@ def create(conn, user, body):
     item = dict(old or dict(location, kind="校内", category="其他", date=policy.today(conn,values["campus"]), source="校园维护组",
                             url="", price=None))
     item.update(values)
+    item.pop("stapleDeclaration", None)
+    if audit["mode"] in ("clear","verify"):
+        item.update(hasStaple=None,stapleKind="",stapleSource="",stapleVersion=0)
     item.pop("partialEcho", None)
     item.pop("ingredientProof", None)
     item.pop("ingredientMode", None)
@@ -586,6 +607,8 @@ def review(conn, user, key, body):
                     audit["verifiedConfigVersion"] = verified_version
             record["ingredients"] = audit
             version = publish(conn, key, op, item, epoch)
+            if audit["mode"]=="verify" and "stapleDeclaration" in audit:
+                audit["stapleVersion"] = version
             result = "已采纳"
             # The readback below must see the same approval as other readers.
             conn.execute("UPDATE menu_changes SET reviewer=?,version=?,record=? WHERE id=?",

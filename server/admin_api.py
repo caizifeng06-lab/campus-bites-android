@@ -100,7 +100,9 @@ def reverse(c,user,sites,key,body):
     item=original["current"]
     require(original["operation"]=="价格变更" and original["result"]=="已采纳" and
             item and original["old"].get("price") is not None,409,"cannot_revert")
-    require(type(body["base"]) is int and body["base"]==item["revision"]==original["baseRevision"]+1
+    # Every approval advances the shared catalog. The approved snapshot carries
+    # this offer's actual published revision, which can skip many other offers.
+    require(type(body["base"]) is int and body["base"]==item["revision"]==original["item"]["revision"]
             and type(body.get("targetVersion",0)) is int and
             body.get("targetVersion",original["baseRevision"])==original["baseRevision"],409,"changed")
     proposal=store.create(c,user,dict(id=body["requestId"],operation="价格变更",proof=body["reason"],
