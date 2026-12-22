@@ -184,12 +184,21 @@ private fun Report(b: Bites, filter: ReportFilter, open: (String) -> Unit) {
     }
     Column(Modifier.fillMaxWidth().background(Mint,corners).padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text("吃过 "+report.i("count")+" 餐", style = MaterialTheme.typography.headlineSmall, color = Jade)
+        Text("手录下单 "+report.i("ordered")+" 笔",style=MaterialTheme.typography.titleSmall)
         Text("明确喜欢 "+report.i("liked")+" 餐", style = MaterialTheme.typography.titleSmall)
         Text("有反馈 "+report.i("feedback")+" 餐", style = MaterialTheme.typography.titleSmall)
         if (report.i("count") > report.i("unpriced")) Caption("已填金额合计 "+report.money())
         if (report.i("unpriced")>0) Caption(report.i("unpriced").toString()+" 餐未填金额")
     }
-    Caption("来自本人确认与手填记录。喜欢按明确评分统计，反馈按原因、备注或后续调整统计。")
+    Caption("仅统计已录入的数据。下单与吃过分开统计，频次不会写入口味档案。")
+    if(report.i("count")==0){
+        Caption("此范围暂无就餐记录")
+        Secondary("去记一餐",enabled=!b.busy){b.go(Route.Manual)}
+    }
+    if(!filter.liked) OrderBook(b,report)
+    if(b.undoId.isNotEmpty()) Secondary("撤销上次修改",enabled=!b.busy){
+        b.save("undo",obj("target" to b.undoId),"已撤销",Route.Report)
+    }
     Option("只看喜欢",filter.liked,!b.busy){ filter.liked = !filter.liked; filter.bucket = "" }
     Options(facets.values.toList(), facets.getValue(filter.group), !b.busy) { label ->
         filter.group = facets.entries.first { it.value == label }.key
@@ -206,6 +215,7 @@ private fun Report(b: Bites, filter: ReportFilter, open: (String) -> Unit) {
     }
     if (selected.isNotEmpty() || names.isEmpty()) {
         val fallback = when (filter.group) {
+            "day" -> "日期不明"
             "note" -> "未填原因"
             "category" -> "未分类"
             "source" -> "来源不明"
@@ -259,7 +269,15 @@ private fun ReviewRow(b: Bites, row: J, edit: () -> Unit, close: () -> Unit) {
     Heading("记录详情")
     IllustratedReceipt(row, Modifier.fillMaxWidth().background(Mint,corners).padding(16.dp), detail = true)
     if (row.s("offer").isNotBlank()) Caption("菜名、规格和金额保留确认当时的快照。")
-    if (confirm.isNotBlank()) {
+    val other=b.me.rows("meals").firstOrNull{sameReceipt(row,it)}
+    if (confirm=="merge" && other!=null){
+        Text("两笔菜名、餐次、金额、来源与反馈相同。若确实为同一餐，保留当前记录，删除另一笔。")
+        Primary("确认合并",enabled=!b.busy){
+            b.save("meals",obj("id" to row.id(),"merge" to other.id()),"已合并为一餐",b.route)
+            close()
+        }
+        Secondary("取消",enabled=!b.busy){confirm=""}
+    } else if (confirm.isNotBlank()) {
         val remove = confirm=="meals"
         Text(if(remove) "这餐和关联反馈将从统计与推荐中移除。" else "将撤回这餐的评分、原因、备注与偏好调整，保留就餐记录。")
         Primary(if (remove) "确认删除" else "确认撤回", enabled = !b.busy) {
@@ -270,6 +288,7 @@ private fun ReviewRow(b: Bites, row: J, edit: () -> Unit, close: () -> Unit) {
         Secondary("取消", enabled = !b.busy) { confirm = "" }
     } else {
         Primary("编辑记录",enabled = !b.busy,action = edit)
+        if(other!=null)Secondary("合并重复记录",enabled=!b.busy){confirm="merge"}
         if(row.s("action") in listOf("以后少油","只避开这道菜")){
             Secondary("仅撤回推荐调整",enabled=!b.busy && b.uncertain==null){
                 b.save("feedback",obj("mealId" to row.id(),"action" to "仅记录"),"已撤回推荐调整",b.route)

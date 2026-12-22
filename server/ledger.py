@@ -40,6 +40,9 @@ CREATE TABLE IF NOT EXISTS selection_history(
   uid TEXT REFERENCES ledger_heads, id TEXT NOT NULL, day TEXT NOT NULL, period TEXT NOT NULL,
   ids TEXT NOT NULL, chosen TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(uid,id)
 );
+CREATE TABLE IF NOT EXISTS reported_orders(
+ uid TEXT REFERENCES ledger_heads, id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(uid,id)
+);
 CREATE TABLE IF NOT EXISTS exploration_choices(
  uid TEXT NOT NULL, id TEXT NOT NULL, outcome TEXT NOT NULL, PRIMARY KEY(uid,id),
  FOREIGN KEY(uid,id) REFERENCES selection_history(uid,id) ON DELETE CASCADE
@@ -60,7 +63,7 @@ PROFILE = ("campus","place","budget","likes","avoids","spice")
 # Explicit v2 choices only. v1 imports keep their exact six-field readback.
 PROFILE_DEFAULTS = dict(onboardingState="", strictNoSpice=False)
 FEEDBACK = ("rating","note","action","comment")
-RESOURCES = ("profile","marks","meals","feedback","history")
+RESOURCES = ("profile","marks","meals","feedback","history","orders")
 REQUEST = re.compile(r"[A-Za-z0-9_-]{16,64}")
 MAX_REVISION = 2**63 - 1
 
@@ -144,7 +147,8 @@ def check_snapshot(conn, uid):
                 UNION ALL SELECT 1 FROM marks WHERE uid=?1
                 UNION ALL SELECT 1 FROM meals WHERE uid=?1
                 UNION ALL SELECT 1 FROM feedback WHERE uid=?1
-                UNION ALL SELECT 1 FROM selection_history WHERE uid=?1
+                UNION ALL SELECT 1 FROM reported_orders WHERE uid=?1
+                  UNION ALL SELECT 1 FROM selection_history WHERE uid=?1
                 UNION ALL SELECT 1 FROM ledger_changes WHERE uid=?1 LIMIT 1""", (uid,)).fetchone():
             raise Problem(503,"ledger_inconsistent")
         return
@@ -227,6 +231,11 @@ def write(conn, uid, area, field, value):
             conn.execute("INSERT OR IGNORE INTO marks VALUES(?,?,?)",(uid,area,field))
         else:
             conn.execute("DELETE FROM marks WHERE uid=? AND kind=? AND offer=?", (uid,area,field))
+    elif area == "orders":
+        if value is None:
+            conn.execute("DELETE FROM reported_orders WHERE uid=? AND id=?",(uid,field))
+        else:
+            conn.execute("INSERT OR REPLACE INTO reported_orders VALUES(?,?,?)",(uid,field,dump(value)))
     elif area == "meals":
         if value is None:
             conn.execute("DELETE FROM meals WHERE uid=? AND id=?", (uid,field))
@@ -413,7 +422,27 @@ def patch(conn, personal, area, data, now):
         return [(kind,offer,enabled)],dict(kind=kind,offer=offer,enabled=enabled)
     campus = personal["profile"]["campus"] or None
     cfg,today = policy.get(conn,campus),policy.today(conn,campus)
+    if area=="orders":
+        allowed={"id","delete","source","day","name","period","category","location","priceCents","spec"}
+        need(not data.keys()-allowed and data.get("source","手录订单")=="手录订单")
+        fields=dict(data)
+        if "id" not in fields:
+            fields["source"]="手填"
+        else:
+            fields.pop("source",None)
+        key,order=meal_patch(conn,dict(personal,meals=personal["orders"]),fields,cfg,today,now)
+        if order:
+            order["source"]="手录订单"
+        return [("orders",key,order)],order or dict(id=key,deleted=True)
     if area=="meals":
+        if "merge" in data:
+            need(set(data)=={"id","merge"} and data["id"]!=data["merge"])
+            first,other=(next((m for m in personal["meals"] if m["id"]==data[k]),None) for k in ("id","merge"))
+            if not first or not other:
+                raise Problem(404,"unknown_meal")
+            # Never discard a different feedback, price, or offer association.
+            need(all(first[k]==other[k] for k in first if k not in ("id","at")),"different_receipts")
+            return [("meals",other["id"],None)],dict(id=other["id"],deleted=True,kept=first["id"])
         key,meal = meal_patch(conn, personal, data, cfg, today, now)
         return [("meals",key,meal)],meal or dict(id=key,deleted=True)
     if area=="feedback":
@@ -536,6 +565,8 @@ def mutate(conn, uid, area, body):
         raise Problem(503,"ledger_revision_exhausted")
     now = policy.now()*1000
     personal = personal_state(conn,uid)
+    if area in ("orders","undo"):
+        personal["orders"]=orders(conn,uid)
     if area=="undo":
         changes,result = undo_patch(conn,uid,data,personal)
     else:
@@ -563,6 +594,11 @@ def mutate(conn, uid, area, body):
     return dict(revision=next_rev,requestId=key,resource=area,at=now,replay=False,result=result)
 
 
+def orders(conn,uid):
+    return [json.loads(row[0]) for row in conn.execute(
+        "SELECT payload FROM reported_orders WHERE uid=? ORDER BY rowid DESC",(uid,))]
+
+
 def report(personal, query, today):
     try:
         pairs = parse_qsl(query,strict_parsing=True,keep_blank_values=True,max_num_fields=12,errors="strict")
@@ -577,11 +613,11 @@ def report(personal, query, today):
     end = date.fromisoformat(today)
     offsets = {"week":end.weekday(),"month":end.day-1,"last7":6,"last30":29}
     start = (end-timedelta(days=offsets.get(scope,0))).isoformat()
-    missing = {"category":"未分类","source":"来源不明","note":"未填原因"}
+    missing = {"day":"日期不明","category":"未分类","source":"来源不明","note":"未填原因"}
     def bucket(m,k):
         return m[k] or missing.get(k,"")
-    items = []
-    for m in personal["meals"]:
+    items,placed = [],[]
+    for m in personal["meals"]+personal.get("orders",[]):
         day = m["day"]
         if scope in offsets and not start<=day<=today:
             continue
@@ -589,9 +625,9 @@ def report(personal, query, today):
             continue
         if any((v not in m[k] if k in ("name","location") else v!=bucket(m,k)) for k,v in params.items()):
             continue
-        items.append(m)
+        (placed if m["source"]=="手录订单" else items).append(m)
     items.sort(key=lambda m:(m["day"],m["at"]),reverse=True)
-    return dict(count=len(items),meals=items,priceCents=sum(m["priceCents"] or 0 for m in items),
+    return dict(ordered=len(placed),orders=placed,count=len(items),meals=items,priceCents=sum(m["priceCents"] or 0 for m in items),
                 unpriced=sum(m["priceCents"] is None for m in items),
                 feedback=sum(bool(m["note"] or m["comment"] or m["action"] not in ("","仅记录")) for m in items),
                 liked=sum(m["rating"]=="喜欢" for m in items),undated=sum(not m["day"] for m in items),
@@ -630,6 +666,8 @@ def handle(conn,user,method,path,body,query=""):
     if not area:
         return personal
     result = dict(revision=personal["revision"])
+    if area in ("report","orders"):
+        personal["orders"]=orders(conn,uid)
     if area=="marks":
         result.update(favorites=personal["favorites"],blocked=personal["blocked"])
     elif area=="feedback":
