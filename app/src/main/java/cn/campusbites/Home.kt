@@ -32,7 +32,7 @@ private fun HomeLink(text: String, b: Bites, icon: ImageVector? = null, label: S
     }
 }
 
-private enum class HomePanel { Results, Filters, Reset }
+private enum class HomePanel { Results, Filters, Reset, Explore }
 
 @Composable
 fun Home(b: Bites) {
@@ -55,7 +55,11 @@ fun Home(b: Bites) {
     if (panel != HomePanel.Results) {
         val close = { panel = HomePanel.Results }
         BackHandler { if (!b.busy) close() }
-        if (panel == HomePanel.Filters) FilterEditor(b, close) else ResetMeal(b, close)
+        when(panel){
+            HomePanel.Explore -> ExplorePanel(b,close)
+            HomePanel.Filters -> FilterEditor(b,close)
+            else -> ResetMeal(b,close)
+        }
         return
     }
     val rows = b.rank.rows()
@@ -77,11 +81,15 @@ fun Home(b: Bites) {
                 Text(if(chosen!=null){if(largeText)"已选" else "这餐选好了"} else if(largeText)b.f.period else b.f.period+"吃什么",
                     Modifier.weight(1f).semantics{heading()},style=MaterialTheme.typography.headlineMedium)
                 if(chosen!=null)HomeLink("取消选定",b){b.clearChoice()}
-                else HomeLink(b.f.campus+"校区",b,Icons.Outlined.Place){panel=HomePanel.Filters}
+                else {
+                    if(!largeText)HomeLink(if(b.f.explore)"尝鲜中" else "换口味",b){panel=HomePanel.Explore}
+                    HomeLink(b.f.campus+"校区",b,Icons.Outlined.Place){panel=HomePanel.Filters}
+                }
             }
             if(BuildConfig.DEBUG)Text("隔离演示 · "+b.f.day+" "+b.f.period+" · 非实际在售",
                 color=Muted,style=MaterialTheme.typography.labelSmall)
             if(chosen==null){
+                if(largeText)HomeLink(if(b.f.explore)"尝鲜中" else "换口味",b){panel=HomePanel.Explore}
                 Conditions(b,largeText,inlineProfile){panel=HomePanel.Filters}
                 b.priorTrial?.let{before->
                     HomeLink("撤销本次调整",b,Icons.AutoMirrored.Outlined.Undo){b.change(before)}
@@ -158,6 +166,18 @@ private fun Conditions(b:Bites,largeText:Boolean,inlineProfile:Boolean,edit:()->
         if(effective.s("strictSource")=="profile")add("档案 · 完全不吃辣")
         else if(f.strict)add("仅确认不辣")
         if(f.yesterday)add("排除昨天已吃")
+        if(f.yesterdayPlace){
+            add("排除昨天已知门店")
+            if(effective.i("unknownYesterdayPlaces")>0)add("有 "+effective.i("unknownYesterdayPlaces")+" 笔门店不明，无法排除")
+        }
+        if(f.softLikes.isNotEmpty())add("优先"+f.softLikes.joinToString("、"))
+        if(f.avoidCategories.isNotEmpty())add("排除"+f.avoidCategories.joinToString("、"))
+        if(f.explore){
+            if(f.lockTag.isNotEmpty())add("保留"+f.lockTag)
+            val n=b.rank.o("exploration").i("samples")
+            add(if(n==0)"近 30 日暂无记录" else "参考近 30 日 $n 餐")
+            add("符合 "+b.rank.i("total")+" 道")
+        }
         if(profile.strings("avoids").isNotEmpty())add("长期避"+profile.strings("avoids").joinToString("、"))
         if(f.exclude.isNotEmpty())add("本餐避"+f.exclude.joinToString("、"))
     }
@@ -261,6 +281,13 @@ private fun Featured(b:Bites,item:J,chosen:Boolean,height:Dp,adjust:()->Unit){
                 "$name · $label"){b.go(Route.Favorite,item)}
             HomeLink("避雷",b,label="$name · 避雷"){b.go(Route.Block,item)}
             if(!chosen)HomeLink("卖完了，换一道",b){b.skip(item)}
+            if(!chosen && b.f.explore) {
+                HomeLink("暂不感兴趣",b){
+                    b.change(b.f.copy(skipped=(b.f.skipped+item.id()).distinct(),previous="",action="rank"))
+                }
+                HomeLink("吃过了",b){b.go(Route.Eat,item)}
+                HomeLink("回到熟悉模式",b){b.change(b.f.exploring(false))}
+            }
         }
     }
 }
@@ -424,6 +451,42 @@ private fun TrialRows(items:List<J>){
         Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Text(row.s("name")+" · "+row.money(),style=MaterialTheme.typography.bodyMedium)
             if(row.location().isNotBlank())Text(row.location(),color=Muted,style=MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun ExplorePanel(b:Bites,close:()->Unit){
+    val scope=b.f
+    val first=b.rank.rows().firstOrNull()
+    val tags=(first?.strings("tags").orEmpty()+scope.lockTag)
+        .distinct().filter{it.isNotBlank() && it in b.cfg.strings("tags")}
+    var tag by remember{mutableStateOf(scope.lockTag)}
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement=Arrangement.spacedBy(10.dp)){
+        Row(verticalAlignment=Alignment.CenterVertically){
+            Text("换口味",Modifier.weight(1f).semantics{heading()},style=MaterialTheme.typography.headlineSmall)
+            HomeLink("取消",b,action=close)
+        }
+        if(first!=null){
+            DishImage(first,Modifier.fillMaxWidth(),154.dp)
+            Text(first.s("name")+" · "+first.money(),style=MaterialTheme.typography.titleMedium)
+            Text(first.location(),color=Muted)
+        }
+        Text("保留喜欢的味道",style=MaterialTheme.typography.titleMedium)
+        if(tags.isEmpty())Text("这道菜没有可核实的标签，可以直接尝鲜。",color=Muted)
+        ChoiceGroup{
+            ChoicePill("不锁定",tag.isEmpty()){tag=""}
+            tags.forEach{value-> ChoicePill(value,tag==value){tag=if(tag==value)"" else value}}
+        }
+        Text("优先换个类别或窗口，预算和忌口照旧。未记录不代表没吃过。",color=Muted)
+        if(!b.member || b.me.rows("meals").isEmpty())
+            Text("暂无就餐记录，先按本餐条件试试。",color=Muted)
+        Primary("试试新口味",Modifier.fillMaxWidth(),!b.busy){
+            b.change(scope.exploring(true,tag,first?.id().orEmpty()))
+        }
+        Secondary("回到熟悉模式",Modifier.fillMaxWidth(),!b.busy){
+            if(scope.explore)b.change(scope.exploring(false)) else close()
         }
     }
 }

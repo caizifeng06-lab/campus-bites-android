@@ -74,7 +74,11 @@ enum class Gate{Welcome,Login,Register,App}
 data class MealScope(val campus:String="",val day:String="",val period:String="",val budget:Int?=null,
     val place:String?=null,val light:Boolean=false,val strict:Boolean=false,val yesterday:Boolean=false,
     val exclude:Set<String> = emptySet(), val skipped:List<String> = emptyList(),val seen:Set<String> = emptySet(),
-    val action:String="rank",val previous:String=""){
+    val action:String="rank",val previous:String="",val explore:Boolean=false,val lockTag:String="",
+    val anchor:String="",val yesterdayPlace:Boolean=false,val avoidCategories:Set<String> = emptySet(),
+    val softLikes:Set<String> = emptySet()){
+    fun exploring(on:Boolean,tag:String="",source:String="")=copy(explore=on,
+        lockTag=if(on)tag else "",anchor=if(on)source else "",action="rank",previous="",seen=emptySet())
     fun enter(c:String,d:String,p:String)=when {
         d!=day -> MealScope(c,d,p,exclude=exclude)
         c!=campus || p!=period -> copy(campus=c,period=p,place=place.takeIf{c==campus},
@@ -84,6 +88,12 @@ data class MealScope(val campus:String="",val day:String="",val period:String=""
     fun request()=obj("campus" to campus,"day" to day,"period" to period,"light" to light,
         "strict" to strict,"exclude" to exclude,"yesterday" to yesterday,"skipped" to skipped,
         "seen" to seen,"action" to action).apply {
+        if(explore)put("explore",true)
+        if(lockTag.isNotEmpty())put("lockTag",lockTag)
+        if(anchor.isNotEmpty())put("anchor",anchor)
+        if(yesterdayPlace)put("yesterdayPlace",true)
+        if(avoidCategories.isNotEmpty())put("avoidCategories",A(avoidCategories))
+        if(softLikes.isNotEmpty())put("softLikes",A(softLikes))
         budget?.let{put("budget",it)}
         place?.let{put("place",it)}
         if(previous.isNotEmpty())put("previous",previous)

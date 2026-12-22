@@ -148,6 +148,8 @@ private fun CollectionPage(b:Bites){
                 Secondary("取消"){confirm=false}
             }
             list.forEach{h->
+                if(h.s("exploration").isNotBlank())
+                    Text("尝鲜选定 · "+h.s("exploration"),style=MaterialTheme.typography.labelSmall,color=Jade)
                 Text(h.s("day")+" · "+h.s("period"),color=Muted,style=MaterialTheme.typography.bodySmall)
                 for(id in h.strings("ids")){
                     val row=index[id]
