@@ -184,7 +184,9 @@ private fun Report(b: Bites, filter: ReportFilter, open: (String) -> Unit) {
     }
     Column(Modifier.fillMaxWidth().background(Mint,corners).padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text("吃过 "+report.i("count")+" 餐", style = MaterialTheme.typography.headlineSmall, color = Jade)
-        Text("手录下单 "+report.i("ordered")+" 笔",style=MaterialTheme.typography.titleSmall)
+        val imported=report.rows("orders").count{it.s("source")=="美团订单"}
+        Text("手录下单 "+(report.i("ordered")-imported)+" 笔",style=MaterialTheme.typography.titleSmall)
+        if(imported>0)Text("美团下单 $imported 笔",style=MaterialTheme.typography.titleSmall)
         Text("明确喜欢 "+report.i("liked")+" 餐", style = MaterialTheme.typography.titleSmall)
         Text("有反馈 "+report.i("feedback")+" 餐", style = MaterialTheme.typography.titleSmall)
         if (report.i("count") > report.i("unpriced")) Caption("已填金额合计 "+report.money())
