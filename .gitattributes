@@ -5,3 +5,4 @@ tools/hooks/* text eol=lf
 *.cmd text eol=crlf
 *.jar binary
 server/deploy/* text eol=lf
+server/deploy/production/* text eol=lf

@@ -11,6 +11,48 @@ const login = async (p: Page, who = 'review_a') => {
   await btn(p, '登录').click()
   await expect(p.locator('.version')).toBeVisible()
 }
+test('助手用量仅展示授权进程快照，验证冷却、耗尽、失效与恢复', async ({ page: p }) => {
+  const panel = p.getByRole('region', { name: '选餐助手用量' })
+  let usage: unknown = { enabled: true, attempts: 4, remaining: 6, limit: 10, active: 1, successes: 2,
+    reportedTokens: 99, cooldown: 8, prompt: 'MUST_NOT_RENDER' }
+  let offline = false
+  await p.route('**/_lab/v2/admin/config?*', async route => {
+    if (offline) return route.fulfill({ status: 503, json: { error: 'service_unavailable' } })
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...await response.json(), assistantUsage: usage } })
+  })
+  await login(p)
+  await open(p, '运营配置')
+  await expect(btn(p, '修改配置')).toBeVisible()
+  await expect(panel).toHaveCount(0)
+  await login(p, 'operator_a')
+  await open(p, '运营配置')
+  await expect(panel).toContainText('本控制台服务进程')
+  await expect(panel).toContainText('冷却中')
+  await expect(panel).toContainText('剩余 6 次')
+  await expect(panel).toContainText('已报告 99')
+  await expect(panel).not.toContainText('MUST_NOT_RENDER')
+  await p.screenshot({ path: test.info().outputPath('usage.png') })
+  const refresh = () => btn(p, '刷新用量').click()
+  usage = { ...(usage as object), attempts: 10, remaining: 0, active: 0 }
+  await refresh()
+  await expect(panel).toContainText('额度已用完')
+  usage = { ...(usage as object), remaining: -1 }
+  await refresh()
+  await expect(panel).toContainText('用量数据异常')
+  await expect(panel).not.toContainText('已报告')
+  offline = true
+  await refresh()
+  await expect(btn(p, '重新读取')).toBeVisible()
+  await expect(btn(p, '修改配置')).toHaveCount(0)
+  await expect(panel).toHaveCount(0)
+  offline = false
+  usage = undefined
+  await btn(p, '重新读取').click()
+  await expect(btn(p, '修改配置')).toBeVisible()
+  await expect(panel).toHaveCount(0)
+})
+
 async function decide(p: Page, name: string) {
   await drawer(p).getByLabel('处理理由').fill('已核对当前校区申请')
   await btn(p, name).click()
