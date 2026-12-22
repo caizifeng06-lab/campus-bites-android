@@ -10,6 +10,34 @@ P0 已记录 2 轮 · P1 已记录 0 轮 · P2 已记录 0 轮。只统计已有
 
 实地核价与真人部分保留 FIELD_PENDING。暂缓的外部调用保留 DEFERRED_EXTERNAL。生产未发布，管理网页由独立协作者开发。
 
+## D18　周边商家空目录修复与校区复核
+
+2026-12-22 · b208a21 · US28、US30 · [#35](https://github.com/caizifeng06-lab/campus-bites-android/issues/35)、[#52](https://github.com/caizifeng06-lab/campus-bites-android/issues/52)、[#53](https://github.com/caizifeng06-lab/campus-bites-android/issues/53)、[#54](https://github.com/caizifeng06-lab/campus-bites-android/issues/54)
+
+隔离演示库原有 36 条校内供给，缺少周边门店。补入两校区待核资料，明确标记历史报价与外卖线索，保留校内当餐筛选。
+
+沿用 dcf6fcb 隔离包。8 项定向测试通过。新建 API 35 设备，游客点按 14 次，查看两校区、进店、图片和配送筛选，共 35 次请求成功。
+
+US28-01 粤海 44 家 116 条，丽湖 36 家 104 条。17 条配送线索涉及 10 家商户。40 个有效图片绑定，缺图保留空位。粤海 15 元午餐仍有 23 个候选。
+
+历史报价、营业和配送情况待现场核实。周边参考条目不进入当餐推荐。
+
+[详细记录与证据位置](../../docs/reviews/P0-nearby.md)
+
+## D17　P0 失败项修复与定向复验
+
+2026-12-22 · f074cbb · US06、US30、US29、US04 · [#4](https://github.com/caizifeng06-lab/campus-bites-android/issues/4)、[#6](https://github.com/caizifeng06-lab/campus-bites-android/issues/6)、[#45](https://github.com/caizifeng06-lab/campus-bites-android/issues/45)、[#48](https://github.com/caizifeng06-lab/campus-bites-android/issues/48)、[#56](https://github.com/caizifeng06-lab/campus-bites-android/issues/56)、[#60](https://github.com/caizifeng06-lab/campus-bites-android/issues/60)
+
+修复建档跳过与返回、图片授权失效、对比按钮遮挡和记餐确认等问题。按调整后的范围复查原失败和相邻操作，保留 R03 中断记录。
+
+沿用 d41f4db 的双端等证据。dcf6fcb 隔离包与 d5a09f4 服务分项复测。132 行中 100 项沿用，27 项定向通过，2 项全量暂停，3 项待现场。
+
+18 条故事的 72 项条件中，60 项沿用 R02，12 项复测通过。确认连按仅记一笔，撤销后归零。对比按钮恢复到 50 dp，双倍字号下为 64 dp。
+
+390 dp 双倍字号需上滑查看完整理由。真人读屏、现场试点、整版复验与签发另行核对。
+
+[详细记录与证据位置](../../docs/reviews/P0-targeted.md)
+
 ## P0/R02　边界、空态与跨端回执复验
 
 2026-12-22 · ee82524 · US32、US27、US06、US01、US30、US29、US28、US02、US07、US03、US12、US08、US04、US09、US05、US25、US26、US10 · [#1](https://github.com/caizifeng06-lab/campus-bites-android/issues/1)、[#3](https://github.com/caizifeng06-lab/campus-bites-android/issues/3)、[#4](https://github.com/caizifeng06-lab/campus-bites-android/issues/4)、[#5](https://github.com/caizifeng06-lab/campus-bites-android/issues/5)、[#6](https://github.com/caizifeng06-lab/campus-bites-android/issues/6)、[#7](https://github.com/caizifeng06-lab/campus-bites-android/issues/7)、[#8](https://github.com/caizifeng06-lab/campus-bites-android/issues/8)、[#9](https://github.com/caizifeng06-lab/campus-bites-android/issues/9)、[#10](https://github.com/caizifeng06-lab/campus-bites-android/issues/10)、[#12](https://github.com/caizifeng06-lab/campus-bites-android/issues/12)、[#34](https://github.com/caizifeng06-lab/campus-bites-android/issues/34)、[#39](https://github.com/caizifeng06-lab/campus-bites-android/issues/39)、[#45](https://github.com/caizifeng06-lab/campus-bites-android/issues/45)、[#47](https://github.com/caizifeng06-lab/campus-bites-android/issues/47)、[#48](https://github.com/caizifeng06-lab/campus-bites-android/issues/48)、[#49](https://github.com/caizifeng06-lab/campus-bites-android/issues/49)、[#50](https://github.com/caizifeng06-lab/campus-bites-android/issues/50)、[#51](https://github.com/caizifeng06-lab/campus-bites-android/issues/51)、[#52](https://github.com/caizifeng06-lab/campus-bites-android/issues/52)、[#53](https://github.com/caizifeng06-lab/campus-bites-android/issues/53)、[#54](https://github.com/caizifeng06-lab/campus-bites-android/issues/54)、[#55](https://github.com/caizifeng06-lab/campus-bites-android/issues/55)、[#56](https://github.com/caizifeng06-lab/campus-bites-android/issues/56)、[#59](https://github.com/caizifeng06-lab/campus-bites-android/issues/59)、[#60](https://github.com/caizifeng06-lab/campus-bites-android/issues/60)
