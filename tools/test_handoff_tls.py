@@ -40,7 +40,18 @@ class ServiceHandoff(unittest.TestCase):
             self.assertEqual((boot['campus'],boot['schema_version']),('粤海',2))
             scope = m.NOON_SCOPE
             catalog = call('CATALOG',query=m.QUERY)
-            menus = call('MENUS',query=m.QUERY+'&limit=2')
+            # Catalog is campus-only. The public directory now also carries unverified
+            # local offers. Verify the complete union and retain the original campus invariant.
+            full = call('MENUS',query=m.QUERY+'&limit=100')
+            rest = call('MENUS',query=m.QUERY+'&offset=100&limit=100&'+urlencode({"version":full["version"]}))
+            self.assertEqual((full["total"],rest["total"],len(full["items"]),len(rest["items"])),(150,150,100,50))
+            public = full["items"]+rest["items"]
+            self.assertEqual(len({r["id"] for r in public}),150)
+            self.assertEqual({r["id"] for r in public if r["kind"]=="校内"},{r["id"] for r in catalog["items"]})
+            nearby = [r for r in public if r["kind"]=="周边"]
+            self.assertEqual(len(nearby),116)
+            self.assertTrue(all(r["status"]=="待核实" for r in nearby))
+            menus = call('MENUS',query=m.QUERY+'&limit=2&'+urlencode({"kind":"校内"}))
             for key in ('catalog_version','media_version','config_version'):
                 self.assertEqual(catalog[key],boot[key])
                 self.assertEqual(menus[key],boot[key])
