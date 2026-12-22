@@ -127,7 +127,10 @@ def main():
     choice.add_argument('--smoke',action='store_true')
     parser.add_argument('--catalog',choices=MODES,default='demo')
     parser.add_argument('--evidence',type=Path,help='new, private directory for --smoke outside the repository')
+    parser.add_argument('--deepseek',action='store_true',help='Enable explicit, consent-only suggestions for signed-in users in a private demo')
     args=parser.parse_args()
+    if args.deepseek and (args.catalog!="demo" or args.smoke or args.server or args.check):
+        parser.error('This opt-in is for the local interactive demo only.')
     os.chdir(ROOT)
     guard(os.environ)
     environment()
@@ -162,6 +165,10 @@ def main():
         else:
             out=Path(tempfile.mkdtemp(prefix='cb-review-'))
         print('Private review evidence:',out,flush=True)
+    if args.deepseek:
+        from assistant_key import load_key
+        import meal_assistant
+        meal_assistant.engine=meal_assistant.Assistant(load_key())
     with devices(ROOT/'build/lab/demo-avd.log',1,visible=not args.smoke,screen=PRIMARY) as ids, \
             sandbox(ids,catalog=args.catalog) as (db,_,_,_):
         serial=ids[0]

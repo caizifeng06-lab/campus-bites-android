@@ -20,10 +20,10 @@ from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 if __package__:
     from . import catalog_store, import_schema, media, policy, public_api, venue, ledger, legacy, ranking
-    from . import media_changes, directory, maintenance_groups, reviews, collections_api, companions, admin_api
+    from . import media_changes, directory, maintenance_groups, reviews, collections_api, companions, admin_api, order_import, meal_assistant
 else:
     import catalog_store, import_schema, media, policy, public_api, venue, ledger, legacy, ranking
-    import media_changes, directory, maintenance_groups, reviews, collections_api, companions, admin_api
+    import media_changes, directory, maintenance_groups, reviews, collections_api, companions, admin_api, order_import, meal_assistant
 
 Problem = catalog_store.Problem
 
@@ -221,6 +221,10 @@ def route(conn, method, path, auth, body, query=""):
         if query and (path.endswith(("/withdraw","/read")) or "groupId" in body):
             raise Problem(400,"bad_query")
         return catalog_store.changes(conn, method, path, user, body)
+    if path=="/v2/ai/meal":
+        return meal_assistant.route(user,method,body,query)
+    if path=="/v2/order-import":
+        return order_import.route(conn,user,method,body,query)
     if path == "/v2/me" or path.startswith("/v2/me/"):
         if public_api.params(query).keys() & {"user","uid","owner"} or body.keys() & {"uid","user","owner"}:
             raise Problem(403,"forbidden")
@@ -286,7 +290,7 @@ def application(db):
                 address=env.get("REMOTE_ADDR","")
                 limits.check(address,body["user"])
             with closing(connect(db)) as conn, conn:
-                conn.execute("BEGIN" if method=="GET" or path in ("/v2/selection","/v2/preview","/v2/directory","/v2/selection/inspect") else "BEGIN IMMEDIATE")
+                conn.execute("BEGIN" if method=="GET" or path in ("/v2/selection","/v2/preview","/v2/directory","/v2/selection/inspect","/v2/order-import","/v2/ai/meal") else "BEGIN IMMEDIATE")
                 if method == "GET" and path == "/health":
                     result = {"status": "ok", "initialized": bool(catalog_store.current(conn))}
                 elif method == "GET" and path.startswith("/v2/media/"):
@@ -297,6 +301,8 @@ def application(db):
                 elif method == "GET" and (path in ("/v1/menus","/v1/catalog","/v2/bootstrap",
                                                     "/v2/compare") or path.startswith("/v2/offers/")):
                     result = public_api.read(conn,path,env.get("QUERY_STRING",""))
+                    if path=="/v2/bootstrap" and meal_assistant.engine.key:
+                        result["mealAssistant"]=dict(version=1,provider="DeepSeek",text=True,images=False)
                 else:
                     result = route(conn, method, path, env.get("HTTP_AUTHORIZATION",""), body,
                                    env.get("QUERY_STRING",""))
