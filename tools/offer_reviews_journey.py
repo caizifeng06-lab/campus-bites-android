@@ -284,6 +284,22 @@ def reject_private(ui):
             assert PRIVATE not in node.get(key,''), 'private meal text in public review UI'
 
 
+def detail_identity(nodes, index):
+    """Plan A separates the serving size from the location on the dish card."""
+    place, stall, size = LOCATIONS[index]
+    labels = {n['text'] for n in nodes}
+    assert {'菜品详情', NAME} <= labels, 'unexpected detail target'
+    locations = {' · '.join(row[:2]) for row in LOCATIONS}
+    sizes = {row[2] for row in LOCATIONS}
+    assert labels & locations == {place+' · '+stall}, 'wrong branch or window'
+    assert labels & sizes == {size}, 'wrong serving size'
+
+
+def check_detail(ui, index=0):
+    find(ui, '菜品详情')
+    detail_identity(ui.nodes(), index)
+
+
 def open_offer(ui,rec,index,rows,stars,price=1000,*,owner=False):
     tap(ui,'发现')
     ui.wait('周边商家',20,True)
@@ -292,10 +308,11 @@ def open_offer(ui,rec,index,rows,stars,price=1000,*,owner=False):
     see(ui,'查看菜品口碑，'+caption(stars))
     shot(rec,ui,'search')
     tap(ui,NAME)
-    see(ui,'菜品详情',NAME,' · '.join(LOCATIONS[index]),'查看菜品口碑，'+caption(stars),
+    check_detail(ui,index)
+    see(ui,'查看菜品口碑，'+caption(stars),
         '查看店铺口碑，'+caption(STORE_STARS if index!=3 else ()))
     if not index:
-        see(ui,f'¥{price//100}',' · '.join(LOCATIONS[index]))
+        find(ui,f'¥{price//100}')
     else:
         find(ui,'尚未核实为本餐供应')
     if not index and stars in (LOW,HIGH) and not owner:
@@ -341,7 +358,8 @@ def check_home_ratings(ui,stars):
     """Check the selected offer, then the separate branch rating on its detail."""
     see(ui,NAME,'查看菜品口碑，'+caption(stars))
     tap(ui,NAME+' · 详情')
-    see(ui,'菜品详情',NAME,LABEL,'查看菜品口碑，'+caption(stars),'查看店铺口碑，'+caption(STORE_STARS))
+    check_detail(ui)
+    see(ui,'查看菜品口碑，'+caption(stars),'查看店铺口碑，'+caption(STORE_STARS))
     ui.back()
     see(ui,NAME,'查看菜品口碑，'+caption(stars),'就吃这个')
 
@@ -658,7 +676,8 @@ def exercise(a,b,out,db,proxy,api,rows,result):
             b.scroll()
         shot(rec,b,'removed')
         b.back()
-        see(b,'菜品详情','查看菜品口碑，'+caption(BASE),'查看店铺口碑，'+caption(STORE_STARS),'¥11',LABEL)
+        check_detail(b)
+        see(b,'查看菜品口碑，'+caption(BASE),'查看店铺口碑，'+caption(STORE_STARS),'¥11')
         shot(rec,b,'detail-return')
     with Recording(a.serial,out,'offer-mine-final',ui=a) as rec:
         a.back()

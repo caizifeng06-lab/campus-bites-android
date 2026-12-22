@@ -13,6 +13,17 @@ from test_place_reviews_journey import cancel_trace
 
 
 class OfferReviewJourneyTests(unittest.TestCase):
+    def test_details_bind_place_window_and_size_in_the_same_view(self):
+        labels = ['菜品详情', j.NAME, '一食堂 · 09 号窗口', '份']
+        nodes = lambda xs: [{'text': text} for text in xs]
+        j.detail_identity(nodes(labels), 1)
+        for index in (0, 2, 3):
+            with self.assertRaises(AssertionError):
+                j.detail_identity(nodes(labels), index)
+        for invalid in (labels[:-1], labels[1:], labels[:-1]+['小份'], labels+['小份']):
+            with self.assertRaises(AssertionError):
+                j.detail_identity(nodes(invalid), 1)
+
     def test_cancel_stays_on_guest_offer_with_two_recorded_sort_actions(self):
         trace=cancel_trace(j,offer=True)
         self.assertIn('shot:returned',trace)

@@ -30,20 +30,21 @@ COMMENT = '口感不错，午休时间吃一份正好。'
 SORTS = {'recent': '近期', 'low': '低分', 'related': '相关'}
 
 
-def _fixture(db):
-    """Read the exact guest result and choose an unreviewed synthetic identity."""
+def _fixture(db, offer_id=None):
+    """Pick the initial guest result once. Re-read by id even if a vote changes ranking."""
     db = Path(db).resolve(strict=True)
     if db.name != 'isolated.sqlite' or db.parent.parent != Path(tempfile.gettempdir()).resolve():
         raise Blocked('expected the disposable demo catalog')
     with closing(sqlite3.connect(db.as_uri()+'?mode=ro', uri=True)) as conn:
         conn.row_factory = sqlite3.Row
-        first = ranking.select(conn, None, NOON_SCOPE)['items'][0]
-        path = '/v2/reviews/offer/'+first['id']
+        if offer_id is None:
+            offer_id = ranking.select(conn, None, NOON_SCOPE)['items'][0]['id']
+        path = '/v2/reviews/offer/'+offer_id
         page = reviews.handle(conn, None, 'GET', path, {}, 'sort=recent')
         allowed = {row[0] for row in conn.execute("""
             SELECT name FROM users u WHERE role='student' AND name IN ('diner1','diner2','diner3')
             AND NOT EXISTS(SELECT 1 FROM reviews r WHERE r.author=u.uid AND r.offer_id=?)
-            """, (first['id'],))}
+            """, (offer_id,))}
         if not allowed:
             raise Blocked('need a fresh synthetic reviewer')
         return path, page, allowed
@@ -248,7 +249,7 @@ def walk_reviews(ui: UI, out, db, api, proxy, *, prefix='reviews'):
                 shot(rec,'03-returned')
             calls = [e for e in lab.requests[begin:] if e['path'].startswith('/v2/reviews/')]
             assert len(calls)==len(events) and all(e['method']=='GET' and e['status']==200 for e in calls)
-            _, current, _ = _fixture(db)
+            _, current, _ = _fixture(db, subject['id'])
             assert current['rating_version']==stamp and current['summary']==page['summary']
             result.update(status='CHECKED', step='done', reviewReads=len(calls), reviewWrites=0,
                           starsChecked=5, loginRestored=True, previewCancelled=True,
