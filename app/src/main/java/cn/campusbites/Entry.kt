@@ -360,7 +360,12 @@ private fun MealTab(index: Int, selected: Boolean, modifier: Modifier, open: () 
             Icon(icon, null, Modifier.size(22.dp), tint = color)
             Spacer(Modifier.height(6.dp))
         }
-        Text(route.title, color = color, style = MaterialTheme.typography.labelMedium,
+        val label=MaterialTheme.typography.labelMedium
+        val density=LocalDensity.current
+        // Keep the two Chinese characters together when AI needs its own line.
+        val width=if(icon==null && density.fontScale>=1.55f)
+            Modifier.widthIn(max=with(density){label.fontSize.toDp()*2.15f}) else Modifier
+        Text(route.title,width,color=color,textAlign=TextAlign.Center,style=label.copy(lineBreak=LineBreak.Heading),
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
     }
 }

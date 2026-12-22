@@ -90,6 +90,7 @@ fun Home(b: Bites) {
         val scale=androidx.compose.ui.platform.LocalDensity.current.fontScale
         val wide = maxWidth >= 560.dp && scale<=1.35f
         val largeText = maxWidth.value / scale < 265f
+        val compact=scale<=1.1f && maxWidth<400.dp && maxHeight<750.dp
         val profile=b.me.o("profile")
         val needsProfile=b.member && profileNeedsChoices(profile)
         // Keep the primary choice visible. Move this secondary link below the meal at large scales.
@@ -97,11 +98,12 @@ fun Home(b: Bites) {
         val height=when {
             chosen!=null -> 220.dp
             wide -> 202.dp
+            compact -> (maxHeight-558.dp).coerceIn(108.dp,150.dp)
             maxWidth<350.dp -> 110.dp
             else -> (maxWidth*.41f).coerceIn(138.dp,188.dp).coerceAtMost((maxHeight-610.dp).coerceAtLeast(120.dp))
         }
         Column(Modifier.fillMaxSize().verticalScroll(visibleScroll).padding(horizontal=16.dp),
-            verticalArrangement=Arrangement.spacedBy(6.dp)){
+            verticalArrangement=Arrangement.spacedBy(if(compact)3.dp else 6.dp)){
             if(chosen!=null){
                 PlanBar("本餐已选",b::clearChoice){if(chosen.isDemoDish())DemoBadge()}
             }else{
@@ -110,13 +112,13 @@ fun Home(b: Bites) {
                     Column(Modifier.weight(1f)){
                         Text(if(largeText)b.f.period else b.f.period+"吃什么？",
                             Modifier.semantics{heading()},style=MaterialTheme.typography.headlineLarge)
-                        if(this@BoxWithConstraints.maxWidth>=350.dp && !largeText){
+                        if(this@BoxWithConstraints.maxWidth>=350.dp && !largeText && !compact){
                             val date=runCatching{java.time.LocalDate.parse(b.f.day)}.getOrNull()
                             Text((date?.let{"${it.monthValue} 月 ${it.dayOfMonth} 日 · "}?:"")+"按本餐条件为你挑选",
                                 style=MaterialTheme.typography.bodySmall,color=Muted)
                         }
                     }
-                    Image(painterResource(R.drawable.plan_noodle),null,Modifier.size(if(largeText)56.dp else 80.dp,56.dp))
+                    Image(painterResource(R.drawable.plan_noodle),null,Modifier.size(if(largeText)56.dp else 80.dp,if(compact)36.dp else 56.dp))
                 }
                 Conditions(b,largeText,inlineProfile,{panel=HomePanel.Spoken},{panel=HomePanel.Explore}){panel=HomePanel.Filters}
                 b.priorTrial?.let{before->
@@ -135,7 +137,7 @@ fun Home(b: Bites) {
                 }
             }else{
                 Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                    Featured(b,featured,chosen!=null,height){panel=HomePanel.Filters}
+                    Featured(b,featured,chosen!=null,height,compact){panel=HomePanel.Filters}
                 }
                 if(chosen==null) Alternatives(b,rows,featured)
             }
@@ -364,7 +366,7 @@ private fun SelectedMeal(b:Bites,item:J,height:Dp,photo:Boolean,adjust:()->Unit)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Featured(b:Bites,item:J,chosen:Boolean,height:Dp,adjust:()->Unit){
+private fun Featured(b:Bites,item:J,chosen:Boolean,height:Dp,compact:Boolean=false,adjust:()->Unit){
     val flags=b.cfg.o("flags")
     val photo=flags.optBoolean("showImages") && b.cfg.s("imageMode")!="none" &&
         item.authorizedPhoto(photoTime(item.optJSONObject("media")))!=null
@@ -389,31 +391,55 @@ private fun Featured(b:Bites,item:J,chosen:Boolean,height:Dp,adjust:()->Unit){
                 RoundAction(Icons.Outlined.MoreHoriz,"更多操作",!b.busy){more=true}
             }
         }
-        Column(Modifier.padding(start=14.dp,end=14.dp,bottom=12.dp)){
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                Text(name,Modifier.weight(1f,fill=false).semantics{heading()},style=MaterialTheme.typography.headlineSmall)
-                Box(Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).clickable(role=Role.Button,enabled=!b.busy){b.go(Route.Detail,item)}
-                    .semantics{contentDescription="$name · 详情"},contentAlignment=Alignment.Center){
-                    Text("详情",Modifier.background(Oat,RoundedCornerShape(9.dp)).padding(horizontal=10.dp,vertical=5.dp),
-                        style=MaterialTheme.typography.labelMedium)
+        Column(Modifier.padding(start=14.dp,end=14.dp,bottom=if(compact)8.dp else 12.dp)){
+            if(compact){
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    Column(Modifier.weight(1f).heightIn(min=56.dp)
+                        .clickable(enabled=!b.busy,role=Role.Button){b.go(Route.Detail,item)}
+                        .semantics{contentDescription="$name · 详情"},verticalArrangement=Arrangement.spacedBy(5.dp)){
+                        FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            Text(name,Modifier.semantics{heading()},style=MaterialTheme.typography.headlineSmall)
+                            Text("详情",Modifier.align(Alignment.CenterVertically).background(Oat,RoundedCornerShape(8.dp))
+                                .padding(horizontal=6.dp,vertical=3.dp),style=MaterialTheme.typography.labelMedium)
+                        }
+                        Text(item.location().replace("（演示）",""),style=MaterialTheme.typography.bodySmall,color=Muted)
+                    }
+                    Column(horizontalAlignment=Alignment.End){
+                        Text(item.mealPrice(),Modifier.padding(top=4.dp),style=MaterialTheme.typography.titleMedium,color=Jade)
+                        RatingEntry(b,item.optJSONObject("ratingSummary"),item.id(),compact=true,
+                            modifier=Modifier.widthIn(max=130.dp))
+                    }
                 }
+            }else{
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Text(name,Modifier.weight(1f,fill=false).semantics{heading()},style=MaterialTheme.typography.headlineSmall.copy(lineBreak=LineBreak.Heading))
+                    Box(Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).clickable(role=Role.Button,enabled=!b.busy){b.go(Route.Detail,item)}
+                        .semantics{contentDescription="$name · 详情"},contentAlignment=Alignment.Center){
+                        Text("详情",Modifier.background(Oat,RoundedCornerShape(9.dp)).padding(horizontal=10.dp,vertical=5.dp),
+                            style=MaterialTheme.typography.labelMedium)
+                    }
+                    }
+                    Text(item.mealPrice(),style=MaterialTheme.typography.headlineSmall,color=Jade)
                 }
-                Text(item.mealPrice(),style=MaterialTheme.typography.headlineSmall,color=Jade)
-            }
-            if(large){
-                Text(item.location(),style=MaterialTheme.typography.bodySmall,color=Muted)
-                RatingEntry(b,item.optJSONObject("ratingSummary"),item.id(),compact=true)
-            }else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                Text(item.location(),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,color=Muted)
-                RatingEntry(b,item.optJSONObject("ratingSummary"),item.id(),compact=true,modifier=Modifier.widthIn(max=147.dp))
+                if(large){
+                    Text(item.location(),style=MaterialTheme.typography.bodySmall,color=Muted)
+                    RatingEntry(b,item.optJSONObject("ratingSummary"),item.id(),compact=true)
+                }else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    Text(item.location(),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,color=Muted)
+                    RatingEntry(b,item.optJSONObject("ratingSummary"),item.id(),compact=true,modifier=Modifier.widthIn(max=147.dp))
+                }
             }
             item.strings("reasons").firstOrNull{it in replacementLabels}?.let{Text(it,color=Jade,style=MaterialTheme.typography.titleSmall)}
             if(flags.optBoolean("showReasons"))ReasonLink(b,item,adjust)
             Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                MealAction("就吃这个",Modifier.weight(if(large)4f/3f else 2f),!b.busy,true,large){b.choose(item)}
-                MealAction("换一道",Modifier.weight(1f),!b.busy,false,large){b.batch(onlyFirst=true)}
+            BoxWithConstraints(Modifier.fillMaxWidth()){
+                val narrow=maxWidth<290.dp || LocalDensity.current.fontScale>1.12f
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    MealAction("就吃这个",Modifier.weight(if(large || narrow)4f/3f else 2f),!b.busy,true,large || narrow){b.choose(item)}
+                    MealAction("换一道",Modifier.weight(1f),!b.busy,false,large || narrow){b.batch(onlyFirst=true)}
+                }
             }
         }
     }
@@ -521,24 +547,27 @@ private fun Alternatives(b:Bites,rows:List<J>,featured:J){
         val large=LocalDensity.current.fontScale>=1.35f
         val show=b.cfg.o("flags").optBoolean("showImages") && b.cfg.s("imageMode")!="none"
         PlanCard(padding=8.dp){
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
-                DishImage(item,Modifier.width(if(large)68.dp else 92.dp).clickable(role=Role.Button,
-                    onClickLabel="$name · 详情",enabled=!b.busy){b.go(Route.Detail,item)},92.dp,show)
-                Column(Modifier.weight(1f)){
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
-                        horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                        Column(Modifier.weight(1f).heightIn(min=48.dp).clickable(enabled=!b.busy,role=Role.Button,
-                            onClickLabel="$name · 详情"){b.go(Route.Detail,item)},
-                            verticalArrangement=Arrangement.spacedBy(6.dp,Alignment.CenterVertically)){
-                            Text(name,style=MaterialTheme.typography.titleSmall)
-                            val window=listOf(item.s("stall"),item.s("spec")).filter{it.isNotBlank()}.joinToString(" · ")
-                            Text(if(window.isNotBlank() && featured.s("place")==item.s("place") &&
-                                featured.s("floor")==item.s("floor"))window else item.location(),
-                                style=MaterialTheme.typography.labelSmall,color=Muted)
+            BoxWithConstraints(Modifier.fillMaxWidth()){
+                val short=maxWidth<335.dp
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(if(short)6.dp else 10.dp),verticalAlignment=Alignment.CenterVertically){
+                    DishImage(item,Modifier.width(if(short)62.dp else if(large)68.dp else 92.dp).clickable(role=Role.Button,
+                        onClickLabel="$name · 详情",enabled=!b.busy){b.go(Route.Detail,item)},92.dp,show)
+                    Column(Modifier.weight(1f)){
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                            horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                            Column(Modifier.weight(1f).heightIn(min=48.dp).clickable(enabled=!b.busy,role=Role.Button,
+                                onClickLabel="$name · 详情"){b.go(Route.Detail,item)},
+                                verticalArrangement=Arrangement.spacedBy(6.dp,Alignment.CenterVertically)){
+                                Text(name,style=MaterialTheme.typography.titleSmall)
+                                val window=listOf(item.s("stall"),item.s("spec")).filter{it.isNotBlank()}.joinToString(" · ")
+                                Text(if(window.isNotBlank() && featured.s("place")==item.s("place") &&
+                                    featured.s("floor")==item.s("floor"))window else item.location(),
+                                    style=MaterialTheme.typography.labelSmall,color=Muted)
+                            }
+                            Text(item.mealPrice(),style=MaterialTheme.typography.titleSmall,color=Jade)
                         }
-                        Text(item.mealPrice(),style=MaterialTheme.typography.titleSmall,color=Jade)
+                        if(!large)AlternativeActions(b,item,featured)
                     }
-                    if(!large)AlternativeActions(b,item,featured)
                 }
             }
             if(large)AlternativeActions(b,item,featured)

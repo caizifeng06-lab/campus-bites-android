@@ -27,7 +27,7 @@ import org.robolectric.annotation.GraphicsMode
 class HomeSpacingTest {
     @get:Rule val ui = createComposeRule()
 
-    private fun open(width: Int = 411, scale: Float = 1f, selected: Boolean = false): Bites {
+    private fun open(width: Int = 411, scale: Float = 1f, selected: Boolean = false, height:Int=780): Bites {
         fun dish(name: String, stall: String) = obj(
             "id" to stall, "name" to name, "place" to "一食堂", "stall" to stall,
             "priceCents" to 900, "period" to "午餐", "category" to "面食",
@@ -47,7 +47,7 @@ class HomeSpacingTest {
         ui.setContent {
             CompositionLocalProvider(LocalDensity provides Density(2f, scale)) {
                 MealTheme {
-                    Box(Modifier.requiredSize(width.dp, 780.dp)) {
+                    Box(Modifier.requiredSize(width.dp, height.dp)) {
                         if (b.gate == Gate.App) Destinations(0, {}) { Home(b) }
                     }
                 }
@@ -81,6 +81,28 @@ class HomeSpacingTest {
             b.rank=J(b.rank.toString())
         }
         ui.onAllNodesWithText("面食 · 暂无菜图").assertCountEquals(2)
+    }
+
+    @Test fun compactPhoneShowsFirstAlternativeAndActionsBeforeScrolling(){
+        val b=open(360, height=728)
+        val bottom=ui.onNodeWithTag("bottom").getUnclippedBoundsInRoot().top
+        for(label in listOf("清汤抄手","比较","选这道")) {
+            assertTrue("$label clipped by tabs",frame(label).bottom <= bottom)
+        }
+        touch("选这道")
+        touch("比较")
+        touch("详情")
+        assertEquals(0,b.scroll().value)
+    }
+
+    @Test fun centralTabWrapsBetweenWordsAtDoubleScale(){
+        open(320,2f)
+        val result=mutableListOf<TextLayoutResult>()
+        ui.onNodeWithText("AI 选餐",useUnmergedTree=true).performSemanticsAction(SemanticsActions.GetTextLayoutResult){it(result)}
+        val layout=result.single()
+        assertEquals(2,layout.lineCount)
+        assertEquals("选餐",layout.layoutInput.text.text.substring(layout.getLineStart(1)).trim())
+        assertFalse(layout.hasVisualOverflow)
     }
 
     @Test fun adjustmentIconAndTextHaveEnoughRoom() {

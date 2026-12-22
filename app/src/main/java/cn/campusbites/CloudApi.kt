@@ -340,10 +340,18 @@ fun CloudPhoto(media: JSONObject?, modifier: Modifier = Modifier) {
         if (bitmap!=null && ref!=null) {
             Image(bitmap.asImageBitmap(),ref.kind+" · "+ref.author+" · "+ref.license,
                 Modifier.matchParentSize(),contentScale=ContentScale.Crop)
-            Text(ref.kind,Modifier.align(Alignment.BottomStart).padding(4.dp)
+            val style=MaterialTheme.typography.labelSmall
+            val em=with(androidx.compose.ui.platform.LocalDensity.current){style.fontSize.toDp()}
+            val tight=maxWidth < em*4.2f+16.dp
+            val caption=if(!tight)ref.kind else when(ref.kind){
+                "同款参考"->"参考"
+                "本店实拍"->"实拍"
+                else->ref.kind
+            }
+            Text(caption,Modifier.align(Alignment.BottomStart).padding(if(tight)2.dp else 4.dp)
                 .background(Color.Black.copy(alpha=0.66f),RoundedCornerShape(5.dp))
-                .padding(horizontal=4.dp,vertical=1.dp),color=Color.White,
-                style=MaterialTheme.typography.labelSmall,maxLines=1)
+                .padding(horizontal=if(tight)2.dp else 4.dp,vertical=1.dp),color=Color.White,
+                style=style)
         } else {
             Icon(Icons.Outlined.Restaurant,"暂无图片",Modifier.size(23.dp),
                 tint=MaterialTheme.colorScheme.onSurfaceVariant)
