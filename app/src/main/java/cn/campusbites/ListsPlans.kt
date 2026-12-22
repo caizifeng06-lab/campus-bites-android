@@ -449,15 +449,21 @@ private fun PlanSlot(s:Library,slot:J,checked:Boolean){
     val detail=slot.o("detail")
     HorizontalDivider()
     SlotInfo(slot,checked)
-    Choice("锁定"+meal,locked,s.ready){s.slotChange(meal,slot.withField("locked",it))}
-    Budget(meal+"上限（元，选填）",slot.s("budget"),enabled){s.slotChange(meal,slot.withField("budget",it))}
-    if(slot.s("offer").isEmpty())OutlinedTextField(slot.s("manual"),{
-        s.slotChange(meal,blankSlot(slot).put("manual",it.take(48)))
-    },singleLine=true,label={Text("手填"+meal+"，仅作计划")},modifier=Modifier.fillMaxWidth(),enabled=enabled)
-    Actions{
-        Secondary(if(slot.s("offer").isBlank())"自选"+meal else "换菜",enabled=enabled && validPlan(s.doc)){s.picker(meal)}
-        if(slot.s("offer").isNotBlank() || slot.s("manual").isNotBlank())
-            TextButton({s.slotChange(meal,blankSlot(slot))},enabled=enabled){Text("移除菜品")}
+    var expanded by remember(meal){mutableStateOf(false)}
+    TextButton({expanded=!expanded},enabled=s.ready){
+        Text(if(expanded)"收起"+meal else if(locked)"调整"+meal+"（已锁定）" else "调整"+meal)
+    }
+    if(expanded){
+        Choice("锁定"+meal,locked,s.ready){s.slotChange(meal,slot.withField("locked",it))}
+        Budget(meal+"上限（元，选填）",slot.s("budget"),enabled){s.slotChange(meal,slot.withField("budget",it))}
+        if(slot.s("offer").isEmpty())OutlinedTextField(slot.s("manual"),{
+            s.slotChange(meal,blankSlot(slot).put("manual",it.take(48)))
+        },singleLine=true,label={Text("手填"+meal+"，仅作计划")},modifier=Modifier.fillMaxWidth(),enabled=enabled)
+        Actions{
+            Secondary(if(slot.s("offer").isBlank())"自选"+meal else "换菜",enabled=enabled && validPlan(s.doc)){s.picker(meal)}
+            if(slot.s("offer").isNotBlank() || slot.s("manual").isNotBlank())
+                TextButton({s.slotChange(meal,blankSlot(slot))},enabled=enabled){Text("移除菜品")}
+        }
     }
     if(checked)slot.optJSONObject("suggestion")?.let{next->
         Caption(next.location()+" · "+next.s("spec"))
@@ -523,6 +529,7 @@ private fun PlanEditor(s:Library){
                 s.ask="重新生成" else s.assess(true)
         }
         Secondary("开餐复核",enabled=s.ready && validPlan(doc)){s.assess(false)}
+        if(s.dirty)Secondary("保存每日菜单",enabled=s.ready && validPlan(doc) && doc.s("title").isNotBlank()){s.save()}
         TextButton({s.ask="清空各餐"},enabled=s.ready && slots.any{!it.optBoolean("locked")}){Text("清空各餐")}
     }
     if(checked)Text("已核实 "+doc.i("available")+" 餐 · 合计 "+obj("priceCents" to doc.i("totalCents")).money())
@@ -572,8 +579,8 @@ fun ListsPlans(b:Bites){
                         label={Text(if(s.plan)"菜单名称" else "清单名称")},modifier=Modifier.fillMaxWidth(),
                         enabled=s.ready,singleLine=true)
                     if(s.plan)PlanEditor(s) else ListEditor(s)
-                    Primary("保存"+s.noun,Modifier.fillMaxWidth(),s.ready && s.dirty && s.doc.s("title").isNotBlank() &&
-                        (!s.plan || validPlan(s.doc))){s.save()}
+                    if(!s.plan)Primary("保存"+s.noun,Modifier.fillMaxWidth(),
+                        s.ready && s.dirty && s.doc.s("title").isNotBlank()){s.save()}
                     if(s.doc.id().isNotEmpty()){
                         Actions{
                             Secondary("选择分享内容",enabled=s.ready && !s.dirty){s.screen="choose"}

@@ -190,7 +190,7 @@ private fun Conditions(b:Bites,largeText:Boolean,inlineProfile:Boolean,spoken:()
             Text(if(largeText)budget else "$budget · $origin",style=MaterialTheme.typography.titleSmall)
             if(largeText)Text(origin,style=MaterialTheme.typography.labelSmall,color=Muted)
         }
-        if(!largeText && !inlineProfile) HomeLink("一句话",b,action=spoken)
+        if(!largeText && !inlineProfile) HomeLink("一句话选餐",b,action=spoken)
         if(inlineProfile)HomeLink("补充口味",b){b.go(Route.Profile)}
         HomeLink("调整条件",b,Icons.Outlined.Tune,action=edit)
     }

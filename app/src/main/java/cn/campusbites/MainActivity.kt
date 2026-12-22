@@ -128,7 +128,7 @@ fun AppRoot(b:Bites){
                     color=Jade,style=MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.weight(1f))
                 val community=b.route in listOf(Route.Groups,Route.Changes,Route.Correction,Route.Review,Route.Photo,Route.PlaceReviews,Route.WritePlace,Route.OfferReviews,Route.WriteOffer,Route.MyReviews,Route.RatingQueue)
-                if(!community && b.undoId.isNotEmpty())TextButton(b::undo,enabled=!b.busy && b.uncertain==null){Text("撤销修改")}
+                if(!community && b.route!=Route.Report && b.undoId.isNotEmpty())TextButton(b::undo,enabled=!b.busy && b.uncertain==null){Text("撤销修改")}
                 if(!b.member)TextButton(b::logout){Text("退出")}
                 if(b.route !in listOf(Route.Groups,Route.Changes,Route.Review,Route.PlaceReviews,Route.WritePlace,Route.OfferReviews,Route.WriteOffer,Route.MyReviews,Route.RatingQueue))IconButton(b::refresh,enabled=!b.busy){Icon(Icons.Outlined.Refresh,"刷新",tint=Jade)}
             }
