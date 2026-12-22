@@ -121,6 +121,8 @@ def catalog(c,state,scope,score=False):
     available=[]
     for row in rows:
         row['reason']=ranking._unavailable(row,meta) or ranking._exclude(row,f,signals,False) or ''
+        if row.get('supplyState')=='expired':
+            row['reason']='核实已过期，开餐时请复核'
         if not row['reason']:
             available.append(row)
     if score:
@@ -207,6 +209,8 @@ def show_list(c,state,doc,scope):
         reason=('校区不同，请切换到'+doc['campus'] if doc['campus']!=scope['campus'] else
                 '原条目已下架' if not matches else '' if valid else matches[0]['reason'])
         detail=card((valid or matches)[0]) if matches and doc['campus']==scope['campus'] else None
+        if detail:
+            e=e|target((valid or matches)[0],e['kind'])
         entries.append(dict(e,available=len(valid),reason=reason,detail=detail))
     return dict(doc,entries=entries,available=len(available) if scope['campus']==doc['campus'] else 0)
 
@@ -370,7 +374,8 @@ def show_plan(c,owner,state,doc,scope,generate=False):
                 selected['reason'] if selected else
                 '原菜已下架' if item['offer'] and site==scope['campus'] else
                 '待选择' if pool else why)
-        slots.append(dict(item,detail=card(selected) if selected else None,reason=reason))
+        current_item=item|identity(selected) if selected else item
+        slots.append(dict(current_item,detail=card(selected) if selected else None,reason=reason))
     cap=doc.get('dayBudget',2000)*100
     remaining=cap
     reserved=[]

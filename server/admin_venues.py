@@ -244,6 +244,9 @@ def plan(c,user,data,*,key=None):
     branch=subtree(nodes,key)
     affected=sorted(k for k in branch if nodes[k]['nodeType']=='offer')
     windows=[k for k in branch if nodes[k]['nodeType']=='window']
+    if kind=='floor' and action=='move':
+        for wid in windows:
+            duplicate(nodes,nodes[wid])
     if kind in ('floor','window','dish','spec','offer') and action in ('rename','move'):
         require(not any(r['ambiguous'] for r in chain(nodes,key)) and
                 not any(nodes[w]['ambiguous'] for w in windows),400,'ambiguous_window')
@@ -252,8 +255,9 @@ def plan(c,user,data,*,key=None):
     previous=old or {}
     diff=[dict(field=k,before=previous.get(k),after=item[k]) for k in item if item[k]!=previous.get(k)]
     # Count only menu evidence references. Student records are never queried.
+    touched=set(affected)
     refs=sum(1 for r in c.execute("SELECT json_extract(record,'$.item.id') FROM menu_changes WHERE campus=?",(site,))
-             if r[0] in affected)
+             if r[0] in touched)
     summary=dict(campus=site,nodeId=key,nodeType=kind,action=action,base=base,
                  affectedOffers=len(affected),affectedWindows=len(windows),historicalReferences=refs,
                  diff=diff,requiresVerification=reset,withdrawMedia=detach,catalog_version=base,
