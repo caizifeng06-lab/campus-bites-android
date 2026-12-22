@@ -20,10 +20,10 @@ from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 if __package__:
     from . import catalog_store, import_schema, media, policy, public_api, venue, ledger, legacy, ranking
-    from . import media_changes, directory, maintenance_groups, reviews
+    from . import media_changes, directory, maintenance_groups, reviews, collections_api, companions
 else:
     import catalog_store, import_schema, media, policy, public_api, venue, ledger, legacy, ranking
-    import media_changes, directory, maintenance_groups, reviews
+    import media_changes, directory, maintenance_groups, reviews, collections_api, companions
 
 Problem = catalog_store.Problem
 
@@ -66,6 +66,8 @@ def initialize(path):
             SCHEMA, catalog_store.SCHEMA, import_schema.SCHEMA, media.SCHEMA, policy.SCHEMA, venue.SCHEMA,
             ledger.SCHEMA, maintenance_groups.SCHEMA, reviews.SCHEMA)))
         reviews.migrate_targets(conn)
+        collections_api.install(conn)
+        companions.install(conn)
 
 
 def credentials(name, password):
@@ -193,6 +195,12 @@ def route(conn, method, path, auth, body, query=""):
             raise Problem(403,"forbidden")
         raise Problem(410,"upgrade_required")
     ready(conn,user)
+    area=path.split("/")[:3]
+    if area[:2]==["","v2"] and len(area)==3:
+        if area[2] in ("lists","plans"):
+            return collections_api.route(conn,user,method,path,body,query)
+        if area[2] in ("rooms","heat"):
+            return companions.route(conn,user,method,path,body,query)
     if path.startswith("/v2/reviews/"):
         return reviews.handle(conn,user,method,path,body,query)
     if method=="POST" and path=="/v2/directory":
@@ -209,6 +217,8 @@ def route(conn, method, path, auth, body, query=""):
         if public_api.params(query).keys() & {"user","uid","owner"} or body.keys() & {"uid","user","owner"}:
             raise Problem(403,"forbidden")
         data = ledger.handle(conn,user,method,path,body,query)
+        if method=="POST" and path=="/v2/me/meals" and not data.get("replay"):
+            companions.on_meal(conn,user,body,data)
         if path=="/v2/me":
             data.update(identity(conn,user))
         # Subresources and receipts do not carry a profile, and a replay
