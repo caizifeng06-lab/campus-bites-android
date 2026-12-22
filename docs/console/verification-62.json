@@ -1,0 +1,55 @@
+{
+  "date": "2026-12-23 +08:00",
+  "backendSource": "ce5d1d4b20b2d1d788fe784b069944df1a1277f4",
+  "testsPassed": {
+    "server": 416,
+    "consolePython": 12,
+    "vitest": 8,
+    "playwright": 17,
+    "linuxReleaseSimulation": 5
+  },
+  "isolatedAndroid": {
+    "api": 36,
+    "standardApi35Run": false,
+    "requests": 29,
+    "errors": 0,
+    "before": 10,
+    "after": 11,
+    "history": 10
+  },
+  "isolatedBrowser": {
+    "before": 12,
+    "after": 13.5,
+    "revisionDelta": 1,
+    "restart": "PASS"
+  },
+  "live": {
+    "index": "b13689c632e68e6950517f3c0c2bc41f1d417198c4b74208674061fdad9db8d0",
+    "connectSelf": true,
+    "session": 401,
+    "bootstrap": 200,
+    "ready": true,
+    "online": true,
+    "adminPages": 13,
+    "campusScopes": 2,
+    "operators": 1,
+    "maintainers": 1,
+    "crossOriginLogin": 403,
+    "consoleAiTools": 404,
+    "consoleAiMeal": 404,
+    "androidBootstrap": 200,
+    "schema": 2,
+    "androidAnonymousMe": 401,
+    "aiEnabled": false,
+    "modelRequests": 0,
+    "providerTls": "TLSv1.3",
+    "unauthorizedProviderHead": 401,
+    "lunchPending": {
+      "粤海": 270,
+      "丽湖": 55
+    },
+    "mediaDigestChecks": 2,
+    "businessWriteTest": false,
+    "fieldPilot": false
+  }
+}

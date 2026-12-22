@@ -25,7 +25,10 @@ try {
   const index=hash(await home.body())
   const ready=home.status()===200 && connectSelf && session.status===401 &&
     !!session.json?.error && boot.status===200 && boot.json?.schema_version===2
-  const online=ready && index===hash(readFileSync(new URL('../dist-connected/index.html',import.meta.url))) &&
+  const live=process.argv.includes('--live')
+  const build=live?'dist-live':'dist-connected'
+  const online=ready && index===hash(readFileSync(new URL('../'+build+'/index.html',import.meta.url))) &&
+    (!live || await p.getByText('正式环境 · 仅限授权维护者',{exact:true}).isVisible()) &&
     await p.getByLabel('维护账号').isVisible() && await p.locator('input[type=password]').isVisible()
   console.log(JSON.stringify({index,connectSelf,session:session.status,bootstrap:boot.status,ready,online}))
   if (!(process.argv.includes('--ready') ? ready : online)) process.exitCode=1

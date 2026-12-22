@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
+const production = __LIVE__
 import { ElConfigProvider, ElDrawer, ElPagination, ElMessage } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import {
@@ -395,7 +396,7 @@ function expireDemo() {
           <div class="spacer" />
           <button class="environment" :class="{ lab: usesService }" @click="env">
             <MapPin v-if="usesService" :size="14" /><FlaskConical v-else :size="14" />{{
-              usesService ? '校区管理' : '模拟数据'
+              production ? '正式环境' : usesService ? '校区管理' : '模拟数据'
             }}
           </button>
           <button
@@ -784,7 +785,8 @@ function expireDemo() {
             选择校区和餐次，打开待处理申请。对照原价、当前值、申请价和提交依据。若目录已变化，请先复核最新价签。
           </p>
           <p>
-            本人不能审核自己的申请。目录维护与账号授权分别由不同角色负责。审核发生冲突时保留旧申请，重读后重新提交。
+            <template v-if="production">当前操作会影响学生端。本人不能审核自己的申请。需要复核时请等待另一位获授权的维护者。</template>
+            <template v-else>本人不能审核自己的申请。目录维护与账号授权分别由不同角色负责。审核发生冲突时保留旧申请，重读后重新提交。</template>
           </p>
           <button v-if="!usesService" class="btn" @click="show('identity')">切换角色与异常演练</button>
           <template v-if="!usesService"
@@ -802,7 +804,7 @@ function expireDemo() {
       <form class="card" @submit.prevent="submitLogin(username)">
         <img src="/brand.svg" width="50" alt="" />
         <h1>食间管理控制台</h1>
-        <p>{{ usesService ? '仅限授权维护者' : '模拟登录 · 选择身份即可体验，无需账号口令' }}</p>
+        <p>{{ production ? '正式环境 · 仅限授权维护者' : usesService ? '仅限授权维护者' : '模拟登录 · 选择身份即可体验，无需账号口令' }}</p>
         <p class="warning" v-if="loginError || error">{{ loginError || error }}</p>
         <template v-if="usesService">
           <label>维护账号<input v-model="username" required autocomplete="off" /></label>

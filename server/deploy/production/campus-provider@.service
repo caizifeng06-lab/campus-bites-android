@@ -1,0 +1,22 @@
+[Unit]
+Description=CampusBites TLS relay
+[Service]
+DynamicUser=true
+ExecStart=/usr/bin/python3.11 -IB /opt/campus-bites/ops/provider.py
+StandardInput=socket
+StandardOutput=null
+StandardError=null
+RuntimeMaxSec=70
+MemoryMax=48M
+TasksMax=4
+NoNewPrivileges=yes
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+CapabilityBoundingSet=
+InaccessiblePaths=-/www -/srv -/var/lib/campus-bites -/etc/campus-bites

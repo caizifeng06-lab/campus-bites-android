@@ -1,0 +1,325 @@
+#!/usr/bin/python3.11 -I
+"""Root control plane. No client paths, shell evaluation or root execution of uploaded code."""
+from datetime import datetime, timezone
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import shutil
+import stat
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+root = Path("/opt/campus-bites")
+ops = root / "ops"
+data = Path("/var/lib/campus-bites")
+vault = Path("/var/backups/campus-bites")
+conf = Path("/etc/campus-bites")
+audit = Path("/var/log/campus-api.log")
+unit = "campus-bites.service"
+sock = "campus-bites.socket"
+user = pwd.getpwnam("campusbites")
+actions = "status logs backup check deploy migrate restart rollback ai-status ai-config ai-key".split()
+os.umask(0o077)
+os.chdir("/")
+actor = "CZF" if os.environ.get("SUDO_USER") == "CZF" else "admin"
+os.environ.clear()
+os.environ.update(PATH="/usr/sbin:/usr/bin:/bin", LANG="C.UTF-8")
+phase = "input"
+
+def require(ok):
+    if not ok:
+        raise ValueError("rejected")
+
+def log(event):
+    line = f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} {actor} {action} {event}"
+    with audit.open("a") as f:
+        print(line, file=f, flush=True)
+
+def cmd(*args, **kw):
+    return sp.run(args, check=True, stdin=sp.DEVNULL, capture_output=True, timeout=150, **kw).stdout
+
+def control(*args):
+    cmd("systemctl", *args)
+
+def write(path, text):
+    stage = path.with_suffix(".pending")
+    stage.write_text(text)
+    stage.replace(path)
+
+def link(name, target):
+    tmp = root / "next"
+    tmp.unlink(missing_ok=True)
+    tmp.symlink_to(target)
+    tmp.replace(root/name)
+
+def current(name="current"):
+    p = root/name
+    return p.resolve(strict=True) if p.is_symlink() else None
+
+def sandbox(task, job, release=None, upload=None):
+    global phase
+    phase = task
+    os.chown(job, user.pw_uid, user.pw_gid)
+    job.chmod(0o700)
+    args = ["runuser", "-u", "campusbites", "--", "prlimit", "--as=1073741824", "--fsize=629145600",
+            "--nproc=48", "--cpu=80", "--", "bwrap", "--unshare-all", "--die-with-parent", "--new-session",
+            "--unshare-user", "--disable-userns", "--cap-drop", "ALL", "--clearenv", "--setenv", "PATH", "/usr/bin:/bin",
+            "--setenv", "LANG", "C.UTF-8", "--setenv", "HOME", "/tmp", "--ro-bind", "/usr", "/usr",
+            "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64", "--symlink", "usr/bin", "/bin",
+            "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--ro-bind", ops/"worker.py", "/worker.py",
+            "--bind", job, "/job", "--chdir", "/job"]
+    if upload:
+        args += ["--ro-bind", upload, "/upload", "--ro-bind", root/"venv", "/base"]
+    elif release:
+        args += ["--ro-bind", release, "/release", "--ro-bind", root/"migration.git", "/history",
+                 "--setenv", "GIT_DIR", "/history", "--setenv", "GIT_CONFIG_COUNT", "1",
+                 "--setenv", "GIT_CONFIG_KEY_0", "safe.directory", "--setenv", "GIT_CONFIG_VALUE_0", "/history"]
+    else:
+        args += ["--ro-bind", data, "/data"]
+    with tempfile.TemporaryFile() as output:
+        proc = sp.run([*args, "/usr/bin/python3.11", "-IB", "/worker.py", task],
+                      stdin=sp.DEVNULL, stdout=output, stderr=output, timeout=110)
+        if proc.returncode:
+            if actor == "admin":
+                output.seek(0)
+                sys.stderr.buffer.write(output.read(3000))
+            raise ValueError(task)
+
+def snapshot(tmp, save=False):
+    job = Path(tempfile.mkdtemp(dir=tmp))
+    sandbox("backup", job)
+    db = job/"sync.sqlite3"
+    require(stat.S_ISREG(db.lstat().st_mode))
+    if save:
+        path = vault/(datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") + ".sqlite3")
+        shutil.copyfile(db, path)
+        with path.open("rb") as f:
+            os.fsync(f.fileno())
+        print("backup", path.stem, "integrity=ok")
+        log("backup="+path.stem)
+        # Keep the last 10 consistent online snapshots. Archived generations are separate.
+        for old in sorted(vault.glob("*.sqlite3"))[:-10]:
+            old.unlink()
+    return job
+
+def candidate(tmp):
+    global phase
+    phase = "candidate"
+    folder = os.open("/srv/campusdev/work/production", os.O_RDONLY|os.O_NOFOLLOW|os.O_DIRECTORY)
+    try:
+        fd = os.open("candidate.tar.gz", os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK, dir_fd=folder)
+    finally:
+        os.close(folder)
+    with os.fdopen(fd, "rb") as f:
+        require(stat.S_ISREG(os.fstat(fd).st_mode))
+        blob = f.read((64 << 20)+1)
+        require(0 < len(blob) <= 64 << 20)
+    digest = hashlib.sha256(blob).hexdigest()
+    print("package", digest)
+    release = root/"releases"/digest
+    if not release.exists():
+        # Bound dormant uploads. Keep the active and previous releases plus three recent candidates.
+        pinned = {current(), current("previous")}
+        old = sorted((p for p in (root/"releases").iterdir() if p not in pinned and
+                      re.fullmatch("[a-f0-9]{64}",p.name) and not p.is_symlink()),key=lambda p:p.stat().st_mtime)
+        for stale in old[:-3]:
+            shutil.rmtree(stale)
+        upload = tmp/"upload"
+        upload.write_bytes(blob)
+        upload.chmod(0o644)
+        job = tmp/"stage"
+        job.mkdir()
+        sandbox("unpack", job, upload=upload)
+        phase = "seal"
+        files = [job, *job.rglob("*")]
+        require(len(files) < 25000)
+        for node in files:
+            st = node.lstat()
+            require(stat.S_ISDIR(st.st_mode) or (stat.S_ISREG(st.st_mode) and st.st_nlink == 1))
+            os.chown(node, 0, 0)
+            node.chmod(0o755 if stat.S_ISDIR(st.st_mode) else 0o644)
+        require(re.fullmatch("[a-f0-9]{40}", (job/"revision").read_text()))
+        # Each version receives its own project venv. Only trusted base files are copied as root.
+        require(not (job/"venv").exists())
+        shutil.copytree(root/"venv", job/"venv", symlinks=True)
+        job.rename(release)
+    log("package="+digest)
+    return release
+
+def probe():
+    global phase
+    phase = "health"
+    for n in range(12):
+        try:
+            reply = json.loads(cmd("curl", "-fsS", "--max-time", "3", "--unix-socket", "/run/campus-bites.sock",
+                                   "http://localhost/v2/bootstrap"))
+            require(reply["schema_version"] == 2)
+            web = json.loads(cmd("curl", "-fsS", "--max-time", "3", "--unix-socket", "/run/campus-bites.sock",
+                                 "http://campus-admin.qianban.cloud/console-api/v2/bootstrap"))
+            require(web["schema_version"] == 2)
+            return
+        except Exception:
+            time.sleep(.5)
+    raise ValueError("bootstrap")
+
+def restore(service_was_legacy):
+    if service_was_legacy:
+        Path("/etc/systemd/system/campus-bites.service.d/production.conf").unlink(missing_ok=True)
+        control("daemon-reload")
+    control("start", sock, unit)
+
+def switch(tmp, target, task):
+    global phase
+    old = current()
+    require(target is not None)
+    require(task != "rollback" or old != target)
+    trial = snapshot(tmp)
+    sandbox("probe" if task == "rollback" else "migrate", trial, release=target)
+    if task == "check":
+        write(root/"approved", target.name)
+        print("rehearsal=ok schema=2 anonymous=200 private=401")
+        return
+    phase = "approval"
+    if task == "deploy":
+        require((root/"approved").read_text() == target.name)
+    if task == "migrate":
+        require(target == old)
+    if task == "deploy":
+        require(target != old)
+    phase = "freeze"
+    guard = conf/"updating"
+    require(not guard.exists())
+    guard.touch()
+    control("stop", sock, unit)
+    switched = False
+    saved = vault / ("generation-"+str(time.time_ns()))
+    try:
+        job = snapshot(tmp, True)
+        if task != "rollback":
+            sandbox("migrate", job, release=target)
+            db = job/"sync.sqlite3"
+            require(stat.S_ISREG(db.lstat().st_mode) and db.stat().st_nlink == 1)
+            require(not any(job.glob("sync.sqlite3-*")))
+            phase = "install"
+            saved.mkdir()
+            for name in ("sync.sqlite3-wal","sync.sqlite3-shm","sync.sqlite3-journal","sync.sqlite3"):
+                src = data/name
+                if src.exists():
+                    src.rename(saved/name)
+            switched = True
+            db.chmod(0o600)
+            db.rename(data/"sync.sqlite3")
+        link("current", target)
+        if not old:
+            shutil.copyfile(ops/"production.conf", "/etc/systemd/system/campus-bites.service.d/production.conf")
+            control("daemon-reload")
+        control("start", sock, unit)
+        probe()
+    except BaseException:
+        control("stop", sock, unit)
+        if switched:
+            # Retain every file from the failed generation for reconciliation.
+            for item in data.glob("sync.sqlite3*"):
+                item.rename(saved/("failed-"+item.name))
+        if saved.exists():
+            for item in saved.glob("sync.sqlite3*"):
+                item.rename(data/item.name)
+        if old:
+            link("current", old)
+        else:
+            (root/"current").unlink(missing_ok=True)
+        restore(not old)
+        guard.unlink()
+        raise
+    guard.unlink()
+    if old and old != target:
+        link("previous", old)
+    print("active", target.name, "bootstrap=200")
+
+def ai():
+    cfg = conf/"assistant.json"
+    key = conf/"assistant.key"
+    values = json.loads(cfg.read_text())
+    if action == "ai-key":
+        value = sys.stdin.buffer.readline(257).strip()
+        require(re.fullmatch(rb"[A-Za-z0-9_.-]{16,240}", value))
+        write(key, value.decode())
+    if action == "ai-config":
+        values = json.loads(sys.stdin.buffer.readline(256))
+        require(set(values) == {"enabled","timeout","limit"} and type(values["enabled"]) is bool)
+        for k, top in (("limit",10000),("timeout",20)):
+            require(type(values[k]) is int and 1 <= values[k] <= top)
+        require(not values["enabled"] or key.stat().st_size)
+        write(cfg, json.dumps(values))
+    if action != "ai-status":
+        path = cfg if action == "ai-config" else key
+        os.chown(path, 0, user.pw_gid)
+        path.chmod(0o640)
+        print("restart required")
+    print("configured", values, "key_present", bool(key.stat().st_size))
+
+def main():
+    global phase
+    phase = "lock"
+    lock = (root/"control.lock").open("a")
+    fcntl.flock(lock, fcntl.LOCK_EX|fcntl.LOCK_NB)
+    phase = action
+    if action == "logs":
+        from collections import deque
+        with audit.open() as f:
+            print("".join(deque(f, maxlen=25)), end="")
+        for row in cmd("journalctl", "--no-pager", "-u", unit, "-n", "40", "-o", "json").splitlines():
+            entry = json.loads(row)
+            msg = entry.get("MESSAGE", "")
+            if isinstance(msg, str):
+                if re.fullmatch(r"CB_EVENT (?:login|register|catalog|menus|media|bootstrap|admin|me|ai|reviews|changes|selection|preview|order-import|directory|other) [2345]\d\d \d{1,9}ms", msg):
+                    print(datetime.fromtimestamp(int(entry["__REALTIME_TIMESTAMP"])/1e6, timezone.utc).isoformat(),msg)
+                for label in ("WORKER TIMEOUT","Worker exiting","Booting worker","Listening at","Failed",
+                              "Started","Stopped","Exception","ERROR","WARNING","CRITICAL"):
+                    if label in msg:
+                        print(datetime.fromtimestamp(int(entry["__REALTIME_TIMESTAMP"])/1e6, timezone.utc).isoformat(),label)
+                        break
+    elif action.startswith("ai-"):
+        ai()
+    elif action == "status":
+        print(cmd("systemctl","show",unit,"-p","ActiveState,SubState,Result,NRestarts,ActiveEnterTimestamp").decode().strip())
+        for name in ("current", "previous"):
+            p = current(name)
+            print(name, (p.name+" revision="+(p/"revision").read_text()) if p else "none")
+        if current():
+            probe()
+            print("bootstrap=200 console_bootstrap=200")
+    elif action == "restart":
+        control("restart", unit)
+        if current():
+            probe()
+    else:
+        require(shutil.disk_usage(root).free > 3 << 30)
+        with tempfile.TemporaryDirectory(dir=root) as folder:
+            tmp = Path(folder)
+            tmp.chmod(0o711)
+            if action == "backup":
+                snapshot(tmp, True)
+            else:
+                target = candidate(tmp) if action in ("check","deploy") else current("previous" if action=="rollback" else "current")
+                switch(tmp, target, action)
+
+if __name__ == "__main__":
+    action, = sys.argv[1:]
+    require(action in actions)
+    log("start")
+    try:
+        main()
+    except BaseException:
+        log("failed="+phase)
+        print("failed:",phase, file=sys.stderr)
+        if actor == "admin":
+            raise
+        sys.exit(1)
+    log("ok")

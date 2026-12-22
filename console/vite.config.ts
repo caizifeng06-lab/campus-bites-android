@@ -6,7 +6,8 @@ import { labProxy } from './src/routes'
 // The default build stays a standalone prototype. Only the explicitly selected
 // connected build calls the deployment's same-origin console API.
 export default defineConfig(({ mode, command }) => {
-  const connected = mode === 'connected'
+  const live = mode === 'live'
+  const connected = mode === 'connected' || live
   const lab = mode === 'lab' && command === 'serve'
   return {
     base: './',
@@ -28,9 +29,10 @@ export default defineConfig(({ mode, command }) => {
     define: {
       __SERVICE__: JSON.stringify(lab || connected),
       __CONNECTED__: JSON.stringify(connected),
+      __LIVE__: JSON.stringify(live),
     },
     build: {
-      outDir: connected ? 'dist-connected' : 'dist',
+      outDir: live ? 'dist-live' : connected ? 'dist-connected' : 'dist',
       copyPublicDir: !connected,
     },
     server: {

@@ -104,7 +104,7 @@ class ConsoleGateway(unittest.TestCase):
                      "/v2/admin/session/","//v2/bootstrap","/v2/../v2/bootstrap","/v2%2fbootstrap",
                      "/v2/admin/session\n","/v2/media/private","/v2/media/o/1/"+"a"*63):
             self.request(path, expected=404)
-        for path in ("/v1/register","/v2/ai/meal","/v2/order-import","/v2/me/profile","/v2/lists/open",
+        for path in ("/v1/register","/v2/ai/meal","/v2/ai/tools","/v2/order-import","/v2/me/profile","/v2/lists/open",
                      "/v2/rooms/join","/v2/admin/unknown","/v2/admin/config/drafts/bad/review"):
             self.request(path,{},404)
         for path in ("/v1/login","/v1/changes","/v2/media-changes"):
