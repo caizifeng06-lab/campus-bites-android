@@ -209,6 +209,8 @@ def compare(ui,rec,index):
     else:
         assert not any('更便宜' in n['text'] or '差价 ¥' in n['text'] for n in ui.nodes())
     rec.shot(f'pair-{index+1}')
+    from compare_exit import check_exit
+    check_exit(ui.nodes(),PRIMARY.dpi)
     for name in (left,right):
         find(ui,name)
         if name in NOTES:
@@ -217,6 +219,7 @@ def compare(ui,rec,index):
             find(ui,'尚未核实为本餐供应')
     find(ui,'复制菜名仅供自行搜索，不代表已购买或吃过。')
     rec.shot(f'actions-{index+1}')
+    check_exit(ui.nodes(),PRIMARY.dpi)
 
 
 def journey(ui,db,out,report):

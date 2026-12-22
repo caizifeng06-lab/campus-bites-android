@@ -56,6 +56,8 @@ def discover(clients, db, proxy, clock):
         ui.wait("菜品对比",15,True)
         ui.wait(verdict,10)
         ui.shot(screenshot)
+        from compare_exit import check_exit
+        check_exit(ui.nodes(),320)
         tap("结束对比")
         ui.wait("周边商家",15)
 

@@ -144,3 +144,13 @@ Python 端维护共享会话、目录、媒体、权限、审核、迁移、审�
 | PLACE-RATE、OFFER-RATE 及各自撤回 | [#60](https://github.com/caizifeng06-lab/campus-bites-android/issues/60#issuecomment-7926810805)。Android `784ad7b` 收到 409 changed 后锁住旧稿。必须成功重读有效首页，翻页结果或读取失败都不能放行 | `gradlew.bat --offline testDebugUnitTest --tests "*OfferReviewTest"`。冲突与未知结果分开，网络中断可保留原请求重试。复测记录 `tests/android-joined.log`。Web 不可代理个人评价 |
 
 `python tools/test_handoff_tls.py -v` 和 `python tools/web_contract_table.py` 分别验证 HTTPS 调用与文档映射。冻结版服务 265 项通过，边界修复后 272 项通过。交接表中的服务 PASS 仅限逐行所列专项，未覆盖的故障类型和同库联测仍按原列追踪。
+
+## P0 R03
+
+候选源码 `d41f4db`，网页对照 `ae2d083`。与 [上轮](#p0-r02) 交接的服务修复相比，方法、鉴权、单位、响应字段和兼容性未变。[本轮体验记录](../reviews/P0-R03.md) 单列设备证据，原始日志只保存在隔离目录。审核页面由协作者负责。
+
+| 操作及关联项 | 本轮复验 | 证据与限制 |
+| --- | --- | --- |
+| [同秒回退与核价 #1](https://github.com/caizifeng06-lab/campus-bites-android/issues/1#issuecomment-7926686006) | 报价在第 59 秒持最新修订可用，第 60 秒起过期。过期页游标和确认请求均返回 409，严格筛选不再选入。旧餐价格为 0 分，和未知价分开 | `python -m unittest discover -s server -v` 共 272 项，含 7 项 test_supply_boundaries。对照 tests/server.log。这组使用服务层隔离测试，未操作管理网页 |
+| [门店与图片治理 #45](https://github.com/caizifeng06-lab/campus-bites-android/issues/45) | 临时 HTTPS 实测 14 条表内入口。差价为 −50 分，无结果列表为空，limit=101 返回 400。举报受理后仍可取图，异人确认下架后旧图 404，同名对照图不变 | `python tools/test_handoff_tls.py -v` 见 tests/handoff-contract.log。仅本机临时库，无正式数据 |
+| [接口交接 #40](https://github.com/caizifeng06-lab/campus-bites-android/issues/40) | `python tools/web_contract_table.py` 核对 87 条映射和 11 项提案，其中 P0 的 54 行按各自证据追踪 | tests/handoff-table.log 为索引检查。每一行仍需按差异表区分业务测试、网页模拟、浏览器与手机共库实测。后两项未在本轮执行 |

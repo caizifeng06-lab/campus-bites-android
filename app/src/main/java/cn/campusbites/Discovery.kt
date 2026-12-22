@@ -189,30 +189,33 @@ private fun ComparePage(b:Bites){
         pair.any{!it.active(b)} || b.comparison.isNull("differenceCents") -> "当餐供应待核实，暂不计算差价"
         else -> "同规格 · 差价 ¥"+BigDecimal.valueOf(cents,2).abs().stripTrailingZeros().toPlainString()
     }
-    Column(Modifier.fillMaxSize().verticalScroll(b.scroll()).padding(horizontal=16.dp,vertical=8.dp),
-        verticalArrangement=Arrangement.spacedBy(12.dp)){
-        Text("菜品对比",Modifier.semantics{heading()},style=MaterialTheme.typography.headlineMedium)
-        Text(explanation,Modifier.fillMaxWidth().background(Mint,RoundedCornerShape(12.dp)).padding(12.dp),color=Jade)
-        if(!b.comparison.isNull("differenceCents")){
-            val location=if(pair[0].s("windowId").isNotBlank() && pair[0].s("windowId")==pair[1].s("windowId"))
-                "同一窗口" else if(pair.any{it.s("windowId").isBlank()})"窗口待核实" else "不同窗口"
-            val price=if(cents==0L)"价格相同" else pair[if(cents<0)0 else 1].s("name")+" 更便宜"
-            Text("$location · $price",style=MaterialTheme.typography.bodyMedium)
-        }
-        BoxWithConstraints(Modifier.fillMaxWidth()){
-            val sideBySide=maxWidth>=340.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale<=1.35f
-            val width=if(sideBySide)(maxWidth-12.dp)/2 else maxWidth
-            FlowRow(horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                pair.forEach{x->
-                    Column(Modifier.width(width).background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(16.dp))
-                        .padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                        OfferFacts(b,x,true)
-                        if(x.active(b))Secondary("选这道",enabled=!b.busy && x.optBoolean("matches",true)){ b.choose(x) }
+    Column(Modifier.fillMaxSize().padding(horizontal=16.dp,vertical=8.dp),
+        verticalArrangement=Arrangement.spacedBy(8.dp)){
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(b.scroll()),
+            verticalArrangement=Arrangement.spacedBy(12.dp)){
+            Text("菜品对比",Modifier.semantics{heading()},style=MaterialTheme.typography.headlineMedium)
+            Text(explanation,Modifier.fillMaxWidth().background(Mint,RoundedCornerShape(12.dp)).padding(12.dp),color=Jade)
+            if(!b.comparison.isNull("differenceCents")){
+                val location=if(pair[0].s("windowId").isNotBlank() && pair[0].s("windowId")==pair[1].s("windowId"))
+                    "同一窗口" else if(pair.any{it.s("windowId").isBlank()})"窗口待核实" else "不同窗口"
+                val price=if(cents==0L)"价格相同" else pair[if(cents<0)0 else 1].s("name")+" 更便宜"
+                Text("$location · $price",style=MaterialTheme.typography.bodyMedium)
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()){
+                val sideBySide=maxWidth>=340.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale<=1.35f
+                val width=if(sideBySide)(maxWidth-12.dp)/2 else maxWidth
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                    pair.forEach{x->
+                        Column(Modifier.width(width).background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(16.dp))
+                            .padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                            OfferFacts(b,x,true)
+                            if(x.active(b))Secondary("选这道",enabled=!b.busy && x.optBoolean("matches",true)){ b.choose(x) }
+                        }
                     }
                 }
             }
+            Text("复制菜名仅供自行搜索，不代表已购买或吃过。",style=MaterialTheme.typography.bodySmall,color=Muted)
         }
-        Text("复制菜名仅供自行搜索，不代表已购买或吃过。",style=MaterialTheme.typography.bodySmall,color=Muted)
         Secondary("结束对比",Modifier.fillMaxWidth(),!b.busy){
             b.discovery.first(null)
             b.back()

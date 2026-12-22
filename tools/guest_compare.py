@@ -168,7 +168,11 @@ def exercise(ui,db,watch,out,result):
         assert [path for path,_ in watch.events[at:]]==[PAIR,INSPECT]
         for gap in (5,3):
             find(ui,f'符合条件 · 比预算少 {gap} 元')
+        from compare_exit import check_exit
+        check_exit(ui.nodes(),PRIMARY.dpi)
+        find(ui,'复制菜名仅供自行搜索，不代表已购买或吃过。')
         find(ui,'结束对比')
+        check_exit(ui.nodes(),PRIMARY.dpi)
         assert all(column(ui.nodes(),'选这道',i) is not None for i in (0,1))
         rec.shot('actions')
         assert snapshot(db)==before
