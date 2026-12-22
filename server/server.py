@@ -168,6 +168,18 @@ class LoginLimit:
             self.buckets.pop((address,name),None)
 
 
+def session_user(conn,auth):
+    if not auth.startswith("Bearer "):
+        raise Problem(401, "session_expired")
+    digest = hashlib.sha256(auth[7:].encode()).digest()
+    user = conn.execute("""SELECT users.*,sessions.expires AS session_expiry,sessions.digest AS session_digest FROM sessions JOIN users ON sessions.owner=users.name
+                           WHERE digest=? AND typeof(expires)='integer' AND expires>?""",
+                        (digest, int(time.time()))).fetchone()
+    if user is None or not admin_api.access(conn,user["uid"])[0]:
+        raise Problem(401,"session_expired")
+    return user
+
+
 def route(conn, method, path, auth, body, query=""):
     if method == "POST" and path in ("/v1/register", "/v1/login"):
         require_fields(body, "user", "password")
@@ -184,17 +196,10 @@ def route(conn, method, path, auth, body, query=""):
         return directory.read(conn,None,body,query)
     if not auth and method=="GET" and path.startswith("/v2/reviews/"):
         return reviews.handle(conn,None,method,path,body,query)
-    if not auth.startswith("Bearer "):
-        raise Problem(401, "session_expired")
-    digest = hashlib.sha256(auth[7:].encode()).digest()
-    user = conn.execute("""SELECT users.*,sessions.expires AS session_expiry FROM sessions JOIN users ON sessions.owner=users.name
-                           WHERE digest=? AND typeof(expires)='integer' AND expires>?""",
-                        (digest, int(time.time()))).fetchone()
-    if user is None or not admin_api.access(conn,user["uid"])[0]:
-        raise Problem(401, "session_expired")
+    user=session_user(conn,auth)
     if method == "POST" and path == "/v1/logout":
         require_fields(body)
-        conn.execute("DELETE FROM sessions WHERE digest=?", (digest,))
+        conn.execute("DELETE FROM sessions WHERE digest=?", (user["session_digest"],))
         return {"ok": True}
     if path.startswith("/v1/data/"):
         if path.removeprefix("/v1/data/")!=user["name"]:
@@ -223,6 +228,12 @@ def route(conn, method, path, auth, body, query=""):
         return catalog_store.changes(conn, method, path, user, body)
     if path=="/v2/ai/meal":
         return meal_assistant.route(user,method,body,query)
+    if path=="/v2/ai/tools":
+        if __package__:
+            from . import ai_dispatch
+        else:
+            import ai_dispatch
+        return ai_dispatch.run(conn,user,method,body,query,lambda:session_user(conn,auth))
     if path=="/v2/order-import":
         return order_import.route(conn,user,method,body,query)
     if path == "/v2/me" or path.startswith("/v2/me/"):
@@ -290,7 +301,9 @@ def application(db):
                 address=env.get("REMOTE_ADDR","")
                 limits.check(address,body["user"])
             with closing(connect(db)) as conn, conn:
-                conn.execute("BEGIN" if method=="GET" or path in ("/v2/selection","/v2/preview","/v2/directory","/v2/selection/inspect","/v2/order-import","/v2/ai/meal") else "BEGIN IMMEDIATE")
+                # Tool rounds own short reads and recheck the session after network I/O.
+                if path!="/v2/ai/tools":
+                    conn.execute("BEGIN" if method=="GET" or path in ("/v2/selection","/v2/preview","/v2/directory","/v2/selection/inspect","/v2/order-import","/v2/ai/meal") else "BEGIN IMMEDIATE")
                 if method == "GET" and path == "/health":
                     result = {"status": "ok", "initialized": bool(catalog_store.current(conn))}
                 elif method == "GET" and path.startswith("/v2/media/"):
@@ -302,7 +315,7 @@ def application(db):
                                                     "/v2/compare") or path.startswith("/v2/offers/")):
                     result = public_api.read(conn,path,env.get("QUERY_STRING",""))
                     if path=="/v2/bootstrap" and meal_assistant.engine.key:
-                        result["mealAssistant"]=dict(version=1,provider="DeepSeek",text=True,images=False)
+                        result["mealAssistant"]=dict(version=1,provider="DeepSeek",text=True,images=False,toolsVersion=1)
                 else:
                     result = route(conn, method, path, env.get("HTTP_AUTHORIZATION",""), body,
                                    env.get("QUERY_STRING",""))

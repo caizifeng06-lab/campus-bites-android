@@ -4,9 +4,9 @@ import json
 import hashlib
 import re
 if __package__:
-    from . import catalog_store as store, companions, policy, public_api, admin_config, admin_media, admin_venues
+    from . import catalog_store as store, companions, policy, public_api, admin_config, admin_media, admin_venues, meal_assistant
 else:
-    import catalog_store as store, companions, policy, public_api, admin_config, admin_media, admin_venues
+    import catalog_store as store, companions, policy, public_api, admin_config, admin_media, admin_venues, meal_assistant
 
 
 def install(c):
@@ -192,6 +192,9 @@ def route(c,user,method,path,body,query,expires):
         result=admin_media.route(c,user,method,path,body,query)
     elif module=="config":
         result=admin_config.route(c,user,method,path,body,query)
+        if method=="GET" and short=="config" and c.execute(
+                "SELECT 1 FROM admin_operators WHERE uid=?", (user["uid"],)).fetchone():
+            result={**result,"assistantUsage":meal_assistant.engine.usage()}
     elif module=="users":
         result=accounts(c,user,method,short,body,q)
     elif method=="POST" and re.fullmatch("audit/[^/]+/revert",short):

@@ -45,6 +45,29 @@ class Admin(unittest.TestCase):
         self.deny(403,"users")
         self.deny(400,"changes",campus="粤海",limit=-1)
 
+    def test_only_operator_sees_process_usage_and_cannot_spend(self):
+        ai=server.meal_assistant
+        engine=ai.Assistant("fake-private-key",2)
+        body=dict(version=1,consent=True,requestId=str(uuid4()),text="想吃很特别的一顿午饭")
+        draft=dict(softLikes=[],avoid=[],excludeYesterday=False)
+        with patch.object(ai,"engine",engine),patch.object(ai,"complete",return_value=(draft,{"total_tokens":123})) as provider:
+            self.assertNotIn("assistantUsage",self.api("config",campus="粤海"))
+            self.conn.execute("INSERT INTO admin_operators VALUES('rankreviewer')")
+            self.deny(403,"/v2/ai/meal",body)
+            provider.assert_not_called()
+            for _ in range(2):
+                engine.parse("private-person",body)
+            usage=self.api("config",campus="粤海")["assistantUsage"]
+            self.assertEqual(usage,dict(enabled=True,attempts=1,remaining=1,limit=2,
+                                        active=0,successes=1,reportedTokens=123,cooldown=0))
+            self.assertEqual(provider.call_count,1)
+            self.deny(403,"config",campus="丽湖")
+            provider.side_effect=TimeoutError
+            with self.assertRaises(ai.Problem):
+                engine.parse("private-person",dict(body,requestId=str(uuid4())))
+            final=self.api("config",campus="粤海")["assistantUsage"]
+            self.assertEqual((final["attempts"],final["remaining"],final["successes"]),(2,0,1))
+
     def test_adjust_reverse_and_forbid_self(self):
         row=next(r for r in store.select_items(self.conn,**f.SCOPE) if r["id"]==f.uid(1))
         body=dict(id=str(uuid4()),operation="价格变更",proof="演练价签",item=dict(row,price=11))
