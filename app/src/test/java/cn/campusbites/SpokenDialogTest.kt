@@ -172,7 +172,7 @@ class SpokenDialogTest {
             "placesByCampus" to obj("粤海" to listOf("一食堂")),"flags" to J())
         b.rank=obj("effective" to obj("budget" to 19),"items" to emptyList<J>())
         ui.setContent { MealTheme { Home(b) } }
-        tap("一句话选餐")
+        ui.onNodeWithContentDescription("一句话选餐").performScrollTo().performClick()
         say("十二元以内，不吃花生")
         ui.runOnIdle{b.error="服务暂不可用，请稍后重试"}
         tap("改用手选")

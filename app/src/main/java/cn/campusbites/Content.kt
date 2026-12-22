@@ -4,6 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.automirrored.outlined.Rule
@@ -73,13 +74,13 @@ internal fun VisibleThumbnail(size: Dp, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun AccountLine(label:String,icon:ImageVector,detail:String="",action:()->Unit){
-    AccountLine(label, detail, { Icon(icon,null,Modifier.size(21.dp),tint=Jade) }, action)
+internal fun AccountLine(label:String,icon:ImageVector,detail:String="",enabled:Boolean=true,action:()->Unit){
+    AccountLine(label, detail, { Icon(icon,null,Modifier.size(21.dp),tint=Jade) },enabled, action)
 }
 
 @Composable
-private fun AccountLine(label:String,detail:String,leading:@Composable ()->Unit,action:()->Unit){
-    Row(Modifier.fillMaxWidth().heightIn(min=56.dp).clickable(role=Role.Button,onClick=action)
+private fun AccountLine(label:String,detail:String,leading:@Composable ()->Unit,enabled:Boolean=true,action:()->Unit){
+    Row(Modifier.fillMaxWidth().heightIn(min=56.dp).clickable(enabled=enabled,role=Role.Button,onClick=action)
         .padding(vertical=12.dp,horizontal=4.dp),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(12.dp)){
         leading()
@@ -90,25 +91,77 @@ private fun AccountLine(label:String,detail:String,leading:@Composable ()->Unit,
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight,null,Modifier.size(19.dp),tint=Muted)
     }
 }
+internal fun lastEffect(row:J,rank:J):String {
+    val effective=rank.o("effective")
+    if(row.s("action")=="只避开这道菜" && effective.rows("avoidedMealSources").any {
+        it.s("mealId")==row.id() && it.s("offer")==row.s("offer") && row.s("offer").isNotBlank()
+    })return "已按你的选择避开这道菜。"
+    if(row.s("action")!="以后少油" || row.id() !in effective.strings("lessOilSources"))
+        return "没有将这次反馈用于调整本餐偏好。你可以先试算，再决定是否保存。"
+    val top=rank.rows().firstOrNull() ?: return "已启用少油偏好，本餐还没有可比较的候选。"
+    val factor=top.rows("factors").firstOrNull{it.s("key")=="lessOil" && it.s("source")=="feedback"}
+    return if(top.i("rank")==1 && factor?.optBoolean("promoted")==true && factor.i("withoutRank")>1)
+        "优先少油，首选是"+top.s("name")+"。去掉少油偏好，这道菜会排第 "+factor.i("withoutRank")+" 位。"
+    else "已启用少油偏好，本餐暂无证据表明它改变了首选。"
+}
+
 @Composable
 private fun Account(b:Bites){
     val info=b.me
     val maintainer=info.s("role")=="maintainer"
     val scope=info.strings("scopes")
     val profile=info.o("profile")
-    Column(Modifier.fillMaxSize().verticalScroll(b.scroll()).padding(horizontal=20.dp)){
-        Text("我的",Modifier.semantics{heading()},style=MaterialTheme.typography.headlineLarge,color=Ink)
-        Spacer(Modifier.height(18.dp))
-        Row(Modifier.fillMaxWidth().background(Mint,RoundedCornerShape(20.dp)).padding(16.dp),
-            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
-            Icon(Icons.Outlined.AccountCircle,null,Modifier.size(40.dp),tint=Jade)
-            Column(Modifier.weight(1f)){
-                Text(info.s("user"),style=MaterialTheme.typography.titleLarge,color=Ink)
-                Text(if(maintainer)"维护者 · "+scope.joinToString("、") else "学生 · "+b.f.campus,
-                    color=Jade,style=MaterialTheme.typography.bodySmall)
+    val ready=!b.busy && b.uncertain==null
+    val last=info.rows("meals").filter { m->m.id().isNotBlank() &&
+        (listOf("note","rating","comment").any { m.s(it).isNotBlank() } || m.s("action") in listOf("以后少油","只避开这道菜"))
+    }.maxByOrNull{it.optLong("at")}
+    Column(Modifier.fillMaxSize().verticalScroll(b.scroll()).padding(horizontal=16.dp),
+        verticalArrangement=Arrangement.spacedBy(12.dp)){
+        BrandBar(b)
+        PlanCard{
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                Icon(Icons.Outlined.AccountCircle,null,Modifier.size(48.dp),tint=Jade)
+                Column(Modifier.weight(1f)){
+                    Text("我的口味",Modifier.semantics{heading()},style=MaterialTheme.typography.headlineSmall)
+                    Text(info.s("user")+" · "+(if(maintainer)"维护者 · "+scope.joinToString("、") else b.f.campus),
+                        color=Muted,style=MaterialTheme.typography.bodySmall)
+                }
+                Secondary("编辑",enabled=ready){b.go(Route.Profile)}
+            }
+            Spacer(Modifier.height(10.dp))
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                for(label in listOf(
+                    if(profile.limitCents()!=null)"¥"+profile.amountText()+" 以内" else "未设常用预算",
+                    profile.strings("likes").joinToString("、").ifEmpty{"未设喜好"},
+                    (profile.strings("avoids")+listOfNotNull(if(profile.optBoolean("strictNoSpice"))"辣" else null))
+                        .distinct().joinToString("、").let{if(it.isEmpty())"未设忌口" else "避开 "+it}
+                ))Text(label,Modifier.background(Mint,RoundedCornerShape(8.dp)).padding(6.dp),
+                    color=Spice,style=MaterialTheme.typography.labelMedium)
             }
         }
-        Spacer(Modifier.height(14.dp))
+        Text("上次反馈的影响",Modifier.semantics{heading()},style=MaterialTheme.typography.titleLarge)
+        PlanCard{
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                AiSpark(Modifier.size(18.dp))
+                Text(if(last==null)"这顿吃得怎么样？" else listOf(last.s("name"),last.s("note"),last.s("rating"))
+                    .filter{it.isNotBlank()}.joinToString(" · "),style=MaterialTheme.typography.titleMedium)
+            }
+            Text(if(last==null)"吃过后记下感受，再决定是否调整推荐。" else lastEffect(last,b.rank),
+                Modifier.padding(vertical=10.dp),style=MaterialTheme.typography.bodyMedium,color=Muted)
+            if(last==null)Secondary("查看用餐记录",Modifier.fillMaxWidth(),ready){b.go(Route.Records)}
+            else {
+                Secondary("编辑并试算",Modifier.fillMaxWidth(),ready){b.open(Target(Route.Records,id=last.id()))}
+                AccountLine("查看来源与撤回",Icons.Outlined.History,enabled=ready){b.go(Route.Feedback)}
+            }
+        }
+        PlanCard(padding=10.dp){
+        AccountLine("我的清单",Icons.AutoMirrored.Outlined.List,"查看收藏、管理分享"){b.go(Route.Lists)}
+        HorizontalDivider(color=DividerA)
+        AccountLine("一起吃",Icons.Outlined.Group){b.go(Route.Room)}
+        HorizontalDivider(color=DividerA)
+        AccountLine("饮食计划",Icons.Outlined.DateRange){b.go(Route.Plans)}
+        HorizontalDivider(color=DividerA)
         AccountLine("就餐记录",Icons.Outlined.CalendarToday){b.go(Route.Records)}
         AccountLine("口味档案",Icons.Outlined.Tune,buildList{
             if(profile.limitCents()!=null)add("常用 "+profile.amountText()+" 元")
@@ -117,9 +170,6 @@ private fun Account(b:Bites){
         }.joinToString(" · ").ifEmpty{"常用预算、喜好与忌口"}){b.go(Route.Profile)}
         AccountLine("收藏与避雷",Icons.Outlined.BookmarkBorder,
             "收藏 "+info.strings("favorites").size+" · 避雷 "+info.strings("blocked").size){b.go(Route.Marks)}
-        AccountLine("我的清单",Icons.AutoMirrored.Outlined.List){b.go(Route.Lists)}
-        AccountLine("饮食计划",Icons.Outlined.DateRange){b.go(Route.Plans)}
-        AccountLine("一起吃",Icons.Outlined.Group){b.go(Route.Room)}
         AccountLine("食堂热度",Icons.Outlined.Whatshot){b.go(Route.Heat)}
         AccountLine("推荐历史",Icons.Outlined.History){b.go(Route.History)}
         if(info.s("role")=="student")AccountLine("我的评价",Icons.Outlined.RateReview,b.f.campus){b.go(Route.MyReviews)}
@@ -129,7 +179,9 @@ private fun Account(b:Bites){
         if(info.s("role")=="student")AccountLine("维护小组",Icons.Outlined.Groups){b.go(Route.Groups)}
         if(maintainer && b.f.campus in scope)AccountLine("审核",Icons.AutoMirrored.Outlined.Rule,b.f.campus){b.go(Route.Review)}
         if(maintainer && b.f.campus in scope)AccountLine("评价审核",Icons.Outlined.RateReview,b.f.campus){b.go(Route.RatingQueue)}
-        Spacer(Modifier.height(18.dp))
+        AccountLine("刷新",Icons.Outlined.Refresh,enabled=ready){b.refresh()}
+        if(b.undoId.isNotEmpty())AccountLine("撤销修改",Icons.AutoMirrored.Outlined.Undo,enabled=ready){b.undo()}
+        }
         PhotoContribution(b)
         Secondary("退出登录",Modifier.fillMaxWidth()){b.logout()}
         Spacer(Modifier.height(24.dp))

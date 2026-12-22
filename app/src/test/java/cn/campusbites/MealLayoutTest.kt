@@ -119,7 +119,7 @@ class MealLayoutTest {
         start()
         ui.onNodeWithText("就吃这个").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         ui.onNodeWithText("换一道").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-        ui.onNodeWithText("午餐吃什么").assertIsDisplayed()
+        ui.onNodeWithText("午餐吃什么？").assertIsDisplayed()
         ui.onNodeWithText("测试菜1").assertIsDisplayed()
         ui.onNodeWithText("3 元",substring=true).assertIsDisplayed()
     }

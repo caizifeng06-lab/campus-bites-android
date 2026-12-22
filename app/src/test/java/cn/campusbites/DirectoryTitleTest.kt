@@ -58,7 +58,7 @@ class DirectoryTitleTest {
     }
 
     private fun header(stacked:Boolean,compact:Boolean){
-        val title=ui.onNode(hasText("发现") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading),
+        val title=ui.onNode(hasText(if(compact)"发现" else "发现餐厅") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading),
             useUnmergedTree=true).assertIsDisplayed()
         val metrics=mutableListOf<TextLayoutResult>()
         title.performSemanticsAction(SemanticsActions.GetTextLayoutResult){it(metrics)}
@@ -69,13 +69,14 @@ class DirectoryTitleTest {
         val selector=option.boundsInRoot
         println("viewport=${viewport.value} title=$area lines=${text.lineCount} campus=$selector "+
             "layout=${text.size} overflow=${text.hasVisualOverflow} ellipsis=${text.isLineEllipsized(0)}")
-        assertEquals(if(compact)16.sp else 22.sp,text.layoutInput.style.fontSize)
+        assertEquals(if(compact)16.sp else 18.sp,text.layoutInput.style.fontSize)
         assertEquals("发现 broke into single characters at ${viewport.value}",1,text.lineCount)
         assertFalse(text.hasVisualOverflow || text.isLineEllipsized(0))
         assertTrue(area.height>=text.size.height-1 && area.width>=text.size.width-1)
         assertTrue(selector.height>=option.size.height-1 && selector.width>=option.size.width-1)
         assertFalse(area.overlaps(selector))
-        if(stacked)assertTrue(area.bottom<=selector.top)
+        if(!compact)assertTrue(selector.bottom<=area.top)
+        else if(stacked)assertTrue(area.bottom<=selector.top)
         else assertTrue(area.right<=selector.left && area.top<selector.bottom && area.bottom>selector.top)
         val search=ui.onNodeWithContentDescription("搜食堂、窗口、商家或菜名")
             .assertIsDisplayed().assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
@@ -118,7 +119,7 @@ class DirectoryTitleTest {
         header(stacked=false,compact=false)
     }
 
-    @Test fun narrowSinglePaneKeepsTitleAndCampusInOneRow(){
+    @Test fun narrowSinglePaneKeepsSingleLineTitleBelowBrandAndCampus(){
         viewport.value=320 to 1f
         show()
         for(width in listOf(411,390,320))for(scale in listOf(1f,1.3f,2f)){

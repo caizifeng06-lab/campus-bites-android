@@ -27,7 +27,7 @@ class OfferReviewTest{
             })
         }}}
         ui.onNodeWithText("3 星").performClick()
-        ui.onNodeWithText("保存修改").performClick()
+        ui.onNodeWithText("预览修改").performClick()
         ui.onNodeWithText("确认发布").performClick()
         ui.runOnIdle {
             assertEquals(1,writes)
@@ -36,7 +36,7 @@ class OfferReviewTest{
         ui.onNodeWithText("确认发布").assertIsNotEnabled().performTouchInput{click()}
         ui.runOnIdle { assertEquals(1,writes) }
         ui.onNodeWithText("取消").performClick()
-        ui.onNodeWithText("保存修改").assertIsNotEnabled()
+        ui.onNodeWithText("预览修改").assertIsNotEnabled()
         ui.runOnIdle {
             val fresh=obj("rating_version" to 14,"items" to emptyList<J>(),"summary" to obj("count" to 5),
                 "target" to obj("kind" to "offer","name" to "饭","campus" to "甲","id" to offer,

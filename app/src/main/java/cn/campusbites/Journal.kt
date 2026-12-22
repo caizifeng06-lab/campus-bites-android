@@ -8,6 +8,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -110,42 +117,165 @@ private fun Receipts(rows: List<J>, open: (String) -> Unit) {
     }
 }
 
-@Composable
-private fun Timeline(b: Bites, date: String, select: (String)->Unit, open: (String) -> Unit) {
-    val rows = b.me.rows("meals").sortedWith(compareByDescending<J>{it.s("day")}.thenByDescending{it.optLong("at")})
-    val today = LocalDate.parse(b.f.day)
-    Heading("就餐记录")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Primary("手填记餐", enabled = !b.busy) { b.go(Route.Manual) }
-        Secondary("口味报表", enabled = !b.busy) { b.go(Route.Report) }
+internal data class RecentMeals(val count:Int,val distinct:Int,val unpriced:Int,val fen:Long){
+    val amount get()=if(count==unpriced)"—" else "¥"+BigDecimal.valueOf(fen,2).toPlainString()
+}
+
+internal fun recentMeals(meals:List<J>,today:LocalDate):RecentMeals{
+    val days=(0L..6L).map{today.minusDays(it).toString()}.toSet()
+    val week=meals.filter{it.s("day") in days}
+    // A manual entry cannot be assumed to refer to a catalog offer with the same name.
+    val distinct=week.distinctBy{row->
+        val offer=row.receiptOfferId()
+        if(validId(offer))listOf(offer) else listOf(row.s("name"),row.s("location"),row.s("spec"))
     }
-    val days = (0..6).map { today.minusDays(it.toLong()) }
-    val counts = rows.groupingBy { it.s("day") }.eachCount()
-    Column(Modifier.fillMaxWidth().background(Mint,corners).padding(horizontal=4.dp,vertical=8.dp), verticalArrangement = gap) {
-        Text("近 7 天 · "+days.sumOf { counts[it.toString()] ?: 0 }+" 餐",
-            Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.fillMaxWidth().horizontalScroll(remember { ScrollState(0) }),horizontalArrangement = Arrangement.SpaceBetween) {
-            days.forEach { day ->
-                val key = day.toString()
-                val active = date == key
-                val count = counts[key] ?: 0
-                val label = if (day == today) "今天" else "周" + "一二三四五六日"[day.dayOfWeek.value-1]
-                val color = if (active) MaterialTheme.colorScheme.onPrimary else Ink
-                Column(Modifier.widthIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-                    .background(if (active) Jade else Mint)
-                    .clickable { select(if (active) "" else key) }
-                    .semantics(mergeDescendants = true) { selected = active; contentDescription = "$key，$count 餐" }
-                    .padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(label, style = MaterialTheme.typography.labelSmall, color = color)
-                    Text(day.dayOfMonth.toString(), style = MaterialTheme.typography.titleMedium, color = color)
-                    Text(if (count==0) "–" else "$count 餐", style = MaterialTheme.typography.labelSmall, color = color)
+    return RecentMeals(week.size,distinct.size,week.count{it.isNull("priceCents")},week.sumOf{it.optLong("priceCents")})
+}
+
+@Composable
+internal fun JournalAction(label:String,icon:ImageVector,enabled:Boolean=true,accent:Boolean=false,action:()->Unit){
+    val shape=RoundedCornerShape(18.dp)
+    val tint=if(!enabled)Muted else if(accent)Jade else Ink
+    Box(Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).clip(shape)
+        .clickable(enabled=enabled,role=Role.Button,onClick=action),contentAlignment=Alignment.Center){
+        Row(Modifier.background(if(accent)Mint else Color.White,shape)
+            .border(1.dp,if(accent)Color(0xFFF5BFA9) else MaterialTheme.colorScheme.outlineVariant,shape)
+            .padding(horizontal=10.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(4.dp)){
+            Icon(icon,null,Modifier.size(16.dp),tint=tint)
+            Text(label,style=MaterialTheme.typography.bodySmall,color=tint,fontWeight=FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun TimelineMeal(b:Bites,row:J,today:LocalDate,open:(String)->Unit){
+    val offer=row.receiptOfferId()
+    val whenEaten=when(row.s("day")){
+        today.toString()->"今天"
+        today.minusDays(1).toString()->"昨天"
+        else->""
+    }
+    val date=listOf(row.s("day").ifEmpty{"日期不明"},row.s("period"),row.s("source"))
+        .filter{it.isNotBlank()}.joinToString(" · ")
+    FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        if(whenEaten.isNotBlank())Text(whenEaten,color=Spice,style=MaterialTheme.typography.labelLarge)
+        Text(date,Modifier.semantics{heading()},color=Muted,style=MaterialTheme.typography.labelLarge)
+    }
+    PlanCard(Modifier.fillMaxWidth(),padding=11.dp){
+        BoxWithConstraints {
+            val stacked=maxWidth<306.dp || LocalDensity.current.fontScale>1.3f
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                if(!stacked && validId(offer))RecallThumbnail(row,offer,92.dp)
+                Column(Modifier.weight(1f)){
+                    Column(Modifier.fillMaxWidth().heightIn(min=48.dp)
+                        .clickable(role=Role.Button,onClickLabel="查看记录"){open(row.id())},
+                        verticalArrangement=Arrangement.spacedBy(4.dp)){
+                        if(stacked && validId(offer))RecallThumbnail(row,offer,92.dp)
+                        FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                            Text(row.s("name"),fontSize=16.sp,lineHeight=22.sp,fontWeight=FontWeight.Bold)
+                            Text(if(row.isNull("priceCents"))"未填金额" else "¥"+yuan(row.i("priceCents")),
+                                color=if(row.isNull("priceCents"))Muted else Jade,style=MaterialTheme.typography.titleSmall)
+                        }
+                        val info=listOf(row.s("location").ifEmpty{row.location()},row.s("spec"))
+                            .filter{it.isNotBlank()}.joinToString(" · ")
+                        val score=if(validId(offer))b.menu.firstOrNull{it.id()==offer}?.optJSONObject("ratingSummary")
+                            ?.publishedAverage() else null
+                        FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            if(info.isNotEmpty())Caption(info)
+                            if(score!=null)Box(Modifier.align(Alignment.CenterVertically).semantics{
+                                contentDescription="当前菜品评分 $score 分"
+                            }){StarRow(score,14.dp)}
+                        }
+                        if(row.feedbackText().isNotEmpty())Text(row.feedbackText(),color=Jade,style=MaterialTheme.typography.bodySmall)
+                    }
+                    FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                        JournalAction("我的反馈",Icons.Outlined.SentimentSatisfied,!b.busy,true){open(row.id())}
+                        if(validId(offer)){
+                            JournalAction("菜评",Icons.Outlined.StarBorder,!b.busy){
+                                b.open(Target(Route.OfferReviews,obj("meal" to row.id()),offer))
+                            }
+                            JournalAction("再选",Icons.Outlined.Replay,!b.busy){b.open(Target(Route.Detail,id=offer))}
+                        }
+                    }
                 }
             }
         }
     }
-    if (date.isNotEmpty()) Secondary("查看全部日期") { select("") }
-    else Caption("点日期筛选，点记录查看或修改。只统计你确认吃过的餐。")
-    Receipts(rows.filter { date.isEmpty() || it.s("day")==date }, open)
+}
+
+@Composable
+private fun Timeline(b: Bites, date: String, select: (String)->Unit, open: (String) -> Unit) {
+    val rows = b.me.rows("meals").sortedWith(compareByDescending<J>{it.s("day")}.thenByDescending{it.optLong("at")})
+    val today = LocalDate.parse(b.f.day)
+    val recent=recentMeals(rows,today)
+    var choosing by remember(date){mutableStateOf(date.isNotEmpty())}
+    BrandBar(b)
+    @Composable fun title(label:String){
+        Text(label,Modifier.semantics{heading()},fontSize=18.sp,lineHeight=25.sp,fontWeight=FontWeight.Bold)
+    }
+    FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalArrangement=Arrangement.Center){
+        Box(Modifier.align(Alignment.CenterVertically)){title("用餐记录")}
+        ScanOrders(b,label="导入订单"){b.open(Target(Route.Report,id="manualOrder"))}
+    }
+    PlanCard(Modifier.fillMaxWidth(),padding=12.dp){
+        FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+            Row(Modifier.heightIn(min=48.dp).clip(corners)
+                .clickable(role=Role.Button,onClickLabel=if(choosing)"收起日期" else "按日期筛选"){choosing=!choosing},
+                verticalAlignment=Alignment.CenterVertically){
+                Text("近 7 天 · "+recent.count+" 餐",style=MaterialTheme.typography.bodyMedium)
+                Icon(if(choosing)Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,null,Modifier.size(18.dp))
+            }
+            JournalAction("每日菜单",Icons.Outlined.DateRange,!b.busy,true){b.go(Route.Plans)}
+        }
+        FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly,verticalArrangement=gap){
+            listOf(recent.count.toString() to "确认吃过",recent.amount to if(recent.unpriced>0)"已填金额" else "用餐金额",
+                recent.distinct.toString() to "不同菜品").forEach{(value,label)->
+                Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.padding(horizontal=4.dp)){
+                    Text(value,fontSize=24.sp,lineHeight=32.sp,fontWeight=FontWeight.Bold)
+                    Caption(label)
+                }
+            }
+        }
+        if(recent.unpriced>0)Caption(recent.unpriced.toString()+" 餐未填金额")
+    }
+    if(choosing){
+        val days = (0..6).map { today.minusDays(it.toLong()) }
+        val counts = rows.groupingBy { it.s("day") }.eachCount()
+        Column(Modifier.fillMaxWidth().background(Mint,corners).padding(horizontal=4.dp,vertical=8.dp), verticalArrangement = gap) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(remember { ScrollState(0) }),horizontalArrangement = Arrangement.SpaceBetween) {
+                days.forEach { day ->
+                    val key = day.toString()
+                    val active = date == key
+                    val count = counts[key] ?: 0
+                    val label = if (day == today) "今天" else "周" + "一二三四五六日"[day.dayOfWeek.value-1]
+                    val color = if (active) MaterialTheme.colorScheme.onPrimary else Ink
+                    Column(Modifier.widthIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                        .background(if (active) Jade else Mint)
+                        .clickable { select(if (active) "" else key) }
+                        .semantics(mergeDescendants = true) { selected = active; contentDescription = "$key，$count 餐" }
+                        .padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(label, style = MaterialTheme.typography.labelSmall, color = color)
+                        Text(day.dayOfMonth.toString(), style = MaterialTheme.typography.titleMedium, color = color)
+                        Text(if (count==0) "–" else "$count 餐", style = MaterialTheme.typography.labelSmall, color = color)
+                    }
+                }
+            }
+        }
+    }
+    if(date.isNotEmpty())Secondary("查看全部日期"){select("")}
+    FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalArrangement=Arrangement.Center){
+        Box(Modifier.align(Alignment.CenterVertically)){title("最近吃过")}
+        JournalAction("手填记餐",Icons.Outlined.Add,!b.busy){b.go(Route.Manual)}
+        JournalAction("口味报表",Icons.Outlined.BarChart,!b.busy){b.go(Route.Report)}
+    }
+    val selected=rows.filter{date.isEmpty() || it.s("day")==date}
+    if(selected.isEmpty())PlanCard{Text("还没有符合条件的就餐记录。")}
+    selected.forEach{row->key(row.id()){TimelineMeal(b,row,today,open)}}
+    FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        if(b.undoId.isNotBlank())Secondary("撤销修改",enabled=!b.busy && b.uncertain==null){b.undo()}
+        Secondary("刷新",enabled=!b.busy){b.refresh()}
+    }
 }
 
 private class ReportFilter {
@@ -182,6 +312,8 @@ private fun Report(b: Bites, filter: ReportFilter, open: (String) -> Unit) {
         if (!b.busy && b.error.isNotBlank()) Secondary("重试报表"){ load() }
         return
     }
+    val manualOrder=b.target.id=="manualOrder"
+    if(manualOrder && !filter.liked)OrderBook(b,report,manual=true)
     Column(Modifier.fillMaxWidth().background(Mint,corners).padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text("吃过 "+report.i("count")+" 餐", style = MaterialTheme.typography.headlineSmall, color = Jade)
         val imported=report.rows("orders").count{it.s("source")=="美团订单"}
@@ -197,7 +329,7 @@ private fun Report(b: Bites, filter: ReportFilter, open: (String) -> Unit) {
         Caption("此范围暂无就餐记录")
         Secondary("去记一餐",enabled=!b.busy){b.go(Route.Manual)}
     }
-    if(!filter.liked) OrderBook(b,report)
+    if(!filter.liked && !manualOrder) OrderBook(b,report)
     if(b.undoId.isNotEmpty()) Secondary("撤销上次修改",enabled=!b.busy){
         b.save("undo",obj("target" to b.undoId),"已撤销",Route.Report)
     }
@@ -508,9 +640,9 @@ private fun Editor(b:Bites, offer:J?, previous:J?, scroll:ScrollState) {
 }
 
 @Composable
-private fun JournalPage(scroll:ScrollState,content:@Composable ColumnScope.()->Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal=18.dp,vertical=14.dp),
-        verticalArrangement=gap){
+private fun JournalPage(scroll:ScrollState,timeline:Boolean=false,content:@Composable ColumnScope.()->Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal=if(timeline)16.dp else 18.dp,vertical=if(timeline)4.dp else 14.dp),
+        verticalArrangement=if(timeline)Arrangement.spacedBy(6.dp) else gap){
         content()
         Spacer(Modifier.height(16.dp))
     }
@@ -536,9 +668,15 @@ fun Journal(b:Bites) {
             b.route==Route.Manual -> Editor(b,null,null,scroll)
             b.route==Route.Eat -> b.target.item?.let { Editor(b,it,null,scroll) }
             row!=null && editing -> Editor(b,null,row,scroll)
-            else -> JournalPage(scroll){
+            else -> JournalPage(scroll,b.route==Route.Records && row==null){
                 when {
-                    row!=null -> ReviewRow(b,row,{editing=true},::close)
+                    row!=null -> {
+                        if(b.route==Route.Records)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                            RoundAction(Icons.Outlined.Close,"返回记录列表",!b.busy,::close)
+                            RoundAction(Icons.Outlined.Refresh,"刷新",!b.busy){b.refresh()}
+                        }
+                        ReviewRow(b,row,{editing=true},::close)
+                    }
                     b.route==Route.Report -> Report(b,filter,open)
                     b.route==Route.Feedback -> FeedbackLog(b,open)
                     else -> Timeline(b,date,{date=it},open)

@@ -14,55 +14,117 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.Login
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @Composable
-fun Welcome(login: () -> Unit, register: () -> Unit, guest: () -> Unit,signout:String="") {
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.TopCenter) {
-        val height = maxHeight
-        val compact = height < 570.dp || LocalDensity.current.fontScale >= 1.5f
-        Column(
-            Modifier.widthIn(max = 470.dp).fillMaxWidth().verticalScroll(remember { ScrollState(0) })
-                .heightIn(min = height).padding(horizontal = 24.dp, vertical = if (compact) 8.dp else 24.dp),
-            verticalArrangement = Arrangement.Center
-        ) {
-            if(!compact) {
-                Icon(Icons.Outlined.RamenDining,null,Modifier.size(42.dp),tint=Jade)
-                Spacer(Modifier.height(18.dp))
+internal fun EntryButton(
+    text:String, icon:ImageVector, modifier:Modifier=Modifier, enabled:Boolean=true,
+    primary:Boolean=false, tinted:Boolean=false, action:()->Unit
+) {
+    val background=when { primary->Jade; tinted->Mint; else->Color.White }
+    val foreground=when { primary->Color.White; tinted->Spice; else->Ink }
+    val stroke=if(tinted) Color(0xFFEAC2B4) else MaterialTheme.colorScheme.outlineVariant
+    Button(
+        onClick=action, enabled=enabled, modifier=modifier.fillMaxWidth().heightIn(min=48.dp),
+        shape=RoundedCornerShape(14.dp), border=if(primary)null else BorderStroke(1.dp,stroke),
+        colors=ButtonDefaults.buttonColors(containerColor=background,contentColor=foreground),
+        contentPadding=PaddingValues(horizontal=12.dp,vertical=8.dp)
+    ){
+        Icon(icon,null,Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(text,textAlign=TextAlign.Center,fontWeight=FontWeight.Bold)
+    }
+}
+
+@Composable
+internal fun entryPhotos(rows:List<J>):List<J> {
+    val grants=mutableListOf<J>()
+    for(row in rows) {
+        if(grants.size==3)break
+        val media=row.optJSONObject("media") ?: continue
+        val grant=row.authorizedPhoto(photoTime(media)) ?: continue
+        if(grants.none { it.s("sha256")==grant.s("sha256") }) grants+=grant
+    }
+    return grants
+}
+
+@Composable
+fun Welcome(
+    login: () -> Unit, register: () -> Unit, guest: () -> Unit, signout:String="",
+    preview:Snapshot?=null, onCampus:((String)->Unit)?=null
+) {
+    val rows=preview?.rank?.rows().orEmpty()
+    val photos=entryPhotos(rows)
+    BoxWithConstraints(Modifier.fillMaxSize().planBackground(),contentAlignment=Alignment.TopCenter){
+        val scale=LocalDensity.current.fontScale
+        val compact=maxHeight<700.dp || scale>1.3f
+        // Leave room for all three identity actions before adding the decorative gallery.
+        val galleryHeight=minOf(278.dp,maxWidth*.69f,maxHeight-(if(scale>1f) 516.dp else 430.dp))
+        val showGallery=galleryHeight>=96.dp && scale<=1.5f
+        val gap=if(compact) 6.dp else 10.dp
+        Column(Modifier.widthIn(max=470.dp).fillMaxWidth().verticalScroll(remember{ScrollState(0)})
+            .padding(horizontal=16.dp,vertical=if(compact) 6.dp else 12.dp),
+            horizontalAlignment=Alignment.CenterHorizontally){
+            BrandBar(preview?.scope?.campus.orEmpty(),preview?.cfg?.strings("campuses").orEmpty(),
+                rows.any{it.isDemoDish()},onChange=onCampus)
+            if(showGallery){
+                Spacer(Modifier.height(if(compact)16.dp else 30.dp))
+                val shape=RoundedCornerShape(20.dp)
+                // Keep tap targets stable as the anonymous snapshot arrives, or a grant expires.
+                if(photos.isEmpty()){
+                    Box(Modifier.fillMaxWidth().height(galleryHeight),contentAlignment=Alignment.Center){
+                        Image(painterResource(R.drawable.plan_noodle),null,Modifier.size(168.dp,126.dp))
+                    }
+                }else Row(Modifier.fillMaxWidth().height(galleryHeight).rotate(-4f),
+                    horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    CloudPhoto(photos.first(),Modifier.weight(1.2f).fillMaxHeight().clip(shape))
+                    if(photos.size>1)Column(Modifier.weight(1f).fillMaxHeight(),
+                        verticalArrangement=Arrangement.spacedBy(6.dp)){
+                        for(i in 1 until photos.size)
+                            CloudPhoto(photos[i],Modifier.weight(1f).fillMaxWidth().clip(shape))
+                    }
+                }
             }
-            Text("食间", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
-            Spacer(Modifier.height(6.dp))
-            Text("按口味和预算，选好这一餐。", color = Muted, style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.height(if (compact) 14.dp else 34.dp))
-            Primary("登录", Modifier.fillMaxWidth(), action = login)
-            Spacer(Modifier.height(10.dp))
-            Secondary("注册", Modifier.fillMaxWidth(), action = register)
-            Spacer(Modifier.height(4.dp))
-            TextButton(onClick = guest, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("游客访问")
-                Spacer(Modifier.width(8.dp))
-                Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(17.dp))
-            }
-            Text(signout.ifEmpty{"可浏览和选餐，收藏与记录需要登录。"}, Modifier.fillMaxWidth(), color = Muted,
-                style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(if(compact)20.dp else 40.dp))
+            Text("今天，吃点喜欢的。",style=MaterialTheme.typography.headlineLarge.copy(
+                fontSize=28.sp,lineHeight=36.sp,lineBreak=LineBreak.Heading),textAlign=TextAlign.Center)
+            Spacer(Modifier.height(gap))
+            Text("挑一顿合口味、合预算的校园餐。",color=Muted,
+                style=MaterialTheme.typography.bodyMedium,textAlign=TextAlign.Center)
+            Spacer(Modifier.height(if(compact)12.dp else 18.dp))
+            EntryButton("登录",Icons.AutoMirrored.Outlined.Login,primary=true,action=login)
+            Spacer(Modifier.height(gap))
+            EntryButton("注册",Icons.Outlined.PersonAdd,action=register)
+            Spacer(Modifier.height(gap))
+            EntryButton("游客访问",Icons.Outlined.Explore,tinted=true,action=guest)
+            Spacer(Modifier.height(gap))
+            Text("游客可浏览菜单和公开评论。收藏、写评价时再登录。",color=Muted,
+                style=MaterialTheme.typography.labelSmall,textAlign=TextAlign.Center)
+            if(signout.isNotBlank())Text(signout,Modifier.semantics{liveRegion=LiveRegionMode.Polite},
+                color=Muted,style=MaterialTheme.typography.bodySmall,textAlign=TextAlign.Center)
         }
     }
 }
@@ -77,14 +139,15 @@ private fun Credential(
     val stroke = when {
         invalid -> MaterialTheme.colorScheme.error
         focused -> Jade
-        else -> Color(0xFFCEC5C2)
+        else -> DividerA
     }
     val shape = RoundedCornerShape(14.dp)
-    Text(title, Modifier.clearAndSetSemantics { }, style = MaterialTheme.typography.titleSmall)
+    Text(title, Modifier.clearAndSetSemantics { }, style = MaterialTheme.typography.labelMedium,
+        color=Muted, fontWeight=FontWeight.Bold)
     Spacer(Modifier.height(6.dp))
     Row(
         Modifier.fillMaxWidth().border(if (focused) 2.dp else 1.dp, stroke, shape)
-            .background(Color(0xFFFBFAF9), shape).padding(horizontal = 12.dp),
+            .background(Color.White, shape).padding(start = 12.dp,end = if(password)0.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         BasicTextField(
@@ -92,7 +155,7 @@ private fun Credential(
             modifier = Modifier.weight(1f).testTag(if (password) "password" else "account")
                 .focusRequester(requester).onFocusChanged { focused = it.isFocused; focusChanged(it.isFocused) }
                 .semantics { contentDescription = title }
-                .heightIn(min = 54.dp),
+                .heightIn(min = 48.dp),
             cursorBrush = SolidColor(Jade),
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = Ink),
             visualTransformation = if (password && !visible) PasswordVisualTransformation() else VisualTransformation.None,
@@ -174,54 +237,60 @@ fun AuthPage(
         val mode = if (register) "注册" else "登录"
         val submitView = remember { BringIntoViewRequester() }
         var passwordFocused by remember { mutableStateOf(false) }
-        BoxWithConstraints(Modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.TopCenter) {
-            // The parent consumes IME insets. Request the whole action after focus or a viewport
-            // resize, once the password field has made its own caret visible.
-            LaunchedEffect(passwordFocused, maxHeight, alert) {
-                if (passwordFocused) {
+        val leave:()->Unit={ focus.clearFocus(); secret=""; back() }
+        BoxWithConstraints(Modifier.fillMaxSize().planBackground(),contentAlignment=Alignment.TopCenter){
+            // The parent consumes IME insets. Keep both the password and the complete submit
+            // action in reach even when the keyboard arrives after the field gains focus.
+            LaunchedEffect(passwordFocused,maxHeight,alert) {
+                if(passwordFocused){
                     withFrameNanos { }
                     submitView.bringIntoView()
                 }
             }
-            Column(
-                Modifier.widthIn(max = 470.dp).fillMaxWidth().verticalScroll(remember { ScrollState(0) })
-                    .padding(horizontal = 22.dp, vertical = 12.dp)
-            ) {
-                TextButton(onClick = { secret = ""; back() }, modifier = Modifier.heightIn(min = 48.dp),
-                    contentPadding = PaddingValues(horizontal = 4.dp)) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, Modifier.size(19.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("返回")
+            val compact=maxHeight<650.dp || LocalDensity.current.fontScale>1.3f
+            val gap=if(compact)6.dp else 12.dp
+            Column(Modifier.widthIn(max=470.dp).fillMaxWidth().verticalScroll(remember{ScrollState(0)})
+                .padding(horizontal=16.dp,vertical=6.dp)){
+                PlanBar(mode+"食间",leave)
+                if(!compact){
+                    Spacer(Modifier.height(6.dp))
+                    BrandMark(64.dp)
                 }
-                Spacer(Modifier.height(20.dp))
-                Text(mode + "食间", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
+                Spacer(Modifier.height(gap))
+                Text(if(purpose.isNotBlank())"登录后继续$purpose" else if(register)"创建你的账号" else "欢迎来到食间",
+                    style=MaterialTheme.typography.titleMedium.copy(lineBreak=LineBreak.Heading))
+                if(!compact || (purpose.isBlank() && !register)){
+                    Spacer(Modifier.height(6.dp))
+                    Text(if(register)"注册后可以设置口味和预算，随时都能调整。" else "管理你的口味和就餐记录",
+                        style=MaterialTheme.typography.bodySmall.copy(lineBreak=LineBreak.Heading),color=Muted)
+                }
+                Spacer(Modifier.height(gap))
+                PlanCard {
+                    Credential("账号",account,{ account=it; localError=""; edited=true },
+                        false,!blocked,userFocus,localError=="请输入账号"){passwordFocus.requestFocus()}
+                    if(register)Text("3–24 位小写字母、数字或下划线",Modifier.padding(top=5.dp),
+                        color=Muted,style=MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(gap))
+                    Credential("密码",secret,{ secret=it; localError=""; edited=true },
+                        true,!blocked,passwordFocus,localError=="请输入密码",{ passwordFocused=it },send)
+                    if(register)Text("密码长度为 8–128 位",Modifier.padding(top=5.dp),
+                        color=Muted,style=MaterialTheme.typography.bodySmall)
+                    InlineProblem(alert)
+                }
+                Spacer(Modifier.height(gap))
+                Box(Modifier.fillMaxWidth().bringIntoViewRequester(submitView).padding(bottom=8.dp)){
+                    EntryButton(if(blocked)"正在$mode…" else mode,
+                        if(register)Icons.Outlined.PersonAdd else Icons.AutoMirrored.Outlined.Login,
+                        Modifier.testTag("auth-submit"),enabled=!blocked,primary=true,action=send)
+                }
+                EntryButton(if(register)"已有账号，去登录" else "没有账号，去注册",
+                    if(register)Icons.AutoMirrored.Outlined.Login else Icons.Outlined.PersonAdd,enabled=!blocked){
+                    focus.clearFocus()
+                    secret=""
+                    switchMode()
+                }
                 Spacer(Modifier.height(8.dp))
-                Text(if (purpose.isBlank()) "管理你的口味和就餐记录" else "登录后继续$purpose",
-                    color = Muted, style = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Heading))
-                Spacer(Modifier.height(26.dp))
-                Credential("账号", account, { account = it; localError = ""; edited = true },
-                    false, !blocked, userFocus, localError == "请输入账号") { passwordFocus.requestFocus() }
-                if (register) {
-                    Text("3–24 位小写字母、数字或下划线", Modifier.padding(top = 5.dp),
-                        color = Muted, style = MaterialTheme.typography.bodySmall)
-                }
-                Spacer(Modifier.height(16.dp))
-                Credential("密码", secret, { secret = it; localError = ""; edited = true },
-                    true, !blocked, passwordFocus, localError == "请输入密码", { passwordFocused = it }, send)
-                if (register) {
-                    Text("密码长度为 8–128 位", Modifier.padding(top = 5.dp),
-                        color = Muted, style = MaterialTheme.typography.bodySmall)
-                }
-                InlineProblem(alert)
-                Spacer(Modifier.height(24.dp))
-                Box(Modifier.fillMaxWidth().bringIntoViewRequester(submitView).padding(bottom = 6.dp)) {
-                    Primary(if (blocked) "正在$mode…" else mode, Modifier.fillMaxWidth().testTag("auth-submit"),
-                        enabled = !blocked, action = send)
-                }
-                TextButton(onClick = { secret = ""; switchMode() }, enabled = !blocked,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text(if (register) "已有账号，去登录" else "没有账号，去注册")
-                }
+                EntryButton("返回",Icons.AutoMirrored.Outlined.ArrowBack,action=leave)
             }
         }
     }
@@ -277,20 +346,21 @@ private fun MealTab(index: Int, selected: Boolean, modifier: Modifier, open: () 
     val color = if (selected) Jade else Muted
     Column(
         modifier.heightIn(min = 56.dp).clip(RoundedCornerShape(15.dp))
+            .background(if(selected)Mint else Color.Transparent)
             .selectable(selected, onClick = open, role = Role.Tab)
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
     ) {
         if(icon==null){
             Box(Modifier.size(29.dp).background(Brush.linearGradient(listOf(Color(0xFFFF865B),
-                if(selected)Jade else Color(0xFFE14434))),RoundedCornerShape(11.dp)),contentAlignment=Alignment.Center){
+                if(selected)Jade else Color(0xFFDA6444))),RoundedCornerShape(11.dp)),contentAlignment=Alignment.Center){
                 AiSpark(Modifier.size(22.dp),Color.White)
             }
         }else{
-            Icon(icon, null, Modifier.size(21.dp), tint = color)
+            Icon(icon, null, Modifier.size(22.dp), tint = color)
             Spacer(Modifier.height(6.dp))
         }
-        Text(route.title, color = if(route==Route.Ai)Jade else color, style = MaterialTheme.typography.labelMedium,
+        Text(route.title, color = color, style = MaterialTheme.typography.labelMedium,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
     }
 }
@@ -313,7 +383,7 @@ fun Destinations(selected: Int, select: (Int) -> Unit, content: @Composable () -
                     }
                 }
                 VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+                Box(Modifier.weight(1f).fillMaxHeight().planBackground(), contentAlignment = Alignment.TopCenter) {
                     CompositionLocalProvider(LocalNavigationRail provides true) {
                         Box(Modifier.widthIn(max = 800.dp).fillMaxSize()) { content() }
                     }
@@ -321,7 +391,7 @@ fun Destinations(selected: Int, select: (Int) -> Unit, content: @Composable () -
             }
         } else {
             Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+                Box(Modifier.weight(1f).fillMaxWidth().planBackground()) { content() }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Row(
                     Modifier.fillMaxWidth().testTag("bottom").selectableGroup()

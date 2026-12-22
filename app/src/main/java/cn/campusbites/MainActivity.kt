@@ -50,7 +50,7 @@ class MainActivity : ComponentActivity(){
                         BackHandler(state.gate!=Gate.Welcome){state.back()}
                         key(state.epoch){
                             when(state.gate){
-                                Gate.Welcome->Welcome({state.auth()},{state.auth(true)},state::guest,state.signout)
+                                Gate.Welcome->WelcomeRoute(state)
                                 Gate.Login,Gate.Register->AuthPage(state.gate==Gate.Register,if(state.spokenReturn!=null)"本餐选餐" else state.pending?.route?.title.orEmpty(),
                                     state.busy,state.error,state::cancel,{state.auth(state.gate!=Gate.Register)},state::submit)
                                 Gate.App->CompositionLocalProvider(LocalServerTime provides state.cfg.optLong("server_time"),
@@ -108,7 +108,7 @@ fun AppRoot(b:Bites){
         return
     }
     if(b.onboarding){
-        FirstProfile(b.cfg,b.busy,b.error,b.uncertain?.let{task->{b.write(task)}},b::finishProfile)
+        FirstProfile(b.cfg,b.busy,b.error,b.uncertain?.let{task->{b.write(task)}},b::finishProfile,photos=b.rank.rows())
         return
     }
     LaunchedEffect(b.cfg,b.menu){
@@ -118,10 +118,20 @@ fun AppRoot(b:Bites){
         while(b.busy)kotlinx.coroutines.delay(250)
         if(snapshot===b.cfg && b.gate==Gate.App) b.refresh()
     }
+    if(b.route in setOf(Route.OfferReviews,Route.PlaceReviews,Route.WritePlace,Route.WriteOffer)){
+        Column(Modifier.fillMaxSize().planBackground()){
+            if(b.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+            if(b.error.isNotEmpty() || b.message.isNotEmpty())
+                Text(b.error.ifEmpty{b.message},Modifier.padding(16.dp).semantics{liveRegion=LiveRegionMode.Polite},
+                    color=if(b.error.isEmpty())Ink else MaterialTheme.colorScheme.error)
+            key(b.route,b.target.id){Content(b)}
+        }
+        return
+    }
     Destinations(b.tab,{if(!b.busy)b.go(tabs[it])}){
         Column(Modifier.fillMaxSize()){
             if(b.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-            if(b.route!=Route.Home && b.route!=Route.Ai)Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+            if(b.route !in listOf(Route.Home,Route.Ai,Route.Discover,Route.Detail,Route.Mine,Route.Records))Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
                 if(b.stack.size>1)IconButton(b::back,enabled=!b.busy){
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回",tint=Jade)
                 }else Text(if(b.member)"食间" else "游客",Modifier.padding(start=12.dp),

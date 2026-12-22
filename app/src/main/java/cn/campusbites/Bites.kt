@@ -99,6 +99,10 @@ class Bites:ViewModel(){
         private set
     val places get()=cfg.strings("places")
     fun placesFor(campus:String)=cfg.o("placesByCampus").strings(campus)
+    var editingFilters by mutableStateOf(false)
+    fun editMealFilters(){
+        if(!busy){go(Route.Home);editingFilters=true}
+    }
     fun clearChoice(){chosen=null}
     private var returning=false
     private var entering=false
@@ -193,6 +197,7 @@ class Bites:ViewModel(){
         error=""
     }
     private fun reset(){
+        editingFilters=false
         aiPreview=null
         spokenReturn=null
         savedFavorite=null
@@ -450,6 +455,31 @@ class Bites:ViewModel(){
         val key=session?:return
         work({CloudApi.call(path,body,key)},done=done)
     }
+    // A snippet belongs to one detail view. Loading it must not lock unrelated
+    // actions, clear a stale editor, or fall back to anonymous data on logout.
+    internal suspend fun reviewPreview(kind:String,id:String):J{
+        val token=session
+        val owner=me
+        val stamp=epoch
+        val screen=target
+        val config=cfg
+        fun current()=stamp==epoch && token==session && owner===me && config===cfg &&
+            screen===target && gate==Gate.App
+        if(!current())throw CloudError(0,"superseded")
+        val path=reviewPreviewPath(kind,id)
+        return try{
+            val reply=withContext(Dispatchers.IO){CloudApi.call(path,token=token)}
+            if(!current())throw CloudError(0,"superseded")
+            val page=checkedReviewPreview(reply,kind,id)
+            if(token==null && page.optBoolean("mineVisible"))throw CloudError(0,"invalid_response")
+            observeRatings(page,required=true)
+            page
+        }catch(e:CloudError){
+            if(e.status==401 && token!=null && current())expireSession()
+            throw e
+        }
+    }
+
     internal var reviewNeedsRefresh by mutableStateOf(false)
         private set
     internal fun reviewFailure(failure:CloudError,method:String){
@@ -530,9 +560,10 @@ class Bites:ViewModel(){
             if(uncertain==null)finishProfile(obj("onboardingState" to "skipped"))
             else error="请先核对上次提交"
         }else if(gate!=Gate.App)cancel()
+        else if(route==Route.Home && chosen!=null)clearChoice()
         else if(stack.size>1){
             discardDraft()
-            val fromReviews=route in listOf(Route.OfferReviews,Route.PlaceReviews,Route.RatingQueue)
+            val fromReviews=route in listOf(Route.OfferReviews,Route.PlaceReviews,Route.WritePlace,Route.WriteOffer,Route.RatingQueue)
             positions.remove(route)
             stack=stack.dropLast(1)
             error="";message=""
@@ -585,8 +616,7 @@ class Bites:ViewModel(){
         }
         if(r in listOf(Route.WritePlace,Route.PlaceReviews,Route.WriteOffer,Route.OfferReviews)){
             if(!validId(dest.id)){error="请从门店进入评价";return}
-            val page=dest.copy(route=if(r==Route.WriteOffer || r==Route.OfferReviews)Route.OfferReviews else Route.PlaceReviews)
-            if(target!=page)show(page)
+            if(target!=dest)show(dest)
             return
         }
         if(r==Route.Home){show(dest);refreshOldRank();return}

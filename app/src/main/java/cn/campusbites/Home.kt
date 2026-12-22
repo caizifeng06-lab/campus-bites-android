@@ -5,12 +5,19 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.*
@@ -20,7 +27,8 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 private fun HomeLink(text: String, b: Bites, icon: ImageVector? = null, label: String = "", action: () -> Unit) {
-    TextButton(onClick = action, enabled = !b.busy,colors=ButtonDefaults.textButtonColors(contentColor=Muted),
+    OutlinedButton(onClick = action, enabled = !b.busy,shape=RoundedCornerShape(14.dp),
+        border=BorderStroke(1.dp,DividerA),colors=ButtonDefaults.outlinedButtonColors(containerColor=Color.White,contentColor=Ink),
         modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics {
             if (label.isNotEmpty()) contentDescription = label
         }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
@@ -44,6 +52,9 @@ fun Home(b: Bites) {
     }
     var panel by remember(b.rank) { mutableStateOf(if(b.spokenReturn!=null)HomePanel.Spoken else HomePanel.Results) }
     var manualDraft by remember(b.rank) { mutableStateOf<MealScope?>(null) }
+    LaunchedEffect(b.editingFilters){
+        if(b.editingFilters){panel=HomePanel.Filters;b.editingFilters=false}
+    }
     val scroll = b.scroll()
     // Preserve the reading position when returning from a detail or cancelled sign-in.
     var last by remember { mutableStateOf(b.rank) }
@@ -66,10 +77,13 @@ fun Home(b: Bites) {
             HomePanel.Filters -> FilterEditor(b,close,manualDraft)
             else -> ResetMeal(b,close)
         }
-        return
+        if(panel!=HomePanel.Spoken)return
     }
     val rows = b.rank.rows()
     val chosen = b.chosen
+    // A confirmation is an independent reading surface. Preserve the previous
+    // results position but always show the confirmation heading after editing.
+    val visibleScroll = if(chosen!=null)remember(chosen){ScrollState(0)} else scroll
     val featured = chosen ?: rows.firstOrNull()
     val flags = b.cfg.o("flags")
     BoxWithConstraints(Modifier.fillMaxSize()){
@@ -80,25 +94,31 @@ fun Home(b: Bites) {
         val needsProfile=b.member && profileNeedsChoices(profile)
         // Keep the primary choice visible. Move this secondary link below the meal at large scales.
         val inlineProfile=needsProfile && maxWidth.value / scale >= 360f
-        val height=when{
-            wide || chosen!=null -> (maxHeight*0.27f).coerceIn(135.dp,245.dp)
-            b.priorTrial!=null || b.f.explore || b.f.light || b.f.exclude.isNotEmpty() -> (maxHeight*0.19f).coerceIn(128.dp,180.dp)
-            else -> (maxHeight*0.24f).coerceIn(136.dp,206.dp)
+        val height=when {
+            chosen!=null -> 220.dp
+            wide -> 202.dp
+            maxWidth<350.dp -> 110.dp
+            else -> (maxWidth*.41f).coerceIn(138.dp,188.dp).coerceAtMost((maxHeight-610.dp).coerceAtLeast(120.dp))
         }
-        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 18.dp, vertical = 6.dp),
-            verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                Text(if(chosen!=null){if(largeText)"已选" else "这餐选好了"} else if(largeText)b.f.period else b.f.period+"吃什么",
-                    Modifier.weight(1f).semantics{heading()},style=MaterialTheme.typography.headlineMedium)
-                if(chosen!=null)HomeLink("取消选定",b){b.clearChoice()}
-                else {
-                    if(!largeText)HomeLink(if(b.f.explore)"尝鲜中" else "换口味",b){panel=HomePanel.Explore}
-                    HomeLink(b.f.campus+"校区",b,Icons.Outlined.Place){panel=HomePanel.Filters}
+        Column(Modifier.fillMaxSize().verticalScroll(visibleScroll).padding(horizontal=16.dp),
+            verticalArrangement=Arrangement.spacedBy(6.dp)){
+            if(chosen!=null){
+                PlanBar("本餐已选",b::clearChoice){if(chosen.isDemoDish())DemoBadge()}
+            }else{
+                BrandBar(b){panel=HomePanel.Filters}
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Column(Modifier.weight(1f)){
+                        Text(if(largeText)b.f.period else b.f.period+"吃什么？",
+                            Modifier.semantics{heading()},style=MaterialTheme.typography.headlineLarge)
+                        if(this@BoxWithConstraints.maxWidth>=350.dp && !largeText){
+                            val date=runCatching{java.time.LocalDate.parse(b.f.day)}.getOrNull()
+                            Text((date?.let{"${it.monthValue} 月 ${it.dayOfMonth} 日 · "}?:"")+"按本餐条件为你挑选",
+                                style=MaterialTheme.typography.bodySmall,color=Muted)
+                        }
+                    }
+                    Image(painterResource(R.drawable.plan_noodle),null,Modifier.size(if(largeText)56.dp else 80.dp,56.dp))
                 }
-            }
-            if(chosen==null){
-                if(largeText)HomeLink(if(b.f.explore)"尝鲜中" else "换口味",b){panel=HomePanel.Explore}
-                Conditions(b,largeText,inlineProfile,{panel=HomePanel.Spoken}){panel=HomePanel.Filters}
+                Conditions(b,largeText,inlineProfile,{panel=HomePanel.Spoken},{panel=HomePanel.Explore}){panel=HomePanel.Filters}
                 b.priorTrial?.let{before->
                     HomeLink("撤销本次调整",b,Icons.AutoMirrored.Outlined.Undo){b.change(before)}
                 }
@@ -114,11 +134,10 @@ fun Home(b: Bites) {
                     }
                 }
             }else{
-                // The outer column supplies 8 dp, with another 8 dp before each meal section.
-                Box(Modifier.fillMaxWidth().padding(top=8.dp)) {
+                Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                     Featured(b,featured,chosen!=null,height){panel=HomePanel.Filters}
                 }
-                if(chosen==null) Alternatives(b,rows,featured,stacked=true)
+                if(chosen==null) Alternatives(b,rows,featured)
             }
             if(b.rank.s("ingredientHint").isNotEmpty())Text(b.rank.s("ingredientHint"),
                 color=Muted,style=MaterialTheme.typography.bodySmall)
@@ -159,7 +178,7 @@ private fun profileNeedsChoices(profile:J):Boolean =
     !profile.optBoolean("strictNoSpice")
 
 @Composable
-private fun Conditions(b:Bites,largeText:Boolean,inlineProfile:Boolean,spoken:()->Unit,edit:()->Unit){
+private fun Conditions(b:Bites,largeText:Boolean,inlineProfile:Boolean,spoken:()->Unit,explore:()->Unit,edit:()->Unit){
     val f=b.f
     val effective=b.rank.o("effective")
     val origin=when(effective.s("budgetSource")){
@@ -189,23 +208,56 @@ private fun Conditions(b:Bites,largeText:Boolean,inlineProfile:Boolean,spoken:()
         if(profile.strings("avoids").isNotEmpty())add("长期避"+profile.strings("avoids").joinToString("、"))
         if(f.exclude.isNotEmpty())add("本餐避"+f.exclude.joinToString("、"))
     }
-    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(12.dp))
-        .padding(start=12.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically){
-        Column(Modifier.weight(1f).padding(vertical=7.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-            Text("本餐条件",style=MaterialTheme.typography.labelSmall,color=Muted)
-            val budget=effective.amountText()+" 元"
-            Text(if(largeText)budget else "$budget · $origin",style=MaterialTheme.typography.titleSmall)
-            if(largeText)Text(origin,style=MaterialTheme.typography.labelSmall,color=Muted)
-        }
-        if(!largeText && !inlineProfile) HomeLink("一句话选餐",b,action=spoken)
-        if(inlineProfile)HomeLink("补充口味",b){b.go(Route.Profile)}
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clip(RoundedCornerShape(15.dp))
+        .background(Color.White).border(1.dp,DividerA,RoundedCornerShape(15.dp))
+        .clickable(enabled=!b.busy,role=Role.Button,onClick=spoken)
+        .semantics{contentDescription="一句话选餐"}.padding(horizontal=13.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        AiSpark(Modifier.size(17.dp))
+        Text("说说你想吃什么…",Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium,color=Muted)
+        Icon(Icons.AutoMirrored.Outlined.ArrowForward,null,Modifier.size(17.dp),tint=Muted)
+    }
+    if(largeText){
+        Text(effective.amountText()+" 元",style=MaterialTheme.typography.titleSmall)
+        Text(origin,style=MaterialTheme.typography.labelSmall,color=Muted)
         HomeLink("调整条件",b,Icons.Outlined.Tune,action=edit)
     }
-    if(largeText || inlineProfile)HomeLink("一句话选餐",b,action=spoken)
+    BoxWithConstraints(Modifier.fillMaxWidth()){
+        val roomy=maxWidth>=350.dp && LocalDensity.current.fontScale<=1.08f
+        FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+            if(!largeText)ConditionChip("¥"+effective.amountText()+" 以内",Icons.Outlined.AccountBalanceWallet,
+                "本餐条件 · "+origin,true,!b.busy,roomy,edit)
+            if("清淡" in b.cfg.strings("tags") || f.light)
+                ConditionChip("清淡点",Icons.Outlined.Eco,"清淡点",f.light,!b.busy,roomy){
+                    b.change(f.copy(light=!f.light,previous="",action="rank",seen=emptySet()))
+                }
+            if(!largeText)ConditionChip("筛选",Icons.Outlined.Tune,"调整条件",text.isNotEmpty(),!b.busy,roomy,edit)
+            ConditionChip("尝鲜",Icons.Outlined.Shuffle,"换口味",f.explore,!b.busy,roomy,explore)
+        }
+    }
+    if(inlineProfile)HomeLink("补充口味",b){b.go(Route.Profile)}
     if(text.isNotEmpty())Text(text.joinToString(" · "),color=Muted,style=MaterialTheme.typography.bodySmall)
     if(f.skipped.isNotEmpty())Row(verticalAlignment=Alignment.CenterVertically){
         Text("已跳过 "+f.skipped.size+" 道",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
         HomeLink("撤销跳过",b,Icons.AutoMirrored.Outlined.Undo){b.undoSkip()}
+    }
+}
+
+@Composable
+private fun ConditionChip(text:String,icon:ImageVector,description:String,selected:Boolean,enabled:Boolean,
+                          roomy:Boolean,action:()->Unit){
+    val shape=RoundedCornerShape(22.dp)
+    Box(Modifier.sizeIn(minHeight=48.dp,minWidth=48.dp).clip(shape)
+        .selectable(selected,enabled=enabled,role=Role.Button,onClick=action)
+        .semantics{contentDescription=description},contentAlignment=Alignment.Center){
+        Row(Modifier.background(if(selected)Mint else Color.White,shape)
+            .border(1.dp,if(selected) Color(0xFFE9CBB9) else DividerA,shape)
+            .padding(horizontal=if(roomy)10.dp else 7.dp,vertical=7.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+            val tint=if(selected)Spice else Ink
+            if(roomy)Icon(icon,null,Modifier.size(16.dp),tint=tint)
+            Text(text,style=MaterialTheme.typography.labelMedium,color=tint,fontWeight=FontWeight.SemiBold)
+        }
     }
 }
 
@@ -232,81 +284,144 @@ private fun brief(b:Bites,item:J):String{
 
 @Composable
 private fun DishImage(item:J,modifier:Modifier,height:Dp,enabled:Boolean=true){
-    val photo=if(enabled)item.optJSONObject("media") else null
-    if(CloudApi.photoRef(photo,now=photoTime(photo))!=null)CloudPhoto(photo,modifier.height(height))
-    // Category text may wrap at larger font scales. The thumbnail height is a minimum only here.
-    else Box(modifier.heightIn(min=height).background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(12.dp)),
+    val photo=if(enabled)item.authorizedPhoto(photoTime(item.optJSONObject("media"))) else null
+    if(photo!=null)CloudPhoto(photo,modifier.height(height))
+    else Box(modifier.heightIn(min=height).background(Color(0xFFF7EFE3),RoundedCornerShape(12.dp)),
         contentAlignment=Alignment.Center){
         Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)){
-            Icon(Icons.Outlined.Restaurant,null,tint=Muted)
-            Text(item.s("category").ifBlank{"菜品"}+" · 类别示意",style=MaterialTheme.typography.labelSmall,color=Muted)
+            Icon(Icons.Outlined.HideImage,null,tint=Muted)
+            Text(if(item.s("category").isBlank())"暂无菜图" else item.s("category")+" · 暂无菜图",style=MaterialTheme.typography.labelSmall,color=Muted)
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ItemActions(b:Bites,item:J,close:()->Unit){
+    val name=item.s("name")
+    ModalBottomSheet(onDismissRequest=close) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=16.dp),
+            verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(name,style=MaterialTheme.typography.headlineSmall)
+            Secondary("卖完了，换一道",Modifier.fillMaxWidth(),!b.busy){close();b.skip(item)}
+            Secondary("避雷",Modifier.fillMaxWidth(),!b.busy){close();b.go(Route.Block,item)}
+            if(b.f.explore) {
+                Secondary("暂不感兴趣",Modifier.fillMaxWidth(),!b.busy){
+                    close();b.change(b.f.copy(skipped=(b.f.skipped+item.id()).distinct(),previous="",action="rank"))
+                }
+                Secondary("吃过了",Modifier.fillMaxWidth(),!b.busy){close();b.go(Route.Eat,item)}
+                Secondary("回到熟悉模式",Modifier.fillMaxWidth(),!b.busy){close();b.change(b.f.exploring(false))}
+            }
+            Secondary("取消",Modifier.fillMaxWidth(),action=close)
+            Spacer(Modifier.height(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun SelectedMeal(b:Bites,item:J,height:Dp,photo:Boolean,adjust:()->Unit){
+    val canSave=!b.busy && b.uncertain==null
+    PlanCard{
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            Icon(Icons.Outlined.CheckCircle,null,tint=Jade)
+            Text("这餐选好了",style=MaterialTheme.typography.titleMedium,color=Spice)
+        }
+        Spacer(Modifier.height(10.dp))
+        DishImage(item,Modifier.fillMaxWidth(),height,photo)
+        Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+            Text(item.s("name"),Modifier.weight(1f).semantics{heading()},style=MaterialTheme.typography.headlineSmall)
+            Text(item.mealPrice(),style=MaterialTheme.typography.headlineSmall,color=Jade)
+        }
+        Row(Modifier.fillMaxWidth().background(Mint,RoundedCornerShape(14.dp)).padding(12.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Icon(Icons.Outlined.Place,null,tint=Jade)
+            Column{
+                Text(item.s("place").placeText(),style=MaterialTheme.typography.titleSmall,color=Spice)
+                Text(listOf(item.s("floor"),item.s("stall"),item.s("spec")).filter{it.isNotBlank()}.joinToString(" · "),
+                    style=MaterialTheme.typography.bodySmall,color=Muted)
+            }
+        }
+        Text("已选好，未下单。尚未记餐，吃过后再确认。",Modifier.padding(vertical=10.dp),color=Muted,style=MaterialTheme.typography.bodySmall)
+        Secondary("取消选定",Modifier.fillMaxWidth(),!b.busy){b.clearChoice()}
+    }
+    PlanCard(padding=8.dp){
+        AccountLine("吃过了，记一餐",Icons.Outlined.EditNote,"确认后才加入就餐记录",enabled=canSave){b.recordNow(item)}
+        HorizontalDivider()
+        AccountLine("一起吃",Icons.Outlined.Group,"找共同食堂，各自选菜",enabled=!b.busy){b.go(Route.Room)}
+    }
+    ChoiceGroup{
+        HomeLink("记餐并反馈",b){b.go(Route.Eat,item)}
+        HomeLink("调整条件",b,Icons.Outlined.Tune,action=adjust)
+        HomeLink("卖完了，换一道",b){b.skip(item)}
+        HomeLink("详情",b){b.go(Route.Detail,item)}
+        HomeLink(if(item.id() in b.me.strings("favorites"))"已收藏" else "收藏",b){b.go(Route.Favorite,item)}
+        HomeLink("避雷",b){b.go(Route.Block,item)}
+    }
+    RatingEntry(b,item.optJSONObject("ratingSummary"),item.id(),compact=true)
+    RatingEntry(b,item.optJSONObject("placeRatingSummary"),item.s("placeId"),place=true,compact=true)
+    Text(listOf(item.s("period"),stampTime(item.optLong("verifiedAt"),b.cfg)+" 核实").filter{it.isNotBlank()}.joinToString(" · "),
+        color=Muted,style=MaterialTheme.typography.bodySmall)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Featured(b:Bites,item:J,chosen:Boolean,height:Dp,adjust:()->Unit){
     val flags=b.cfg.o("flags")
     val photo=flags.optBoolean("showImages") && b.cfg.s("imageMode")!="none" &&
-        CloudApi.photoRef(item.optJSONObject("media"),now=photoTime(item.optJSONObject("media")))!=null
-    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        DishImage(item,Modifier.fillMaxWidth(),if(photo)height else 78.dp,photo)
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-            Text(item.s("name"),Modifier.weight(1f).semantics{heading()},
-                style=MaterialTheme.typography.headlineSmall)
-            Text(item.mealPrice(),style=MaterialTheme.typography.headlineSmall,color=Jade)
-        }
-        Text(item.location(),style=MaterialTheme.typography.bodyMedium)
-        if(chosen){
-        OfferRatings(item)
-        val time=stampTime(item.optLong("verifiedAt"),b.cfg)
-        Text(listOf(item.s("spec"),item.s("period"),time+" 核实").filter{it.isNotBlank()}.joinToString(" · "),
-            color=Muted,style=MaterialTheme.typography.bodySmall)
-        }
-        val replacement=item.strings("reasons").firstOrNull{it in replacementLabels}
-        if(chosen){
-            Text("本餐已选",style=MaterialTheme.typography.titleMedium)
-            Text("尚未记餐，吃过后再确认。",color=Muted,style=MaterialTheme.typography.bodySmall)
-            Primary("吃过了，记一餐",Modifier.fillMaxWidth(),!b.busy && b.uncertain==null){b.recordNow(item)}
-            ChoiceGroup{
-                HomeLink("一起吃",b){b.go(Route.Room)}
-                HomeLink("记餐并反馈",b){b.go(Route.Eat,item)}
-                HomeLink("卖完了，换一道",b){b.skip(item)}
-                HomeLink("调整条件",b,Icons.Outlined.Tune,action=adjust)
+        item.authorizedPhoto(photoTime(item.optJSONObject("media")))!=null
+    if(chosen){SelectedMeal(b,item,height,photo,adjust);return}
+    val favorite=item.id() in b.me.strings("favorites")
+    var more by remember(item){mutableStateOf(false)}
+    val name=item.s("name")
+    if(more)ItemActions(b,item){more=false}
+    val large=LocalDensity.current.fontScale>=1.4f
+    PlanCard(Modifier.testTag("featured"),padding=0.dp){
+        Box{
+            DishImage(item,Modifier.fillMaxWidth(),height,photo)
+            Row(Modifier.padding(12.dp).background(Color(0xFFFFE0A1),RoundedCornerShape(10.dp))
+                .padding(horizontal=9.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                AiSpark(Modifier.size(15.dp),Color(0xFF70401C))
+                Text("本餐推荐",style=MaterialTheme.typography.labelMedium,color=Color(0xFF643714))
             }
-        }else{
-            if(replacement!=null)
-                Text(replacement,color=Jade,style=MaterialTheme.typography.titleSmall)
-            if(flags.optBoolean("showReasons"))ReasonLink(b,item,adjust)
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                val enlarged=androidx.compose.ui.platform.LocalDensity.current.fontScale>=1.5f
-                val primaryWeight=if(enlarged) 4f/3f else 1.6f
-                MealAction("就吃这个",Modifier.weight(primaryWeight),!b.busy,true,enlarged){b.choose(item)}
-                MealAction("换一道",Modifier.weight(1f),!b.busy,false,enlarged){b.batch(onlyFirst=true)}
+            Column(Modifier.align(Alignment.TopEnd).padding(6.dp)){
+                RoundAction(if(favorite)Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                    name+if(favorite)" · 已收藏" else " · 收藏",!b.busy){b.go(Route.Favorite,item)}
+                RoundAction(Icons.Outlined.MoreHoriz,"更多操作",!b.busy){more=true}
             }
         }
-        val favorite=item.id() in b.me.strings("favorites")
-        val label=if(favorite)"已收藏" else "收藏"
-        val name=item.s("name")
-        ChoiceGroup{
-            HomeLink("详情",b,label="$name · 详情"){b.go(Route.Detail,item)}
-            HomeLink(label,b,if(favorite)Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
-                "$name · $label"){b.go(Route.Favorite,item)}
-            HomeLink("避雷",b,label="$name · 避雷"){b.go(Route.Block,item)}
-            if(!chosen)HomeLink("卖完了，换一道",b){b.skip(item)}
-            if(!chosen && b.f.explore) {
-                HomeLink("暂不感兴趣",b){
-                    b.change(b.f.copy(skipped=(b.f.skipped+item.id()).distinct(),previous="",action="rank"))
+        Column(Modifier.padding(start=14.dp,end=14.dp,bottom=12.dp)){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Text(name,Modifier.weight(1f,fill=false).semantics{heading()},style=MaterialTheme.typography.headlineSmall)
+                Box(Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).clickable(role=Role.Button,enabled=!b.busy){b.go(Route.Detail,item)}
+                    .semantics{contentDescription="$name · 详情"},contentAlignment=Alignment.Center){
+                    Text("详情",Modifier.background(Oat,RoundedCornerShape(9.dp)).padding(horizontal=10.dp,vertical=5.dp),
+                        style=MaterialTheme.typography.labelMedium)
                 }
-                HomeLink("吃过了",b){b.go(Route.Eat,item)}
-                HomeLink("回到熟悉模式",b){b.change(b.f.exploring(false))}
+                }
+                Text(item.mealPrice(),style=MaterialTheme.typography.headlineSmall,color=Jade)
+            }
+            if(large){
+                Text(item.location(),style=MaterialTheme.typography.bodySmall,color=Muted)
+                RatingEntry(b,item.optJSONObject("ratingSummary"),item.id(),compact=true)
+            }else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                Text(item.location(),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,color=Muted)
+                RatingEntry(b,item.optJSONObject("ratingSummary"),item.id(),compact=true,modifier=Modifier.widthIn(max=147.dp))
+            }
+            item.strings("reasons").firstOrNull{it in replacementLabels}?.let{Text(it,color=Jade,style=MaterialTheme.typography.titleSmall)}
+            if(flags.optBoolean("showReasons"))ReasonLink(b,item,adjust)
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                MealAction("就吃这个",Modifier.weight(if(large)4f/3f else 2f),!b.busy,true,large){b.choose(item)}
+                MealAction("换一道",Modifier.weight(1f),!b.busy,false,large){b.batch(onlyFirst=true)}
             }
         }
     }
 }
 
 @Composable
-private fun ReasonLink(b:Bites,item:J,adjust:()->Unit){
+internal fun ReasonLink(b:Bites,item:J,adjust:()->Unit){
     var visible by remember(item){mutableStateOf(false)}
     Row(Modifier.fillMaxWidth().heightIn(min=48.dp).background(Mint,RoundedCornerShape(11.dp))
         .clickable(enabled=!b.busy){visible=true}.semantics{
@@ -314,15 +429,17 @@ private fun ReasonLink(b:Bites,item:J,adjust:()->Unit){
         }.padding(horizontal=12.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
         val reason=brief(b,item)
         val display=if(b.f.action=="replace")reason.substringAfter(" · ") else reason
-        Text(display,Modifier.weight(1f),color=Ink,style=MaterialTheme.typography.bodyMedium.copy(lineBreak=LineBreak.Heading))
+        AiSpark(Modifier.size(17.dp))
         Spacer(Modifier.width(6.dp))
-        Text("为什么",color=Jade,style=MaterialTheme.typography.labelLarge)
+        Text(display,Modifier.weight(1f),color=Spice,style=MaterialTheme.typography.titleSmall.copy(lineBreak=LineBreak.Heading))
+        Spacer(Modifier.width(6.dp))
+        Icon(Icons.Outlined.ChevronRight,null,Modifier.size(16.dp),tint=Spice)
     }
     if(visible) ReasonDialog(b,item,{visible=false},adjust)
 }
 
 @Composable
-private fun ReasonDialog(b:Bites,item:J,close:()->Unit,adjust:()->Unit){
+internal fun ReasonDialog(b:Bites,item:J,close:()->Unit,adjust:()->Unit){
     val effective=b.rank.o("effective")
     val source=when(effective.s("budgetSource")){
         "meal"->"本餐上限"
@@ -392,31 +509,52 @@ private fun ReasonDialog(b:Bites,item:J,close:()->Unit,adjust:()->Unit){
 }
 
 @Composable
-private fun Alternatives(b:Bites,rows:List<J>,featured:J,stacked:Boolean=false){
+private fun Alternatives(b:Bites,rows:List<J>,featured:J){
     if("备选" !in b.cfg.strings("homeSections"))return
     val others=rows.filterNot{it.id()==featured.id()}.take(2)
     if(others.isEmpty())return
-    Row(Modifier.fillMaxWidth().padding(top=if(stacked)8.dp else 0.dp),verticalAlignment=Alignment.CenterVertically){
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
         Text("其他选择",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-        HomeLink("换一批",b,Icons.Outlined.Refresh){b.batch()}
+        HomeLink("换一批",b,Icons.Outlined.Shuffle){b.batch()}
     }
-    others.forEachIndexed{index,item->
+    others.forEach{item->
         val name=item.s("name")
-        if(index>0) HorizontalDivider()
-        Row(Modifier.fillMaxWidth().clickable{b.go(Route.Detail,item)},
-            horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
-            DishImage(item,Modifier.width(94.dp),76.dp)
-            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                Text(name,style=MaterialTheme.typography.titleMedium)
-                Text(item.location(),style=MaterialTheme.typography.bodySmall,color=Muted)
-                Text(brief(b,item),style=MaterialTheme.typography.bodySmall.copy(lineBreak=LineBreak.Heading),color=Muted)
+        val large=LocalDensity.current.fontScale>=1.35f
+        val show=b.cfg.o("flags").optBoolean("showImages") && b.cfg.s("imageMode")!="none"
+        PlanCard(padding=8.dp){
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
+                DishImage(item,Modifier.width(if(large)68.dp else 92.dp).clickable(role=Role.Button,
+                    onClickLabel="$name · 详情",enabled=!b.busy){b.go(Route.Detail,item)},92.dp,show)
+                Column(Modifier.weight(1f)){
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                        Column(Modifier.weight(1f).heightIn(min=48.dp).clickable(enabled=!b.busy,role=Role.Button,
+                            onClickLabel="$name · 详情"){b.go(Route.Detail,item)},
+                            verticalArrangement=Arrangement.spacedBy(6.dp,Alignment.CenterVertically)){
+                            Text(name,style=MaterialTheme.typography.titleSmall)
+                            val window=listOf(item.s("stall"),item.s("spec")).filter{it.isNotBlank()}.joinToString(" · ")
+                            Text(if(window.isNotBlank() && featured.s("place")==item.s("place") &&
+                                featured.s("floor")==item.s("floor"))window else item.location(),
+                                style=MaterialTheme.typography.labelSmall,color=Muted)
+                        }
+                        Text(item.mealPrice(),style=MaterialTheme.typography.titleSmall,color=Jade)
+                    }
+                    if(!large)AlternativeActions(b,item,featured)
+                }
             }
-            Text(item.mealPrice(),style=MaterialTheme.typography.titleSmall)
+            if(large)AlternativeActions(b,item,featured)
         }
-        ChoiceGroup {
-            HomeLink("详情",b,label="$name · 详情"){b.go(Route.Detail,item)}
-            HomeLink("比较",b,label="与 $name 比较"){b.compare(featured,item)}
-            HomeLink("选这道",b,label="选 $name"){b.choose(item)}
+    }
+}
+
+@Composable
+private fun AlternativeActions(b:Bites,item:J,featured:J){
+    FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+        RatingEntry(b,item.optJSONObject("ratingSummary"),item.id(),compact=true)
+        HomeLink("比较",b,label="与 "+item.s("name")+" 比较"){b.compare(featured,item)}
+        Button({b.choose(item)},Modifier.heightIn(min=48.dp).semantics{contentDescription="选 "+item.s("name")},
+            enabled=!b.busy,shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=8.dp)){
+            Text("选这道",style=MaterialTheme.typography.titleSmall)
         }
     }
 }

@@ -7,8 +7,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun OrderBook(b:Bites, report:J) {
-    var editing by remember(report){mutableStateOf<J?>(null)}
+internal fun OrderBook(b:Bites, report:J, manual:Boolean=false) {
+    var editing by remember(report){mutableStateOf<J?>(if(manual)J() else null)}
     var expanded by remember{mutableStateOf(false)}
     val entry=editing
     if(entry==null){

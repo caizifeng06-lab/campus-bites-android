@@ -7,11 +7,26 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Restaurant
+import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.heading
@@ -49,25 +64,14 @@ internal fun RatingLabel(summary:J?){
 
 @Composable
 internal fun PlaceReviewLink(b:Bites,place:String,meal:String=""){
-    if(validId(place))TextButton({
+    if(validId(place))OutlinedButton({
         b.open(Target(Route.PlaceReviews,obj("meal" to meal),place))
     },Modifier.heightIn(min=48.dp),enabled=!b.busy){Text("评店铺")}
 }
 
 @Composable
-internal fun OfferRatings(item:J,includeStore:Boolean=true){
-    val dish=item.optJSONObject("ratingSummary")
-    val store=item.optJSONObject("placeRatingSummary").takeIf{includeStore}
-    if(dish==null && store==null)return
-    FlowRow(horizontalArrangement=Arrangement.spacedBy(12.dp)){
-        if(dish!=null)Text("菜品 "+dish.ratingLabel(),style=MaterialTheme.typography.bodySmall,color=Muted)
-        if(store!=null)Text("店铺 "+store.ratingLabel(),style=MaterialTheme.typography.bodySmall,color=Muted)
-    }
-}
-
-@Composable
 internal fun OfferReviewLink(b:Bites,offer:String,meal:String=""){
-    if(validId(offer))TextButton({
+    if(validId(offer))OutlinedButton({
         b.open(Target(Route.OfferReviews,obj("meal" to meal),offer))
     },enabled=!b.busy){Text("评这道菜")}
 }
@@ -82,37 +86,47 @@ internal fun ReceiptReviewLinks(b:Bites,row:J){
 }
 
 @Composable
+private fun ReviewCard(modifier:Modifier=Modifier,content:@Composable ColumnScope.()->Unit){
+    PlanCard(modifier){
+        Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
+    }
+}
+
+@Composable
+private fun TagPills(tags:List<String>){
+    if(tags.isEmpty())return
+    FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+        tags.forEach{label->
+            Text(label,Modifier.background(Mint,RoundedCornerShape(9.dp)).padding(9.dp,4.dp),
+                color=Color(0xFF993018),style=MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
 private fun Summary(summary:J){
-    Column(Modifier.fillMaxWidth().background(Mint,RoundedCornerShape(16.dp)).padding(14.dp),
-        verticalArrangement=Arrangement.spacedBy(6.dp)){
-        Text(summary.ratingLabel(),style=MaterialTheme.typography.titleMedium)
-        if(summary.i("count")<5 || summary.s("sample")!="充足")return@Column
-        val distribution=summary.optJSONArray("distribution")
-        if(distribution!=null && distribution.length()==5){
-            val numbers=List(5){distribution.optInt(it,-1)}
-            if(numbers.all{it>=0} && numbers.sum()==summary.i("count")){
-                for(idx in 4 downTo 0){
-                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                        Text("${idx+1} 星 · ${numbers[idx]} 人",style=MaterialTheme.typography.bodySmall)
-                        Box(Modifier.weight(1f).height(5.dp).background(MaterialTheme.colorScheme.outlineVariant,RoundedCornerShape(4.dp))){
-                            Box(Modifier.fillMaxWidth(numbers[idx].toFloat()/summary.i("count")).fillMaxHeight()
-                                .background(Jade,RoundedCornerShape(4.dp)))
-                        }
-                    }
-                }
-            }
+    RatingOverview(summary)
+    if(summary.publishedAverage()==null || summary.s("sample")!="充足")return
+    summary.rows("tags").groupBy{it.s("kind")}.forEach{(kind,rows)->
+        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(kind,Modifier.align(Alignment.CenterVertically),style=MaterialTheme.typography.labelSmall,color=Muted)
+            TagPills(rows.map{it.s("name")+" · "+it.i("count")+"/"+it.i("total")})
         }
-        val trend=summary.o("trend")
-        if(trend.i("recentCount")>=5 && trend.i("previousCount")>=5)
-            Text("近 ${trend.i("days")} 天 ${score(trend.getDouble("recent"))} 分 · 上期 ${score(trend.getDouble("previous"))} 分",
-                style=MaterialTheme.typography.bodySmall)
-        else Text("两期样本不足，暂不展示趋势",style=MaterialTheme.typography.bodySmall,color=Muted)
-        summary.rows("tags").groupBy{it.s("kind")}.forEach{(label,rows)->
-            FlowRow(horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                Text(label,style=MaterialTheme.typography.bodySmall,color=Muted)
-                rows.forEach{Text(it.s("name")+" · "+it.i("count")+"/"+it.i("total"),style=MaterialTheme.typography.bodySmall)}
-            }
-        }
+    }
+    val trend=summary.o("trend")
+    if(trend.i("recentCount")>=5 && trend.i("previousCount")>=5 && trend.has("recent") && trend.has("previous"))
+        Text("近 ${trend.i("days")} 天 ${score(trend.getDouble("recent"))} 分 · 上期 ${score(trend.getDouble("previous"))} 分",
+            style=MaterialTheme.typography.bodySmall)
+    else Text("两期样本不足，暂不展示趋势",style=MaterialTheme.typography.bodySmall,color=Muted)
+}
+
+@Composable
+private fun PrivacyNote(){
+    Row(Modifier.fillMaxWidth().background(Mint,RoundedCornerShape(14.dp)).padding(12.dp),
+        horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        Icon(Icons.Outlined.Shield,null,Modifier.size(20.dp),tint=Jade)
+        Text("匿名公开星级及你选择的内容。个人笔记、口味档案不会公开。",
+            style=MaterialTheme.typography.bodySmall,color=Ink)
     }
 }
 
@@ -120,20 +134,21 @@ private fun request(revision:Int,id:String)=obj("baseRevision" to revision,"requ
 
 @Composable
 internal fun RatingEditor(b:Bites,mine:J,tags:List<String>,meal:String,cancel:()->Unit,submit:(J)->Unit){
-    val existing=mine.i("stars") in 1..5
-    var stars by remember{mutableIntStateOf(mine.i("stars"))}
-    var selected by remember{mutableStateOf(mine.strings("tags").toSet())}
-    var comment by remember{mutableStateOf(mine.s("comment"))}
+    val existing=mine.i("stars") in 1..5 && mine.s("status")!="withdrawn"
+    var stars by remember{mutableIntStateOf(if(existing)mine.i("stars") else 0)}
+    var selected by remember{mutableStateOf(if(existing)mine.strings("tags").toSet() else emptySet())}
+    var comment by remember{mutableStateOf(if(existing)mine.s("comment") else "")}
     var link by remember{mutableStateOf(false)}
     var confirm by remember{mutableStateOf(false)}
     val key=remember(stars,selected,comment,link){UUID.randomUUID().toString()}
     val focus=LocalFocusManager.current
     val editable=!b.busy && !confirm && !b.reviewNeedsRefresh
     BackHandler{if(!b.busy){if(confirm)confirm=false else cancel()}}
-    Text("匿名公开星级及你选择的内容。个人笔记、口味档案不会公开。",style=MaterialTheme.typography.bodySmall,color=Muted)
     if(confirm){
+        PrivacyNote()
         Column(Modifier.fillMaxWidth().background(Mint,RoundedCornerShape(14.dp)).padding(14.dp),
             verticalArrangement=Arrangement.spacedBy(6.dp)){
+            StarRow(stars.toDouble())
             Text((listOf("$stars 星")+selected).joinToString(" · "),style=MaterialTheme.typography.titleMedium)
             if(comment.isNotBlank())Text(comment.trim(),color=Ink,style=MaterialTheme.typography.bodyMedium)
             if(link)Text("自报吃过",style=MaterialTheme.typography.bodySmall,color=Muted)
@@ -144,29 +159,33 @@ internal fun RatingEditor(b:Bites,mine:J,tags:List<String>,meal:String,cancel:()
             if(link)data.put("mealId",meal)
             submit(data)
         }
-        TextButton({confirm=false},enabled=!b.busy){Text("取消")}
+        OutlinedButton({confirm=false},enabled=!b.busy){Text("取消")}
         return
     }
-    FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-        for(n in 1..5)FilterChip(selected=stars==n,onClick={stars=n},enabled=editable,label={Text("$n 星")})
-    }
+    StarInput(stars,editable){stars=it}
     if(tags.isNotEmpty()){
         Text("标签选填，最多 3 个",style=MaterialTheme.typography.bodySmall,color=Muted)
         FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
             tags.forEach{tag->
                 FilterChip(selected=tag in selected,enabled=editable && (tag in selected || selected.size<3),
+                    shape=RoundedCornerShape(14.dp),
+                    colors=FilterChipDefaults.filterChipColors(selectedContainerColor=Mint,selectedLabelColor=Jade),
                     onClick={selected=if(tag in selected)selected-tag else selected+tag},label={Text(tag)})
             }
         }
     }
     OutlinedTextField(comment,{comment=it.take(120)},Modifier.fillMaxWidth(),enabled=editable,
-        label={Text("短评（选填）")},supportingText={Text("请勿填写姓名或联系方式 · ${comment.length}/120")},maxLines=4)
+        shape=RoundedCornerShape(12.dp),label={Text("短评（选填）")},placeholder={Text("哪一点值得分享？")},
+        supportingText={Text("请勿填写姓名或联系方式 · ${comment.length}/120")},minLines=3,maxLines=4)
     if(validId(meal))FilterChip(selected=link,enabled=editable,onClick={link=!link},label={Text("关联这餐，仅标注自报吃过")})
-    Primary(if(existing)"保存修改" else "发布评价",enabled=editable && stars in 1..5){
-        focus.clearFocus()
-        confirm=true
+    PrivacyNote()
+    Button(onClick={focus.clearFocus();confirm=true},enabled=editable && stars in 1..5,
+        modifier=Modifier.fillMaxWidth().heightIn(min=50.dp),shape=RoundedCornerShape(14.dp)){
+        Icon(Icons.Outlined.Visibility,null,Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(if(existing)"预览修改" else "预览评价")
     }
-    TextButton(cancel,enabled=!b.busy){Text("取消")}
+    Secondary("取消",Modifier.fillMaxWidth(),enabled=!b.busy,action=cancel)
 }
 
 private val states=mapOf("visible" to "已公开","hidden" to "已隐藏","appealed" to "申诉中","pending" to "待审核","withdrawn" to "已撤回")
@@ -190,16 +209,15 @@ private fun ExplainAction(b:Bites,row:J,label:String,confirm:String,cancel:()->U
     OutlinedTextField(reason,{reason=it.take(120)},Modifier.fillMaxWidth(),enabled=!b.busy,maxLines=3,label={Text(label)})
     Row(verticalAlignment=Alignment.CenterVertically){
         Primary(confirm,enabled=reason.isNotBlank()&&!b.busy){submit(request(row.i("revision"),key).put("reason",reason.trim()))}
-        TextButton(cancel,enabled=!b.busy){Text("取消")}
+        OutlinedButton(cancel,enabled=!b.busy){Text("取消")}
     }
 }
 
 @Composable
-private fun ReportReview(b:Bites,row:J,done:()->Unit){
+private fun ReportReview(b:Bites,row:J,cancel:()->Unit,done:()->Unit){
     var report by remember(row.id(),row.i("revision")){mutableStateOf<String?>(null)}
     val key=remember(report){UUID.randomUUID().toString()}
-    if(report==null)TextButton({report=""},enabled=!b.busy){Text("举报")}
-    else {
+    Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text("仅举报不当内容，低分本身不违规。",style=MaterialTheme.typography.bodySmall)
         FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
             for(reason in listOf("隐私","辱骂"))FilterChip(selected=report==reason,enabled=!b.busy,
@@ -212,7 +230,7 @@ private fun ReportReview(b:Bites,row:J,done:()->Unit){
                     done()
                 }
             }
-            TextButton({report=null},enabled=!b.busy){Text("取消")}
+            OutlinedButton(cancel,enabled=!b.busy){Text("取消")}
         }
     }
 }
@@ -237,26 +255,14 @@ internal fun reviewPage(data:J,id:String,kind:String,previous:J?=null):J{
 }
 
 @Composable
-private fun MyReview(b:Bites,page:J,path:String,editor:Boolean,toggle:(Boolean)->Unit,refresh:()->Unit){
+private fun MyReview(b:Bites,page:J,path:String,refresh:()->Unit){
     val mine=page.o("mine")
     var action by remember(mine.s("status"),mine.i("revision")){mutableStateOf("")}
     val key=remember(action){UUID.randomUUID().toString()}
     val status=mine.s("status")
-    fun success(){action="";toggle(false);refresh()}
-    if(editor){
-        RatingEditor(b,mine,page.strings("tags"),b.target.item?.s("meal").orEmpty(),{toggle(false)}){payload->
-            b.reviews(path,payload,"PUT"){success()}
-        }
-        return
-    }
-    if(status.isNotBlank())Text("我的评价 · "+(states[status]?:"请刷新"),style=MaterialTheme.typography.titleSmall,color=Jade)
-    if(status.isBlank() || status=="withdrawn"){
-        Primary("写评价",enabled=!b.busy && !b.reviewNeedsRefresh){
-            if(!b.member)b.open(b.target.copy(route=if(b.route==Route.OfferReviews) Route.WriteOffer else Route.WritePlace))
-            else toggle(true)
-        }
-        return
-    }
+    fun success(){action="";refresh()}
+    Text("我的评价 · "+(states[status]?:"请刷新"),style=MaterialTheme.typography.titleSmall,color=Jade)
+    if(status.isBlank() || status=="withdrawn")return
     ReviewText(mine)
     if(mine.s("reason").isNotBlank())Text(mine.s("reason"),style=MaterialTheme.typography.bodySmall,color=Muted)
     when(action){
@@ -269,13 +275,12 @@ private fun MyReview(b:Bites,page:J,path:String,editor:Boolean,toggle:(Boolean)-
                 Primary("确认撤回",enabled=!b.busy && !b.reviewNeedsRefresh){
                     b.reviews(path,request(mine.i("revision"),key),"DELETE"){success()}
                 }
-                TextButton({action=""},enabled=!b.busy){Text("取消")}
+                OutlinedButton({action=""},enabled=!b.busy){Text("取消")}
             }
         }
         else->FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            if(mine.optBoolean("canEdit"))Secondary("修改评价",enabled=!b.busy && !b.reviewNeedsRefresh){toggle(true)}
             if(mine.optBoolean("canAppeal"))Secondary("提交申诉",enabled=!b.busy){action="appeal"}
-            TextButton({action="withdraw"},enabled=!b.busy && !b.reviewNeedsRefresh){Text("撤回评价")}
+            OutlinedButton({action="withdraw"},enabled=!b.busy && !b.reviewNeedsRefresh){Text("撤回评价")}
         }
     }
 }
@@ -287,65 +292,305 @@ private fun ReviewLoading(){
 }
 
 @Composable
-internal fun PublicReviews(b:Bites){
-    val id=b.target.id
-    val kind=if(b.route==Route.OfferReviews || b.route==Route.WriteOffer)"offer" else "place"
-    val path=ROOT+kind+"/"+id
-    var sort by remember{mutableStateOf("recent")}
-    var page by remember(id,b.me){mutableStateOf<J?>(null)}
-    var editor by remember(id,b.me){mutableStateOf(false)}
-    var notice by remember{mutableStateOf("")}
-    val scroll=rememberScrollState()
-    fun load(order:String=sort,more:Boolean=false,after:String=""){
-        val old=if(more)page else null
-        val params=if(old!=null)query("sort" to order,"cursor" to old.s("next")) else query("sort" to order)
-        if(!more){page=null;editor=false}
-        notice=after
-        b.reviews("$path?$params"){response->
-            page=b.reviewReadBack(response,id,kind,old)
-            sort=order
+private fun ReviewAction(label:String,enabled:Boolean,modifier:Modifier=Modifier,
+                         edit:Boolean=false,action:()->Unit){
+    OutlinedButton(action,modifier.heightIn(min=48.dp),enabled=enabled,shape=RoundedCornerShape(14.dp),
+        border=BorderStroke(1.dp,Color(0xFFF2D5BD)),
+        colors=ButtonDefaults.outlinedButtonColors(containerColor=Mint,contentColor=Color(0xFFA43119)),
+        contentPadding=PaddingValues(10.dp,6.dp)){
+        if(edit)Icon(Icons.Outlined.Edit,null,Modifier.size(17.dp))
+        Text(label,Modifier.padding(horizontal=4.dp),style=MaterialTheme.typography.titleSmall)
+        if(!edit)Icon(Icons.Outlined.ChevronRight,null,Modifier.size(17.dp))
+    }
+}
+
+@Composable
+private fun AnonymousReview(b:Bites,row:J,index:Int,done:()->Unit){
+    val date=if(row.optLong("at")>0) Instant.ofEpochMilli(row.optLong("at")).atOffset(ZoneOffset.ofHours(8))
+        .format(DateTimeFormatter.ofPattern("MM/dd")) else ""
+    val lilac=index%2==1
+    var reporting by remember(row.id(),row.i("revision")){mutableStateOf(false)}
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+        horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        Box(Modifier.size(36.dp).background(if(lilac)Color(0xFFEEE7FF) else Mint,CircleShape),
+            contentAlignment=Alignment.Center){
+            Text("匿",style=MaterialTheme.typography.titleSmall,color=if(lilac)Color(0xFF70519A) else Jade)
+        }
+        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Text("匿名同学",style=MaterialTheme.typography.titleSmall)
+                if(date.isNotBlank())Text(date,color=Muted,style=MaterialTheme.typography.bodySmall)
+            }
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                StarRow(row.i("stars").toDouble(),16.dp)
+                if(row.optBoolean("selfReported"))Text("自报吃过",color=Muted,style=MaterialTheme.typography.labelSmall)
+                if(row.s("comment").isBlank())Text("只评了星级",style=MaterialTheme.typography.labelSmall,color=Muted)
+            }
+        }
+        if(row.optBoolean("canReport") && !reporting)
+            OutlinedIconButton({reporting=true},Modifier.size(48.dp),enabled=!b.busy){
+                Icon(Icons.Outlined.Flag,"举报",Modifier.size(18.dp),tint=Muted)
+            }
+    }
+    if(row.s("comment").isNotBlank())Text(row.s("comment"),style=MaterialTheme.typography.bodyMedium)
+    TagPills(row.strings("tags"))
+    if(reporting && row.optBoolean("canReport"))ReportReview(b,row,{reporting=false}){
+        reporting=false
+        done()
+    }
+}
+
+internal fun J.reviewEmptyLabel():String{
+    val n=o("summary").i("count")
+    return when{
+        n==0 -> "还没有人评价"
+        n==1 && optBoolean("mineVisible")->"目前只有你的评价"
+        !optBoolean("preview") && optBoolean("hasText")->"没有其他人写下短评"
+        else->"其他人暂时只评了星级"
+    }
+}
+
+@Composable
+internal fun ReviewPreview(b:Bites,id:String,place:Boolean=false,modifier:Modifier=Modifier,summary:J?=null,
+                           readPreview:suspend (String,String)->J=b::reviewPreview){
+    if(!validId(id))return
+    val kind=if(place)"place" else "offer"
+    val read=if(place)Route.PlaceReviews else Route.OfferReviews
+    val write=if(place)Route.WritePlace else Route.WriteOffer
+    val canWrite=!b.member || b.me.s("role")=="student"
+    key(id,kind,b.epoch,b.me,b.cfg,b.target){
+        var retry by remember{mutableIntStateOf(0)}
+        var preview by remember(retry){mutableStateOf<J?>(null)}
+        var failed by remember(retry){mutableStateOf(false)}
+        LaunchedEffect(retry){
+            try{preview=readPreview(kind,id)}
+            catch(e:CancellationException){throw e}
+            catch(_:Exception){failed=true}
+        }
+        val p=preview
+        val source=p?.o("summary")?:summary
+        val row=p?.rows()?.firstOrNull()
+        val total=(source?.opt("count") as? Int)?.takeIf{it>=0}
+        val all=if(total!=null)"全部 $total 条" else "全部评价"
+        @Composable fun Comments(){
+            when{
+                failed->FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Text("评价暂时没读到",Modifier.align(Alignment.CenterVertically),style=MaterialTheme.typography.bodySmall,color=Muted)
+                    Secondary("重试",enabled=!b.busy){retry++}
+                }
+                p==null->ReviewLoading()
+                row==null->Text(p.reviewEmptyLabel(),color=Muted,style=MaterialTheme.typography.bodyMedium)
+                else->AnonymousReview(b,row,0){retry++}
+            }
+        }
+        if(place){
+            Column(modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                if(source!=null)RatingEntry(b,source,id,place=true)
+                if(p!=null){
+                    Column(Modifier.fillMaxWidth().background(Mint,RoundedCornerShape(12.dp)).padding(10.dp),
+                        verticalArrangement=Arrangement.spacedBy(4.dp)){Comments()}
+                }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),
+                    verticalAlignment=Alignment.CenterVertically){
+                    Secondary("看店评",Modifier.weight(1f).semantics{contentDescription="看店评 · $all"},!b.busy){b.open(Target(read,J(),id))}
+                    if(canWrite)Primary("评店铺",Modifier.weight(1f),!b.busy){b.open(Target(write,J(),id))}
+                }
+                if(p==null)Comments()
+            }
+        }else ReviewCard(modifier){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Text("这道菜的口碑",Modifier.weight(1f).semantics{heading()},fontSize=18.sp,fontWeight=FontWeight.Bold)
+                ReviewAction(all,!b.busy){b.open(Target(read,J(),id))}
+            }
+            if(source!=null)RatingEntry(b,source,id)
+            Comments()
+            if(canWrite)ReviewAction("写菜品评价",!b.busy,Modifier.fillMaxWidth(),edit=true){b.open(Target(write,J(),id))}
         }
     }
-    LaunchedEffect(id,b.me){load()}
-    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(18.dp,8.dp),
-        verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Row(verticalAlignment=Alignment.CenterVertically){
-            Text(if(kind=="offer")"菜品口碑" else "店铺口碑",Modifier.weight(1f).semantics{heading()},style=MaterialTheme.typography.headlineMedium)
-            TextButton({load()},enabled=!b.busy){Text("刷新评价")}
+}
+
+@Composable
+private fun ReviewSubject(b:Bites,target:J){
+    val dish=target.s("kind")=="offer"
+    val offer=if(!dish)null else (b.stack.mapNotNull{it.item}+b.rank.rows()+b.menu).firstOrNull{
+        it.id()==target.id() && it.s("name")==target.s("name") && it.s("spec")==target.s("spec")
+    }
+    val photo=if(b.cfg.o("flags").optBoolean("showImages") && b.cfg.s("imageMode")!="none")
+        offer?.authorizedPhoto(photoTime(offer.optJSONObject("media"))) else null
+    val synthetic=target.s(if(dish)"place" else "name").endsWith("·演示") || offer?.isDemoDish()==true
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+        Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(Mint),contentAlignment=Alignment.Center){
+            if(photo!=null)CloudPhoto(photo,Modifier.fillMaxSize())
+            else Icon(if(dish)Icons.Outlined.Restaurant else Icons.Outlined.Storefront,null,Modifier.size(28.dp),tint=Jade)
         }
-        if(notice.isNotBlank())Text(notice,color=Jade)
-        if(b.reviewNeedsRefresh && !b.busy && page!=null)Text("旧稿已暂停，请先刷新评价。",color=Muted)
-        if(page==null && b.busy)ReviewLoading()
-        page?.let{p->
-            val target=p.o("target")
+        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
             Text(target.s("campus")+" · "+target.s("name"),style=MaterialTheme.typography.titleMedium)
-            if(kind=="offer")Text(listOf(target.s("place").placeText(),target.s("stall").ifBlank{"窗口待核实"},
-                target.s("spec").ifBlank{"规格待核实"}).joinToString(" · "),style=MaterialTheme.typography.bodyMedium)
-            target.s("branchHint").takeIf{it.isNotBlank()}?.let{
-                Text(it,style=MaterialTheme.typography.bodySmall,color=Muted)
-            }
-            if(!editor)Summary(p.o("summary"))
-            if(!b.member || b.me.s("role")=="student"){
-                MyReview(b,p,path,editor,{editor=it}){load()}
-            }
-            if(!editor){
-                HorizontalDivider()
-                FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    for((key,label) in listOf("recent" to "近期","related" to "相关","low" to "低分")){
-                        FilterChip(selected=sort==key,enabled=!b.busy,onClick={load(key)},label={Text(label)})
+            if(dish)Text(listOf(target.s("place").placeText(),target.s("stall").ifBlank{"窗口待核实"},
+                target.s("spec").ifBlank{"规格待核实"}).joinToString(" · "),style=MaterialTheme.typography.bodySmall,color=Muted)
+            else Text("出餐、环境及服务",style=MaterialTheme.typography.bodySmall,color=Muted)
+            target.s("branchHint").takeIf{it.isNotBlank()}?.let{Text(it,style=MaterialTheme.typography.bodySmall,color=Muted)}
+            if(synthetic)DemoBadge()
+        }
+    }
+}
+
+private fun J.canStartReview()=s("status").isBlank() || s("status")=="withdrawn" || optBoolean("canEdit")
+
+// Return directly to the corresponding public list. A detour through detail can
+// start a competing refresh and leave the editor on the back stack.
+internal fun Bites.finishReview(writer:Target,owner:J,stamp:Int){
+    if(target!==writer || gate!=Gate.App || me!==owner || epoch!=stamp || !member || busy)return
+    val read=when(writer.route){
+        Route.WriteOffer->Route.OfferReviews
+        Route.WritePlace->Route.PlaceReviews
+        else->return
+    }
+    val previous=stack.getOrNull(stack.lastIndex-1)
+    if(previous?.route==read && previous.id==writer.id)back()
+    else {
+        error=""
+        stack=stack.dropLast(1)+writer.copy(route=read)
+    }
+}
+
+@Composable
+internal fun PublicReviews(b:Bites){
+    val target=b.target
+    val id=target.id
+    val dish=b.route==Route.OfferReviews || b.route==Route.WriteOffer
+    val editor=b.route==Route.WriteOffer || b.route==Route.WritePlace
+    val write=if(dish)Route.WriteOffer else Route.WritePlace
+    val kind=if(dish)"offer" else "place"
+    val path=ROOT+kind+"/"+id
+    val owner=b.me
+    val stamp=b.epoch
+    key(target,stamp,owner){
+        var sort by remember{mutableStateOf(target.item?.s("reviewSort")?.takeIf{it in listOf("low","recent","related")} ?: "recent")}
+        var hasText by remember{mutableStateOf(target.item?.optBoolean("reviewText")==true)}
+        var page by remember{mutableStateOf<J?>(null)}
+        var notice by remember{mutableStateOf("")}
+        var continuing by remember{mutableStateOf(false)}
+        val scroll=b.scroll()
+        fun load(order:String=sort,onlyText:Boolean=hasText,more:Boolean=false,after:String="",restore:Int=1){
+            if(b.busy)return
+            val old=if(more)page else null
+            val url=reviewListPath(kind,id,order,onlyText,old)
+            continuing=more
+            if(!more)page=null
+            notice=after
+            sort=order
+            hasText=onlyText
+            if(!editor)target.item?.put("reviewSort",order)?.put("reviewText",onlyText)
+            b.reviews(url){response->
+                if(b.target===target && b.epoch==stamp && b.me===owner){
+                    val current=b.reviewReadBack(checkedReviewFilter(response,order,onlyText,old),id,kind,old)
+                    continuing=false
+                    page=current
+                    if(!editor){
+                        val loaded=if(more)(target.item?.i("reviewPages") ?: 0)+1 else 1
+                        target.item?.put("reviewPages",loaded)
+                        if(restore>1 && current.s("next").isNotBlank())load(more=true,restore=restore-1)
                     }
                 }
-                for(row in p.rows().filterNot{it.optBoolean("mine") || it.id()==p.o("mine").id()}){
-                    key(row.id()){
-                        ReviewText(row)
-                        if(row.optBoolean("canReport"))ReportReview(b,row){load(after="已提交举报")}
-                        HorizontalDivider()
-                    }
-                }
-                if(p.s("next").isNotBlank())Secondary("加载更多评价",enabled=!b.busy){load(more=true)}
             }
         }
-        Spacer(Modifier.height(20.dp))
+        // Store only the list controls on the in-memory route. After an auth
+        // detour, re-read through the previous page before reattaching scroll.
+        LaunchedEffect(target){load(restore=if(editor)1 else target.item?.i("reviewPages") ?: 1)}
+        LaunchedEffect(continuing,b.busy,b.error){
+            if(continuing && !b.busy && b.error.isNotBlank()){page=null;continuing=false}
+        }
+        val p=page.takeUnless{continuing && b.busy}
+        val mine=p?.o("mine")
+        val canContribute=!b.member || b.me.s("role")=="student"
+        fun writeReview(){b.open(target.copy(route=write))}
+        fun afterWrite()=b.finishReview(target,owner,stamp)
+        Column(Modifier.fillMaxSize()){
+            Box(Modifier.fillMaxWidth().padding(horizontal=16.dp)){
+                PlanBar(if(editor)"写评价" else if(dish)"菜品口碑" else "店铺口碑",{b.back()}){
+                    if(!editor && canContribute && mine!=null && mine.canStartReview()){
+                        ReviewAction(if(mine.optBoolean("canEdit") && mine.s("status")!="withdrawn")"修改评价" else "写评价",
+                            enabled=!b.busy && !b.reviewNeedsRefresh,edit=true,action=::writeReview,
+                            modifier=if(b.member)Modifier else Modifier.semantics{contentDescription="游客，登录后写评价"})
+                    }
+                }
+            }
+            if(p==null){
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)){
+                    ReviewCard{
+                        if(b.busy)ReviewLoading()
+                        else Text("评价暂时没读到",style=MaterialTheme.typography.titleMedium)
+                        Secondary("刷新评价",enabled=!b.busy){load()}
+                    }
+                }
+                return@Column
+            }
+            val subject=p.o("target")
+            Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(16.dp,8.dp),
+                verticalArrangement=Arrangement.spacedBy(12.dp)){
+                if(notice.isNotBlank())Text(notice,color=Jade)
+                if(b.reviewNeedsRefresh && !b.busy)Text("旧稿已暂停，请先刷新评价。",color=Muted)
+                ReviewCard{
+                    ReviewSubject(b,subject)
+                    HorizontalDivider()
+                    if(!editor)Summary(p.o("summary"))
+                    else {
+                        if(b.member && canContribute && p.o("mine").canStartReview()){
+                            key(p){
+                                RatingEditor(b,p.o("mine"),p.strings("tags"),target.item?.s("meal").orEmpty(),{b.back()}){payload->
+                                    b.reviews(path,payload,"PUT"){afterWrite()}
+                                }
+                            }
+                        }else{
+                            Text("当前无法修改这条评价",style=MaterialTheme.typography.bodyMedium)
+                            Secondary("查看口碑",enabled=!b.busy){afterWrite()}
+                        }
+                    }
+                }
+                if(!editor){
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Text("大家怎么说",Modifier.weight(1f).semantics{heading()},fontSize=18.sp,fontWeight=FontWeight.Bold)
+                        if(dish)ReviewAction("看店铺评价",!b.busy){
+                            b.open(Target(Route.PlaceReviews,obj("fromOffer" to id),subject.s("placeId")))
+                        }else {
+                            val previous=b.stack.dropLast(1).lastOrNull()
+                            if(previous?.route==Route.OfferReviews && previous.id==target.item?.s("fromOffer"))
+                                ReviewAction("看菜品评价",!b.busy){b.back()}
+                        }
+                    }
+                    FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        for((order,label) in listOf("recent" to "近期","text" to "有文字","low" to "低分","related" to "相关")){
+                            val filter=order=="text"
+                            FilterChip(selected=if(filter)hasText else sort==order,enabled=!b.busy,
+                                shape=RoundedCornerShape(14.dp),
+                                colors=FilterChipDefaults.filterChipColors(selectedContainerColor=Jade,selectedLabelColor=Color.White),
+                                onClick={if(filter)load(onlyText=!hasText) else load(order)},label={Text(label)})
+                        }
+                    }
+                    val rows=p.rows().filterNot{it.optBoolean("mine") || it.id()==p.o("mine").id()}
+                    ReviewCard{
+                        if(hasText)Text("只看文字，评分统计包含全部公开评价。",style=MaterialTheme.typography.bodySmall,color=Muted)
+                        if(rows.isEmpty() && p.s("next").isBlank()){
+                            if(p.o("summary").i("count")>0)Text(p.reviewEmptyLabel(),style=MaterialTheme.typography.bodyMedium)
+                            else Text("可以写下你的第一条短评。",style=MaterialTheme.typography.bodySmall,color=Muted)
+                            if(hasText)Secondary("清除筛选",enabled=!b.busy){load(onlyText=false)}
+                        }
+                        rows.forEachIndexed{index,row->
+                            key(row.id()){
+                                if(index>0)HorizontalDivider()
+                                AnonymousReview(b,row,index){load(after="已提交举报")}
+                            }
+                        }
+                        if(p.s("next").isNotBlank())Secondary("加载更多评价",enabled=!b.busy){load(more=true)}
+                    }
+                    if(canContribute && mine!=null && mine.s("status").isNotBlank()){
+                        ReviewCard{MyReview(b,p,path){load()}}
+                    }
+                }
+                Secondary("刷新评价",enabled=!b.busy){if(editor)afterWrite() else load()}
+                Spacer(Modifier.height(12.dp))
+            }
+        }
     }
 }
 
@@ -386,7 +631,7 @@ internal fun MyReviews(b:Bites){
         item{
             Row(verticalAlignment=Alignment.CenterVertically){
                 Text("我的评价",Modifier.weight(1f).semantics{heading()},style=MaterialTheme.typography.headlineMedium)
-                TextButton({load()},enabled=!b.busy){Text("刷新评价")}
+                OutlinedButton({load()},enabled=!b.busy){Text("刷新评价")}
             }
             Text("$campus · 仅显示你主动提交的评价",style=MaterialTheme.typography.bodySmall,color=Muted)
             FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -409,7 +654,7 @@ internal fun MyReviews(b:Bites){
                 ReviewText(row)
                 Row(verticalAlignment=Alignment.CenterVertically){
                     Text(states[row.s("status")]?:"请刷新",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,color=Muted)
-                    TextButton({b.open(Target(if(offer)Route.OfferReviews else Route.PlaceReviews,id=target.id()))},
+                    OutlinedButton({b.open(Target(if(offer)Route.OfferReviews else Route.PlaceReviews,J(),target.id()))},
                         enabled=!b.busy){Text("管理评价")}
                 }
             }
@@ -440,7 +685,7 @@ internal fun RatingQueue(b:Bites){
         item{
             Row(verticalAlignment=Alignment.CenterVertically){
                 Text("评价审核",Modifier.weight(1f).semantics{heading()},style=MaterialTheme.typography.headlineMedium)
-                TextButton({load()},enabled=!b.busy){Text("刷新评价")}
+                OutlinedButton({load()},enabled=!b.busy){Text("刷新评价")}
             }
             Text("$campus · 低分本身不违规，申诉由另一位维护者复核。",style=MaterialTheme.typography.bodySmall,color=Muted)
             if(page==null && b.busy)ReviewLoading()

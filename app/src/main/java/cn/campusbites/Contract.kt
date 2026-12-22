@@ -23,12 +23,10 @@ fun J.strings(k:String):List<String> = optJSONArray(k)?.let { a->List(a.length()
 fun J.id()=s("id")
 fun J.money()=if(isNull("priceCents")) "待核价" else "¥"+BigDecimal.valueOf(optLong("priceCents"),2).stripTrailingZeros().toPlainString()
 // Keep catalog identities intact. Presentation does not include the lab namespace.
-internal fun String.placeText()=removeSuffix("·演示")
-internal fun String.originText()=when(this){
-    "隔离演示 · 非实际在售" -> "校内菜单"
-    "隔离演示 · 虚构价格与配料" -> "当餐菜单"
-    else -> this
-}
+internal fun String.placeText()=if(endsWith("·演示"))removeSuffix("·演示")+"（演示）" else this
+internal fun String.originText()=this
+internal fun J.isDemoDish()=s("place").endsWith("·演示") ||
+    listOf(s("source"),s("supplySource")).any{it.startsWith("隔离演示") || it=="隔离测试"}
 fun J.location()=listOf(s("place").placeText(),s("floor"),s("stall")).filter{it.isNotBlank()}.distinct().joinToString(" · ")
 fun query(vararg pairs:Pair<String,String>)=pairs.joinToString("&") { (k,v)->k+"="+URLEncoder.encode(v,"UTF-8") }
 val pins=listOf("catalog_version","media_version","config_version")

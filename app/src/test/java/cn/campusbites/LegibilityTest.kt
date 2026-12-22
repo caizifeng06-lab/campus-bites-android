@@ -87,11 +87,14 @@ class LegibilityTest {
                 "items" to listOf(dish(1).put("shortReason", main), dish(2).put("shortReason", other),
                     dish(3).put("name", "时蔬饭").put("priceCents", 1475).put("shortReason", cents)))
         }
-        render { Destinations(0, {}) { Home(b) } }
+        val candidates=b.rank.rows()
+        val featured=androidx.compose.runtime.mutableIntStateOf(0)
+        render { Destinations(0, {}) { ReasonLink(b,candidates[featured.intValue]){} } }
         val broken = mutableListOf<String>()
         for (layout in layouts) {
             ui.runOnIdle { size.value = layout }
-            for (reason in listOf(main, other, cents)) {
+            for ((index,reason) in listOf(main, other, cents).withIndex()) {
+                ui.runOnIdle { featured.intValue=index }
                 val displayed = lines(reason)
                 if (!displayed.last().endsWith(reason.substringAfter("比预算少 "))) broken += "$layout $displayed"
             }

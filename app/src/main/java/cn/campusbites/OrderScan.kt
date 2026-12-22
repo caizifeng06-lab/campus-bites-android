@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -115,7 +117,7 @@ internal fun orderScanBody(image:Bitmap,consent:Boolean):J?{
 }
 
 @Composable
-internal fun ScanOrders(b:Bites,manual:()->Unit){
+internal fun ScanOrders(b:Bites,label:String?=null,manual:()->Unit){
     val resolver=LocalContext.current.contentResolver
     val scope=rememberCoroutineScope()
     val uid=b.me.s("uid")
@@ -139,10 +141,13 @@ internal fun ScanOrders(b:Bites,manual:()->Unit){
             finally{preparing=false}
         }
     }
-    Secondary(if(preparing)"读取图片中…" else "识别美团订单",enabled=!b.busy && !preparing){
+    val choose:()->Unit={
         try{picker.launch("image/*")}
         catch(_:ActivityNotFoundException){notice="无法打开相册，请手录订单。"}
     }
+    val text=if(preparing)"读取图片中…" else label?:"识别美团订单"
+    if(label==null)Secondary(text,enabled=!b.busy && !preparing,action=choose)
+    else JournalAction(text,Icons.Outlined.CropFree,!b.busy && !preparing,action=choose)
     if(notice.isNotBlank())OrderCaption(notice)
     image?.let { bitmap->
         ScanDialog(b,bitmap,{image=null},{image=null;manual()})

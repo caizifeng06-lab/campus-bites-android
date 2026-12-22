@@ -28,6 +28,50 @@ internal fun ratingFloor(data:J,floor:Long=0):Long{
     return data.optLong("rating_version")
 }
 
+private fun reviewRoot(kind:String,id:String):String{
+    if(kind !in listOf("offer","place") || !validId(id))throw CloudError(400,"unknown_target")
+    return "/v2/reviews/$kind/$id"
+}
+
+internal fun reviewListPath(kind:String,id:String,sort:String,hasText:Boolean,previous:J?=null):String{
+    if(sort !in listOf("recent","related","low"))throw CloudError(400,"bad_query")
+    val path=reviewRoot(kind,id)+"?"+query("sort" to sort)+(if(hasText)"&hasText=true" else "")
+    if(previous==null)return path
+    val target=previous.o("target")
+    if(target.id()!=id || target.s("kind")!=kind || previous.s("next").isBlank())
+        throw CloudError(409,"stale_cursor")
+    checkedReviewFilter(previous,sort,hasText)
+    return path+"&"+query("cursor" to previous.s("next"))
+}
+
+/** The public rating summary is intentionally independent of the list filter. */
+internal fun checkedReviewFilter(data:J,sort:String,hasText:Boolean,previous:J?=null):J{
+    for(page in listOfNotNull(data,previous)){
+        if(page.opt("preview")!=false || page.opt("hasText")!=hasText || page.opt("sort")!=sort)
+            throw CloudError(409,"stale_cursor")
+        if(hasText && page.rows().any{it.opt("comment") !is String || it.s("comment").isBlank()})
+            throw CloudError(0,"invalid_response")
+    }
+    if(previous!=null && (previous.s("next").isBlank() || data.s("next")==previous.s("next")))
+        throw CloudError(409,"stale_cursor")
+    return data
+}
+
+internal fun reviewPreviewPath(kind:String,id:String)=
+    reviewRoot(kind,id)+"?sort=recent&hasText=true&preview=true&limit=1"
+
+internal fun checkedReviewPreview(data:J,kind:String,id:String):J{
+    val page=reviewPage(data,id,kind)
+    val rows=page.rows()
+    if(page.opt("preview")!=true || page.opt("hasText")!=true || page.opt("sort")!="recent" ||
+        page.opt("mineVisible") !is Boolean || !page.isNull("mine") || page.opt("next")!="" ||
+        rows.size>1 || page.o("summary").i("count") < rows.size+(if(page.optBoolean("mineVisible"))1 else 0) ||
+        rows.any{it.opt("mine")!=false || it.opt("comment") !is String || it.s("comment").isBlank() ||
+            it.optLong("at")<=0L || it.has("reason") || it.has("appeal")})
+        throw CloudError(0,"invalid_response")
+    return page
+}
+
 private fun page(cfg:J,f:MealScope,row:J){
     ratingFloor(row,ratingFloor(cfg))
     checkPins(cfg,row)

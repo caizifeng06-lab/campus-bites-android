@@ -1,15 +1,38 @@
 package cn.campusbites
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import java.util.UUID
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
@@ -67,8 +90,87 @@ internal fun spokenWarning(draft:MealScope,member:Boolean,count:Int,unknown:Int,
 
 @Composable
 fun SpokenDialog(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit) {
-    SpokenEditor(b,close,onManual){want->b.change(want,trial=true,keepDraft=true)}
+    // Keep Home under the modal. Back, dismissal and the explicit cancel all discard
+    // the local draft. Only the confirmation action may change the live selection.
+    Dialog(onDismissRequest={if(!b.busy)close()},
+        properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
+        Box(Modifier.fillMaxSize().systemBarsPadding().imePadding(),contentAlignment=Alignment.BottomCenter){
+            Spacer(Modifier.matchParentSize().pointerInput(b.busy){
+                detectTapGestures { if(!b.busy)close() }
+            })
+            Box(Modifier.widthIn(max=560.dp).fillMaxWidth()){
+                SpokenEditor(b,close,onManual){want->b.change(want,trial=true,keepDraft=true)}
+            }
+        }
+    }
 }
+
+@Composable
+private fun ConditionChip(
+    label:String, selected:Boolean, enabled:Boolean, locked:Boolean=false, change:()->Unit
+){
+    val shape=RoundedCornerShape(24.dp)
+    val tone=when { locked->Muted; selected->Spice; else->Ink }
+    Box(Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).clip(shape)
+        .selectable(selected,enabled=enabled && !locked,role=Role.Button,onClick=change),
+        contentAlignment=Alignment.Center){
+        Row(Modifier.background(if(selected)Mint else Color.White,shape)
+            .border(1.dp,if(selected) Color(0xFFF1BDAB) else DividerA,shape)
+            .padding(horizontal=11.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
+            if(locked || selected){
+                Icon(if(locked)Icons.Outlined.Lock else Icons.Outlined.Check,
+                    if(locked)"档案限制" else null,Modifier.size(15.dp),tint=tone)
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(label,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold,color=tone)
+        }
+    }
+}
+
+@Composable
+private fun ConditionTitle(text:String){
+    Text(text,Modifier.padding(top=6.dp).semantics{heading()},style=MaterialTheme.typography.labelMedium,
+        fontWeight=FontWeight.Bold,color=Muted)
+}
+
+@Composable
+private fun ConditionBudget(cfg:J,amount:String,enabled:Boolean,change:(String)->Unit){
+    val focus=LocalFocusManager.current
+    val invalid=!validAmount(amount)
+    ConditionTitle("预算上限 · 元")
+    OutlinedTextField(amount,change,Modifier.fillMaxWidth().semantics{contentDescription="预算上限，单位元"},
+        enabled=enabled,singleLine=true,isError=invalid,shape=RoundedCornerShape(14.dp),
+        placeholder={Text("留空使用常用预算")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal,imeAction=ImeAction.Done),
+        keyboardActions=KeyboardActions(onDone={focus.clearFocus()}),
+        colors=OutlinedTextFieldDefaults.colors(unfocusedBorderColor=Color(0xFFCEC5BF)))
+    if(invalid)SpokenNotice("请输入 0.01 至 500 元，最多两位小数。")
+    ChoiceGroup {
+        val values=cfg.getJSONArray("budgets")
+        repeat(values.length()){i->
+            val preset=values.getInt(i)
+            ConditionChip("$preset 元",parseFen(amount)==preset*100,enabled){
+                focus.clearFocus()
+                change(preset.toString())
+            }
+        }
+        ConditionChip("跟随默认",amount.isEmpty(),enabled){focus.clearFocus();change("")}
+    }
+}
+
+private fun SpokenIntent.summary():String=buildList {
+    budgetMaxCents?.let { add("上限 "+yuan(it)+" 元") }
+    if(light)add("清淡")
+    if(strict)add("严格不辣")
+    if(softLikes.isNotEmpty())add("偏好"+softLikes.joinToString("、"))
+    if(mustAvoid.isNotEmpty())add("避开"+mustAvoid.joinToString("、"))
+    if(avoidCategories.isNotEmpty())add("排除"+avoidCategories.joinToString("、"))
+    if(excludeYesterday)add("排除昨天吃过的菜")
+    if(excludeYesterdayPlace)add("排除昨天去过的店")
+    campus?.let{add(it)}
+    place?.let{add(it.name.placeText())}
+    mealPeriod?.let{add(it)}
+    mode?.let{add(if(it=="explore")"尝鲜" else "熟悉")}
+}.joinToString(" · ")
 
 @Composable
 internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,
@@ -156,25 +258,41 @@ internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,
                 }
             }
         }
-        Column(Modifier.fillMaxSize().imePadding()) {
-            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll)
-                .padding(horizontal=18.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+        LaunchedEffect(submitted,b.busy,b.error){
+            if(submitted && !b.busy && b.error.isNotBlank())scroll.scrollTo(0)
+        }
+        val config=LocalConfiguration.current
+        val compact=config.screenWidthDp<350 || config.screenHeightDp<650 || LocalDensity.current.fontScale>1.3f
+        val cap=when {
+            compact -> config.screenHeightDp.dp
+            review==null -> 490.dp
+            warning!=null || pending.isNotEmpty() -> 710.dp
+            else -> 620.dp
+        }
+        // Keep the draft controls inline. A retained content lambda must not keep the
+        // initial review, warning or eligibility when the editor changes modes.
+        Column(Modifier.fillMaxWidth().heightIn(max=cap)
+            .clip(RoundedCornerShape(topStart=24.dp,topEnd=24.dp)).background(Color.White)
+            .pointerInput(Unit) { /* Interior taps must not reach the dismiss area. */ }
+            .padding(horizontal=18.dp)){
+            Column(Modifier.fillMaxWidth().weight(1f,fill=false).verticalScroll(scroll)
+                .padding(vertical=10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     Text(if(review==null)"一句话选餐" else "核对本餐条件",Modifier.weight(1f).semantics{heading()},
-                        style=MaterialTheme.typography.headlineSmall)
-                    ProfileAction("取消",!busy,close)
+                        style=MaterialTheme.typography.titleMedium)
+                    RoundAction(Icons.Outlined.Close,"关闭选餐条件",!busy,close)
                 }
-                if(review==null) {
-                    Text("说说这餐想吃什么",style=MaterialTheme.typography.titleMedium)
+                if(review==null){
                     OutlinedTextField(input,{input=it;invalid=false},Modifier.fillMaxWidth(),
-                        enabled=!busy,label={Text("本餐要求")},minLines=2,maxLines=5,
+                        enabled=!busy,label={Text("本餐要求")},minLines=2,maxLines=5,shape=RoundedCornerShape(14.dp),
                         placeholder={Text("例如：十五以内，清淡点，不要香菜")},
                         isError=input.length>SpokenRules.LIMIT,
                         supportingText={Text(if(input.length>SpokenRules.LIMIT)"请缩短到 200 字以内" else "默认在本机识别。")})
-                    Text("还可以说“不吃昨天吃过的”或“换口味”。确认后只调整这一餐。",color=Muted,
+                    Text("也可以说“不吃昨天吃过的”或“换口味”。确认后只调整这一餐。",color=Muted,
                         style=MaterialTheme.typography.bodySmall)
                     if(invalid)SpokenNotice("暂时无法识别。原条件没有变化，请重写或改用手选。")
-                    Primary("识别条件",Modifier.fillMaxWidth(),!busy && input.isNotBlank() && input.length<=SpokenRules.LIMIT){
+                    EntryButton("识别条件",Icons.Outlined.Search,primary=true,
+                        enabled=!busy && input.isNotBlank() && input.length<=SpokenRules.LIMIT){
                         interpret()
                     }
                     if(canAssist && ai.i("toolsVersion")!=1){
@@ -195,8 +313,17 @@ internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,
                 } else {
                     if(dayChanged)SpokenNotice("日期已变，已按今天更新。请核对餐次和昨天的记录后继续。")
                     if(assistance.isNotBlank())Text(assistance,style=MaterialTheme.typography.bodySmall,color=Muted)
-                    Text(input,style=MaterialTheme.typography.bodyMedium)
-                    ProfileAction("修改原话",!busy){focus.clearFocus(); result=null}
+                    Row(Modifier.fillMaxWidth().background(Oat,RoundedCornerShape(14.dp))
+                        .padding(start=12.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
+                        Text(input,Modifier.weight(1f).padding(vertical=8.dp),style=MaterialTheme.typography.bodyMedium)
+                        ProfileAction("修改原话",!busy){focus.clearFocus();result=null}
+                    }
+                    val recognized=review.summary()
+                    val modified=spokenScope(original,review)!=draft || !validAmount(amount) || dismissed.isNotEmpty()
+                    if(modified || recognized.isNotEmpty())Text(
+                        if(modified)"已修改 · 以当前选择为准" else "已识别 · $recognized",
+                        Modifier.fillMaxWidth().background(Mint,RoundedCornerShape(10.dp)).padding(10.dp),
+                        color=Spice,style=MaterialTheme.typography.bodySmall)
                     if(submitted && !busy && b.error.isNotBlank())SpokenNotice("本餐条件未更新，可以重试或改用手选。")
                     if(warning!=null)SpokenNotice(warning)
                     if(draft.yesterday || draft.yesterdayPlace){
@@ -207,6 +334,7 @@ internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,
                             draft=draft.copy(yesterday=false,yesterdayPlace=false)
                         }
                     }
+                    if(pending.isNotEmpty())ConditionTitle("待核对 · "+pending.size+" 项")
                     for(i in pending) {
                         val q=notes[i]
                         val fragment=input.substring(q.span.start,q.span.end)
@@ -236,66 +364,68 @@ internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,
                         Text("已移除未确定的内容，本次不会用于找菜。",style=MaterialTheme.typography.bodySmall,color=Muted)
                         ProfileAction("恢复待核对项",!busy){dismissed=emptySet()}
                     }
-                    ChoiceLabel("本餐预算","跟随默认时优先使用常用预算。")
-                    ChoiceBudget(b.cfg,amount,true,!busy){
+                    ConditionBudget(b.cfg,amount,!busy){
                         amount=it
                         draft=draft.withLimit(parseFen(it))
                         if(it.isNotEmpty() && validAmount(it))
                             dismissed=dismissed+pending.filter { n->notes[n].reason==SpokenRules.AMOUNT }
                     }
-                    ChoiceLabel("和昨天比较")
+                    ConditionTitle("想吃的口味")
                     ChoiceGroup {
-                        ChoicePill("排除昨天吃过的菜",draft.yesterday,!busy){draft=draft.copy(yesterday=!draft.yesterday)}
-                        ChoicePill("排除昨天去过的店",draft.yesterdayPlace,!busy){draft=draft.copy(yesterdayPlace=!draft.yesterdayPlace)}
-                    }
-                    ChoiceLabel("必须满足","忌口或配料不明的菜会被排除，请到窗口再确认。")
-                    if(fixed.isNotEmpty() || fixedStrict) Text("档案中的忌口和严格不辣在这里不能取消。",
-                        color=Muted,style=MaterialTheme.typography.bodySmall)
-                    ChoiceGroup {
-                        if("清淡" in lex.tags || draft.light)ChoicePill("清淡",draft.light,!busy){draft=draft.copy(light=!draft.light)}
+                        if("清淡" in lex.tags || draft.light)
+                            ConditionChip("清淡",draft.light,!busy){draft=draft.copy(light=!draft.light)}
                         if("不辣" in lex.tags || draft.strict || fixedStrict)
-                            ChoicePill("只看已确认不辣",draft.strict || fixedStrict,!busy && !fixedStrict){
+                            ConditionChip("只看已确认不辣",draft.strict || fixedStrict,!busy,locked=fixedStrict){
                                 draft=draft.copy(strict=!draft.strict)
                             }
                     }
-                    ChoiceLabel("避开食材")
+                    ConditionTitle("一定要避开的食材")
                     ChoiceGroup {
                         (lex.allergens+draft.exclude+fixed).forEach { value->
-                            ChoicePill(value,value in draft.exclude || value in fixed,!busy && value !in fixed){
+                            ConditionChip(value,value in draft.exclude || value in fixed,!busy,locked=value in fixed){
                                 draft=draft.copy(exclude=draft.exclude.toggleChoice(value))
                             }
                         }
                     }
-                    ChoiceLabel("排除类别")
+                    Text("含忌口或配料不明的菜会被排除，请到窗口再确认。",color=Muted,
+                        style=MaterialTheme.typography.bodySmall)
+                    if(fixed.isNotEmpty() || fixedStrict)Text("档案中的忌口和严格不辣在这里不能取消。",
+                        color=Muted,style=MaterialTheme.typography.bodySmall)
+                    ConditionTitle("和昨天比较")
+                    ChoiceGroup {
+                        ConditionChip("排除昨天吃过的菜",draft.yesterday,!busy){draft=draft.copy(yesterday=!draft.yesterday)}
+                        ConditionChip("排除昨天去过的店",draft.yesterdayPlace,!busy){draft=draft.copy(yesterdayPlace=!draft.yesterdayPlace)}
+                    }
+                    ConditionTitle("排除类别")
                     ChoiceGroup {
                         (lex.categories+draft.avoidCategories).forEach { value->
-                            ChoicePill(value,value in draft.avoidCategories,!busy){
+                            ConditionChip(value,value in draft.avoidCategories,!busy){
                                 draft=draft.copy(avoidCategories=draft.avoidCategories.toggleChoice(value))
                             }
                         }
                     }
-                    ChoiceLabel("口味偏好","优先推荐，不排除其他口味。")
+                    ConditionTitle("口味偏好 · 只优先推荐")
                     ChoiceGroup {
                         ((lex.tags-setOf("清淡","不辣"))+draft.softLikes).forEach { value->
-                            ChoicePill(value,value in draft.softLikes,!busy){draft=draft.copy(softLikes=draft.softLikes.toggleChoice(value))}
+                            ConditionChip(value,value in draft.softLikes,!busy){draft=draft.copy(softLikes=draft.softLikes.toggleChoice(value))}
                         }
                     }
-                    ChoiceLabel("推荐方式")
+                    ConditionTitle("推荐方式")
                     ChoiceGroup {
-                        ChoicePill("熟悉模式",!draft.explore,!busy){draft=draft.exploring(false)}
-                        ChoicePill("尝鲜模式",draft.explore,!busy){draft=draft.exploring(true)}
+                        ConditionChip("熟悉模式",!draft.explore,!busy){draft=draft.exploring(false)}
+                        ConditionChip("尝鲜模式",draft.explore,!busy){draft=draft.exploring(true)}
                     }
-                    ChoiceLabel("校区与餐次")
+                    ConditionTitle("校区与餐次")
                     ChoiceGroup {
                         lex.campuses.forEach { site->
-                            ChoicePill(site,draft.campus==site,!busy){
+                            ConditionChip(site,draft.campus==site,!busy){
                                 if(site!=draft.campus)draft=draft.copy(campus=site,place=null)
                             }
                         }
                     }
                     ChoiceGroup {
                         lex.periods.forEach { period->
-                            ChoicePill(period,draft.period==period,!busy){draft=draft.copy(period=period)}
+                            ConditionChip(period,draft.period==period,!busy){draft=draft.copy(period=period)}
                         }
                     }
                     ChoiceLabel("用餐地点","手选按名称筛选，同名店都可能出现。")
@@ -305,13 +435,14 @@ internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,
                 }
                 ProfileAction("改用手选",!busy){
                     // Never apply an ambiguous, unreviewed interpretation to the manual editor.
+                    focus.clearFocus()
                     onManual(if(review!=null && ready)draft else null)
                 }
             }
             if(review!=null){
-                Column(Modifier.fillMaxWidth().heightIn(max=120.dp).verticalScroll(rememberScrollState())
-                    .padding(horizontal=18.dp,vertical=8.dp)) {
-                    Primary("按这些条件找",Modifier.fillMaxWidth(),ready){
+                Column(Modifier.fillMaxWidth().heightIn(max=minOf(150.dp,cap*.42f)).verticalScroll(rememberScrollState())
+                    .padding(vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    EntryButton("按这些条件找",Icons.Outlined.Check,primary=true,enabled=ready){
                         if(!b.busy && ready) {
                             focus.clearFocus()
                             val switched=dayChanged || draft.campus!=original.campus || draft.period!=original.period
@@ -319,6 +450,14 @@ internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,
                             apply(draft.copy(skipped=if(switched)emptyList() else original.skipped,
                                 lockTag=if(switched)"" else draft.lockTag,anchor=if(switched)"" else draft.anchor))
                         }
+                    }
+                    OutlinedButton(close,Modifier.fillMaxWidth().heightIn(min=48.dp),enabled=!busy,
+                        shape=RoundedCornerShape(14.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=8.dp),
+                        colors=ButtonDefaults.outlinedButtonColors(contentColor=Ink),border=BorderStroke(1.dp,DividerA)){
+                        Icon(Icons.Outlined.Close,null,Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("取消")
+                        Text("，不改变本餐")
                     }
                 }
             }

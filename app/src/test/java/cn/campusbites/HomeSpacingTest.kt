@@ -64,11 +64,31 @@ class HomeSpacingTest {
         assertTrue("$description expected $min..$max dp, got $measured", measured in min.dp..max.dp)
     }
 
+    @Test fun alternativeRejectsAnApprovedPictureForADifferentOffer() {
+        val other="00000000-0000-0000-0000-000000000001"
+        val hash="a".repeat(64)
+        val picture=obj("offerId" to other,"url" to "/v2/media/$other/1/$hash","sha256" to hash,
+            "status" to "approved","author" to "合成","license" to "CC0","kind" to "同款参考",
+            "source" to "https://commons.wikimedia.org/wiki/File:Fixture.jpg",
+            "terms" to "https://creativecommons.org/publicdomain/zero/1.0/deed.en",
+            "width" to 1440,"height" to 1080,"revision" to 1)
+        assertNotNull(CloudApi.photoRef(picture))
+        val b=open()
+        ui.runOnIdle {
+            val offers=b.rank.rows()
+            offers[1].put("media",picture)
+            b.cfg=J(b.cfg.toString()).put("flags",obj("showImages" to true))
+            b.rank=J(b.rank.toString())
+        }
+        ui.onAllNodesWithText("面食 · 暂无菜图").assertCountEquals(2)
+    }
+
     @Test fun adjustmentIconAndTextHaveEnoughRoom() {
         open()
+        gap("筛选", frame("筛选",true).left-frame("筛选").left-10.dp,20,23)
         // Decorative icon has no independent talkback node. Measure the leading slot
         // between the button's 8dp inset and its actual rendered label.
-        for (label in listOf("粤海校区", "调整条件", "换一批", "刷新")) {
+        for (label in listOf("粤海校区", "换一批", "刷新")) {
             gap(label, frame(label, true).left - frame(label).left - 8.dp, 26, 34)
         }
     }
@@ -76,12 +96,12 @@ class HomeSpacingTest {
     @Test fun textInEachAlternativeIsSeparated() {
         open()
         ui.onNodeWithText("清汤抄手").performScrollTo().assertIsDisplayed()
-        gap("alternative", frame("一食堂 · 08 面档", true).top - frame("清汤抄手", true).bottom)
+        gap("alternative", frame("08 面档", true).top - frame("清汤抄手", true).bottom)
     }
 
     @Test fun fallbackCaptionCanWrapAtDoubleScale() {
         open(320, 2f)
-        val captions = ui.onAllNodesWithText("面食 · 类别示意", useUnmergedTree = true)
+        val captions = ui.onAllNodesWithText("面食 · 暂无菜图", useUnmergedTree = true)
         captions.assertCountEquals(2)
         for (index in 0..1) {
             val result = mutableListOf<TextLayoutResult>()
@@ -102,10 +122,12 @@ class HomeSpacingTest {
         touch("换一道")
         assertTrue(action.getUnclippedBoundsInRoot().height in 48.dp..52.dp)
         assertEquals(0, b.scroll().value)
-        gap("margin", frame("牛肉炒河粉").left - ui.onNodeWithTag("bottom").getUnclippedBoundsInRoot().left, 16, 20)
-        gap("main → alternatives", frame("换一批").top - frame("卖完了，换一道").bottom, 16, 24)
-        gap("budget", frame("15 元 · 默认预算").top - frame("本餐条件").bottom)
-        gap("name and window", frame("一食堂 · 03 面档").top - frame("牛肉炒河粉").bottom)
+        gap("margin", ui.onNodeWithTag("featured").getUnclippedBoundsInRoot().left - ui.onNodeWithTag("bottom").getUnclippedBoundsInRoot().left, 16, 20)
+        gap("main → alternatives", frame("换一批").top - frame("就吃这个").bottom, 16, 24)
+        ui.onNodeWithContentDescription("本餐条件 · 默认预算").assertHasClickAction().assertTextContains("¥15 以内")
+        gap("name and window", frame("一食堂 · 03 面档").top - frame("牛肉炒河粉").bottom, 20, 32)
+        ui.onNodeWithContentDescription("更多操作").assertHeightIsAtLeast(48.dp).performClick()
+        touch("卖完了，换一道")
     }
 
     @Test fun bothMealActionsFitOnOneLineAtDoubleScaleAnd320dp() {
@@ -129,7 +151,7 @@ class HomeSpacingTest {
 
     @Test fun campusAndPeriodSectionsAreVisiblySeparated() {
         open()
-        touch("调整条件").performTouchInput { click() }
+        touch("筛选").performTouchInput { click() }
         gap("campus options", frame("粤海").top - frame("校区").bottom)
         gap("campus → period", frame("餐次").top - frame("粤海").bottom, 16, 24)
         gap("period options", frame("午餐").top - frame("餐次").bottom)
@@ -154,6 +176,17 @@ class HomeSpacingTest {
         println("$label $bounds full=${node.size}")
         assertTrue("$label clipped $bounds", bounds.height >= node.size.height - 1 && bounds.width >= node.size.width - 1)
         return action
+    }
+
+    @Test fun selectedActionsStayBelowConfirmationAndReturnToItsHeading() {
+        open(selected = true)
+        val steps = listOf("本餐已选","这餐选好了","牛肉炒河粉","取消选定","吃过了，记一餐","一起吃","调整条件")
+        steps.zipWithNext().forEach { (a,b) ->
+            assertTrue("$a overlaps $b",frame(a).bottom<=frame(b).top)
+        }
+        ui.onNodeWithText("调整条件").performScrollTo().performTouchInput { click() }
+        ui.onNodeWithText("取消").performTouchInput { click() }
+        ui.onNodeWithText("本餐已选").assertIsDisplayed()
     }
 
     @Test fun guestCanCancelAndExit() = cancelAndExit(411, 1f)

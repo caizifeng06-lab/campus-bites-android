@@ -24,7 +24,7 @@ class StoreStateTest {
         "locationHint" to "03 号窗口等", "minPriceCents" to 1200, "maxPriceCents" to 1800,
         "ratingSummary" to obj("count" to 0), "unavailable" to 1, "soldOut" to 1, "pausedOffers" to 0)
 
-    private fun launch(vararg cards: J) {
+    private fun launch(vararg cards: J):Bites {
         val b = Bites().apply {
             f = scope
             cfg = obj("catalog_version" to 1, "config_version" to 1, "media_version" to 1)
@@ -36,6 +36,20 @@ class StoreStateTest {
                         "version" to "v1", "total" to cards.size, "items" to cards.toList())
                 }
             }
+        }
+        return b
+    }
+
+    @Test fun branchReviewTapDoesNotEnterShopAndMatchedPriceUsesItsOwnScope() {
+        val b=launch(card().put("matchedMinPriceCents",1350)
+            .put("ratingSummary",obj("count" to 6,"average" to 4.3)))
+        ui.onNodeWithText("4 道符合 · ¥13.50 起").assertIsDisplayed()
+        ui.onNode(hasText("4.3 分 · 6 人") and hasClickAction())
+            .assertHeightIsAtLeast(48.dp).performClick()
+        ui.runOnIdle {
+            org.junit.Assert.assertEquals(Route.PlaceReviews,b.route)
+            org.junit.Assert.assertEquals(id,b.target.id)
+            org.junit.Assert.assertFalse(b.discovery.shop.shop)
         }
     }
 

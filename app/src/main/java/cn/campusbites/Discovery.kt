@@ -9,9 +9,14 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -64,16 +69,16 @@ fun Discovery(b:Bites) {
 private fun OfferFacts(b:Bites,x:J,compact:Boolean){
     val picture=x.authorizedPhoto(photoTime(x.optJSONObject("media")))
     val ctx=LocalContext.current
-    if(picture!=null) CloudPhoto(picture,Modifier.fillMaxWidth().aspectRatio(if(compact)1.3f else 2.15f))
-    else Box(Modifier.fillMaxWidth().height(if(compact)46.dp else 72.dp)
-        .background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(12.dp)),
-        contentAlignment=androidx.compose.ui.Alignment.Center){
-        Text(x.s("category").ifBlank{"菜品"}+" · 暂无可用图片",style=MaterialTheme.typography.bodySmall,color=Muted)
+    if(compact){
+        if(picture!=null)CloudPhoto(picture,Modifier.fillMaxWidth().aspectRatio(1.3f))
+        else Text(x.s("category").ifBlank{"菜品"}+" · 暂无可用图片",style=MaterialTheme.typography.bodySmall,color=Muted)
+        Text(x.s("name"),style=MaterialTheme.typography.titleMedium)
+        Text((if(!x.active(b) && !x.isNull("priceCents"))"参考价 " else "")+x.money()+" · "+x.s("spec").ifEmpty{"规格不详"},
+            color=Jade,fontWeight=FontWeight.SemiBold)
+        Text(x.location(),style=MaterialTheme.typography.bodyMedium)
+        RatingEntry(b,x.optJSONObject("ratingSummary"),x.id(),compact=true)
     }
-    Text(x.s("name"),style=if(compact)MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
-    Text((if(!x.active(b) && !x.isNull("priceCents"))"参考价 " else "")+x.money()+" · "+x.s("spec").ifEmpty{"规格不详"},color=Color(0xff9c4018),fontWeight=FontWeight.SemiBold)
-    Text(x.location(),style=MaterialTheme.typography.bodyMedium)
-    OfferRatings(x)
+    RatingEntry(b,x.optJSONObject("placeRatingSummary"),x.s("placeId"),place=true,compact=true)
     Text(x.sourceStamp(b),color=if(x.active(b))Jade else Muted,style=MaterialTheme.typography.bodySmall)
     if(!x.active(b))Text("尚未核实为本餐供应",color=Muted,style=MaterialTheme.typography.bodySmall)
     if(!compact){
@@ -98,18 +103,17 @@ private fun OfferFacts(b:Bites,x:J,compact:Boolean){
             Text("资料参考价 "+obj("priceCents" to x.i("referencePriceCents")).money(),color=Muted,style=MaterialTheme.typography.bodySmall)
     }
     val tags=x.strings("tags")
-    val reasons=b.rank.rows().firstOrNull{it.id()==x.id()}?.strings("reasons").orEmpty()
-    Text(if(tags.isEmpty())"口味待核实" else tags.joinToString(" · "),color=Muted,style=MaterialTheme.typography.bodySmall)
+    if(compact)Text(if(tags.isEmpty())"口味待核实" else tags.joinToString(" · "),color=Muted,style=MaterialTheme.typography.bodySmall)
     if(x.active(b) && x.has("matches")){
         val prefix=if(x.optBoolean("matches"))"符合条件 · " else "不符合本餐 · "
         Text(prefix+x.s("matchReason"),color=Jade,style=MaterialTheme.typography.bodySmall)
-    }else if(reasons.isNotEmpty())Text(reasons.joinToString(" · "),color=Jade,style=MaterialTheme.typography.bodySmall)
+    }
     if(x.s("audience").isNotBlank())Text(x.s("audience"),color=Muted,style=MaterialTheme.typography.bodySmall)
     if(x.s("delivery").isNotBlank())Text(x.s("delivery"),color=Muted,style=MaterialTheme.typography.bodySmall)
-    Text("来源 · "+x.s("source").originText(),color=Muted,style=MaterialTheme.typography.bodySmall)
+    if(x.s("source").isNotBlank())Text("来源 · "+x.s("source").originText(),color=Muted,style=MaterialTheme.typography.bodySmall)
     if(picture!=null)Text(picture.s("kind")+" · "+picture.s("author")+" · "+picture.s("license"),
         color=Muted,style=MaterialTheme.typography.bodySmall)
-    TextButton({
+    Secondary("复制菜名"){
         b.message=try{
             val clipboard=ctx.getSystemService(ClipboardManager::class.java)
             if(clipboard==null)"无法访问剪贴板，请稍后重试"
@@ -118,7 +122,7 @@ private fun OfferFacts(b:Bites,x:J,compact:Boolean){
                 "已复制菜名"
             }
         }catch(_:SecurityException){"系统未允许复制"}
-    }){Text("复制菜名")}
+    }
     if(!compact)Text("仅供自行搜索，不保证有同款，不会下单、支付或记餐。",
         style=MaterialTheme.typography.bodySmall,color=Muted)
 }
@@ -127,24 +131,83 @@ private fun OfferFacts(b:Bites,x:J,compact:Boolean){
 private fun Details(b:Bites,x:J){
     if(b.member)HeatVisit(b,x)
     val d=b.discovery
-    Column(Modifier.fillMaxSize().verticalScroll(b.scroll()).padding(horizontal=18.dp,vertical=8.dp),
-        verticalArrangement=Arrangement.spacedBy(8.dp)){
-        Text("详情",Modifier.semantics{heading()},style=MaterialTheme.typography.headlineMedium)
-        OfferFacts(b,x,false)
-        FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-            Secondary(if(x.id() in b.me.strings("favorites"))"已收藏" else "收藏",enabled=!b.busy){b.go(Route.Favorite,x)}
+    val favorite=x.id() in b.me.strings("favorites")
+    val picture=x.authorizedPhoto(photoTime(x.optJSONObject("media")))
+    val active=x.active(b)
+    val eligible=active && x.optBoolean("matches",true)
+    val ranked=b.rank.rows().firstOrNull{it.id()==x.id() && it.i("revision")==x.i("revision") &&
+        it.opt("priceCents")==x.opt("priceCents")}
+    var more by remember(x){mutableStateOf(false)}
+    @Composable fun Tools(){
+        FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
             Secondary(if(x.id() in b.me.strings("blocked"))"已避雷" else "避雷",enabled=!b.busy){b.go(Route.Block,x)}
             Secondary("纠错",enabled=!b.busy){b.go(Route.Correction,x)}
             Secondary("加入清单",enabled=!b.busy){b.go(Route.Lists,x)}
             Secondary("食堂热度",enabled=!b.busy){b.open(Target(Route.Heat,id=x.s("placeId")))}
             PlaceReviewLink(b,x.s("placeId"))
-            OfferReviewLink(b,x.id())
+            if(b.undoId.isNotEmpty())Secondary("撤销修改",enabled=!b.busy && b.uncertain==null){b.undo()}
+            if(!b.member)Secondary("退出",enabled=!b.busy){b.logout()}
+            Secondary("刷新",enabled=!b.busy){b.refresh()}
         }
-        if(x.active(b)){
-            Primary("就吃这个",Modifier.fillMaxWidth(),!b.busy && x.optBoolean("matches",true)){b.choose(x)}
-            Text("已核实不含 · "+x.strings("knownFree").joinToString("、").ifBlank{"暂无证据"},
-                style=MaterialTheme.typography.bodySmall,color=Muted)
-            Text(b.cfg.s("ingredientHint"),style=MaterialTheme.typography.bodySmall,color=Muted)
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(b.scroll()).padding(horizontal=16.dp,vertical=4.dp),
+        verticalArrangement=Arrangement.spacedBy(6.dp)){
+        PlanBar("菜品详情",b::back){
+            RoundAction(if(favorite)Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                if(favorite)"已收藏" else "收藏",!b.busy){b.go(Route.Favorite,x)}
+        }
+        PlanCard(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)),padding=0.dp){
+            if(picture!=null)CloudPhoto(picture,Modifier.fillMaxWidth().aspectRatio(1.9f))
+            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                    Text(x.s("name"),Modifier.semantics{heading()},fontSize=20.sp,lineHeight=28.sp,fontWeight=FontWeight.Bold)
+                    val price=(if(!active && !x.isNull("priceCents"))"参考价 " else "")+x.mealPrice()
+                    Text(price,color=Jade,fontSize=20.sp,lineHeight=28.sp,fontWeight=FontWeight.Bold)
+                }
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                        Icon(Icons.Outlined.Place,null,Modifier.size(16.dp),tint=Muted)
+                        Text(x.location(),color=Muted,style=MaterialTheme.typography.bodySmall)
+                    }
+                    Text(x.s("spec").ifBlank{"规格不详"},Modifier.background(Oat,RoundedCornerShape(5.dp)).padding(horizontal=4.dp),
+                        color=Muted,style=MaterialTheme.typography.bodySmall)
+                }
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                    val labels=x.strings("tags").ifEmpty{listOf("口味待核实")}+
+                        listOfNotNull(if(picture==null)x.s("category").ifBlank{"菜品"}+" · 暂无可用图片" else null)
+                    labels.distinct().forEach{
+                        Text(it,Modifier.background(Mint,RoundedCornerShape(8.dp)).padding(horizontal=7.dp,vertical=4.dp),
+                            color=Spice,style=MaterialTheme.typography.labelSmall)
+                    }
+                    if(x.isDemoDish())DemoBadge()
+                    else x.s("supplySource").ifBlank{x.s("source")}.takeIf{it.isNotBlank()}?.let{
+                        Text(it.originText(),Modifier.align(Alignment.CenterVertically),color=Muted,
+                            style=MaterialTheme.typography.labelSmall)
+                    }
+                    if(active)Text("已核实不含 · "+x.strings("knownFree").joinToString("、").ifBlank{"暂无证据"},
+                        Modifier.align(Alignment.CenterVertically),style=MaterialTheme.typography.bodySmall,color=Muted)
+                }
+                when{
+                    !active -> Text(x.supplyNote()+" · 尚未核实为本餐供应",color=Muted,style=MaterialTheme.typography.bodyMedium)
+                    !eligible -> Text(x.s("matchReason").ifBlank{"不符合本餐条件"},color=Jade)
+                    ranked!=null && b.cfg.o("flags").optBoolean("showReasons") -> ReasonLink(b,ranked){b.editMealFilters()}
+                    x.s("matchReason").isNotBlank() -> Text(x.s("matchReason"),color=Jade,style=MaterialTheme.typography.bodyMedium)
+                }
+                FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),
+                    verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    if(active)Primary("就吃这个",Modifier.weight(1f).widthIn(min=144.dp),enabled=!b.busy && eligible){b.choose(x)}
+                    Secondary(if(more)"收起" else "更多",enabled=!b.busy){more=!more}
+                }
+                if(more)Tools()
+            }
+        }
+        Spacer(Modifier.height(1.dp))
+        ReviewPreview(b,x.id(),summary=x.optJSONObject("ratingSummary"))
+        if(!more)Tools()
+        PlanCard(Modifier.fillMaxWidth()){
+            Text("门店与供应信息",Modifier.semantics{heading()},style=MaterialTheme.typography.titleMedium)
+            OfferFacts(b,x,false)
+            if(active)Text(b.cfg.s("ingredientHint"),style=MaterialTheme.typography.bodySmall,color=Muted)
         }
         val label=when(d.left) { ""->"加入对比"; x.id()->"取消对比"; else->"查看对比" }
         Secondary(label,Modifier.fillMaxWidth(),!b.busy){
@@ -158,10 +221,9 @@ private fun Details(b:Bites,x:J){
             }
         }
         PhotoContribution(b,x)
-        val picture=x.authorizedPhoto(photoTime(x.optJSONObject("media")))
         if(picture!=null || x.s("url").startsWith("https://")){
             var expanded by remember { mutableStateOf(false) }
-            TextButton({expanded=!expanded}){Text(if(expanded)"收起出处" else "查看出处与授权")}
+            Secondary(if(expanded)"收起出处" else "查看出处与授权"){expanded=!expanded}
             if(expanded) {
                 if(picture!=null) {
                     val until=picture.optLong("validUntil")
@@ -209,8 +271,7 @@ private fun ComparePage(b:Bites){
                 val width=if(sideBySide)(maxWidth-12.dp)/2 else maxWidth
                 FlowRow(horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                     pair.forEach{x->
-                        Column(Modifier.width(width).background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(16.dp))
-                            .padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                        PlanCard(Modifier.width(width),padding=12.dp){
                             OfferFacts(b,x,true)
                             if(x.active(b))Secondary("选这道",enabled=!b.busy && x.optBoolean("matches",true)){ b.choose(x) }
                         }

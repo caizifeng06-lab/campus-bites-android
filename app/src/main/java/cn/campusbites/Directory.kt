@@ -23,7 +23,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -119,6 +121,12 @@ internal data class DirectoryPage(
             val id=card.s("placeId")
             require(validId(id) && card.s("place").isNotBlank() && card.s("campus")==f.campus && card.s("kind")==filter.kind)
             require(card.i("matched") in 0..card.i("available") && card.i("available")<=card.i("total"))
+            if(!card.isNull("matchedMinPriceCents")){
+                val low=card.opt("matchedMinPriceCents")
+                require(low is Int && low in 0..99999 && card.i("matched")>0 &&
+                    !card.isNull("minPriceCents") && !card.isNull("maxPriceCents") &&
+                    low in card.i("minPriceCents")..card.i("maxPriceCents"))
+            }
             require(card.rows("hits").size<=2)
             card.rows("hits").forEach{validateOffer(it,id)}
         }
@@ -197,83 +205,122 @@ private fun DirectoryPanel(b:Bites,filter:DirectoryFilter,compact:Boolean,load:s
         }finally{loading=false}
     }
     val result=page
-    val title=if(inside)result?.store?.s("place")?.placeText()?:"店内菜单" else "发现"
-    var longTitle by remember(title){mutableStateOf(false)}
-    Column(Modifier.fillMaxSize().padding(horizontal=16.dp)){
-        val headingStyle=if(compact)MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium
-        val header=Modifier.fillMaxWidth().heightIn(min=48.dp)
-        if(inside){
-            Row(header,verticalAlignment=Alignment.CenterVertically){
-                IconButton({d.leave()},Modifier.size(48.dp)){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回发现")}
-                Text(title,Modifier.weight(1f).semantics{heading()},style=headingStyle,
-                    maxLines=2,overflow=TextOverflow.Ellipsis,onTextLayout={longTitle=it.hasVisualOverflow})
-            }
-        }else{
-            // Measure both at their natural width. Wrap the campus picker, never the two-character heading.
-            FlowRow(header,horizontalArrangement=Arrangement.SpaceBetween,verticalArrangement=Arrangement.Center){
-                Text(title,Modifier.align(Alignment.CenterVertically).padding(end=8.dp)
-                    .width(IntrinsicSize.Max).semantics{heading()},style=headingStyle)
-                TextButton({expand("校区")},Modifier.align(Alignment.CenterVertically).heightIn(min=48.dp),enabled=!b.busy){
-                    Text(scope.campus+"校区",Modifier.weight(1f,fill=false),color=Muted)
-                    Icon(Icons.Outlined.ExpandMore,null,Modifier.size(18.dp))
-                }
-            }
-        }
-        val holder=if(inside)"搜这家店的菜或窗口" else "搜食堂、窗口、商家或菜名"
-        val hint=if(!compact)holder else if(inside)"搜店内" else "搜门店"
-        val background=MaterialTheme.colorScheme.surfaceVariant
-        TextField(value=filter.q,onValueChange={
-            section=""
-            d.edit(filter.copy(q=it.take(80)))
-        },singleLine=true,modifier=Modifier.fillMaxWidth().semantics{contentDescription=holder},shape=RoundedCornerShape(14.dp),
-            textStyle=MaterialTheme.typography.bodyMedium,
-            colors=TextFieldDefaults.colors(focusedContainerColor=background,unfocusedContainerColor=background,
-                focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent),
-            leadingIcon={Icon(Icons.Outlined.Search,null,Modifier.size(20.dp))},
-            placeholder={Text(hint,maxLines=1,style=MaterialTheme.typography.bodyMedium)},
-            trailingIcon=if(filter.q.isEmpty())null else ({
-                IconButton({d.edit(filter.copy(q=""))},Modifier.size(48.dp)){Icon(Icons.Outlined.Close,"清空搜索")}
-            }),keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
-            keyboardActions=KeyboardActions(onSearch={focus.clearFocus()}))
-        if(failure.isNotEmpty()){
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical=16.dp)){
-                Text(failure,style=MaterialTheme.typography.bodyMedium)
-                Secondary("重试",enabled=!b.busy){
-                    if(failure.contains("刷新"))b.refresh() else retry++
-                }
-            }
-        }else if(result==null){
-            LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical=12.dp))
-        }else{
-            LazyColumn(state=if(inside)d.inner else d.list,modifier=Modifier.fillMaxSize(),
-                contentPadding=PaddingValues(bottom=18.dp)){
-                item("controls"){
-                    result.store?.let{
-                        if(longTitle)Text(title,style=MaterialTheme.typography.titleMedium)
-                        StoreSummary(it)
-                        PlaceReviewLink(b,it.s("placeId"))
+    var searchInside by remember { mutableStateOf(filter.q.isNotEmpty()) }
+    val state=if(inside)d.inner else d.list
+    LaunchedEffect(section) {
+        if(section.isNotEmpty() && (state.firstVisibleItemIndex>0 || state.firstVisibleItemScrollOffset>0))state.scrollToItem(0)
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()){
+        val separateKinds=compact || maxWidth.value/LocalDensity.current.fontScale<385
+        Column(Modifier.fillMaxSize().padding(horizontal=if(compact)8.dp else 16.dp)){
+            val header=Modifier.fillMaxWidth().heightIn(min=48.dp)
+            val scale=LocalDensity.current.fontScale
+            val keepSearch=compact || LocalNavigationRail.current || result==null || failure.isNotEmpty()
+            if(inside){
+                Row(header,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    RoundAction(Icons.AutoMirrored.Outlined.ArrowBack,"返回发现"){d.leave()}
+                    Text("店内菜单",Modifier.weight(1f).semantics{heading()},fontWeight=FontWeight.Bold,
+                        fontSize=if(compact)16.sp else 20.sp,lineHeight=if(compact)22.sp else 28.sp)
+                    val demo=result?.store?.isDemoDish()==true || result?.rows?.any{it.isDemoDish()}==true
+                    if(!compact && scale<=1.3f && demo)DemoBadge()
+                    if(!keepSearch)RoundAction(if(searchInside)Icons.Outlined.Close else Icons.Outlined.Search,
+                        if(searchInside)"收起店内搜索" else "搜这家店的菜或窗口"){
+                        if(searchInside && filter.q.isNotBlank())d.edit(filter.copy(q=""))
+                        searchInside=!searchInside
                     }
-                    DirectoryControls(b,filter,section,::expand,result.store)
-                    if(result.rows.isEmpty())
-                        Text("没有符合条件的菜品",Modifier.padding(vertical=18.dp),color=Ink)
+                    if(!compact)RoundAction(Icons.Outlined.Tune,"店内筛选"){expand("筛选")}
                 }
-                if(result.rows.isNotEmpty()){
-                    if(inside){
-                        val groups=result.rows.groupBy{it.s("windowId") to it.s("stall")}
-                        for((id,group) in groups){
-                            item("window-$id"){
-                                Text(if(id.first.isBlank())id.second.ifBlank{"窗口"}+" · 待核实" else id.second,
-                                    Modifier.padding(top=16.dp,bottom=5.dp).semantics{heading()},
-                                    style=MaterialTheme.typography.titleMedium)
-                            }
-                            items(group,key={it.id()}){x->DirectoryDish(b,x,compact)}
+            }else{
+                if(!compact)BrandBar(b){expand("校区")}
+                FlowRow(header,horizontalArrangement=Arrangement.SpaceBetween,verticalArrangement=Arrangement.Center,
+                    maxItemsInEachRow=if(compact && scale>1.3f)1 else 2){
+                    Text(if(compact)"发现" else "发现餐厅",Modifier.align(Alignment.CenterVertically)
+                        .padding(end=8.dp).width(IntrinsicSize.Max).semantics{heading()},fontWeight=FontWeight.Bold,
+                        fontSize=if(compact)16.sp else 18.sp,lineHeight=if(compact)22.sp else 25.sp)
+                    if(compact){
+                        OutlinedButton({expand("校区")},Modifier.align(Alignment.CenterVertically).heightIn(min=48.dp),
+                            enabled=!b.busy,contentPadding=PaddingValues(horizontal=14.dp)){
+                            Text(scope.campus+"校区",Modifier.weight(1f,fill=false),color=Ink,style=MaterialTheme.typography.titleSmall)
+                            Icon(Icons.Outlined.ExpandMore,null,Modifier.size(18.dp))
                         }
                     }else{
-                        items(result.rows,key={it.s("placeId")}){place->StoreCard(b,place,filter,compact)}
+                        FlowRow(verticalArrangement=Arrangement.Center,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            if(!separateKinds)for(nearby in listOf(false,true)){
+                                Chip(if(nearby)"周边商家" else "校内食堂",nearby==filter.nearby){
+                                    expand("")
+                                    if(nearby!=filter.nearby)d.edit(DirectoryFilter(nearby=nearby))
+                                }
+                            }
+                            Chip("筛选",filter.narrowed,icon=true){expand("筛选")}
+                        }
                     }
-                    if(result.cursor.isNotEmpty())item("next"){
-                        Secondary(if(loading)"正在加载…" else "加载更多 · "+result.rows.size+"/"+result.total,
-                            Modifier.fillMaxWidth(),!loading){wanted=loaded+1}
+                }
+            }
+            if(!inside || searchInside || keepSearch){
+                val holder=if(inside)"搜这家店的菜或窗口" else "搜食堂、窗口、商家或菜名"
+                val hint=if(compact || scale>1.3f){if(inside)"搜店内" else "搜门店"}
+                    else if(inside)holder else "搜店名、窗口或菜品"
+                TextField(filter.q,{
+                    section=""
+                    d.edit(filter.copy(q=it.take(80)))
+                },singleLine=true,modifier=Modifier.fillMaxWidth().semantics{contentDescription=holder}
+                    .border(1.dp,MaterialTheme.colorScheme.outlineVariant,RoundedCornerShape(14.dp)),
+                    shape=RoundedCornerShape(14.dp),textStyle=MaterialTheme.typography.bodyMedium,
+                    colors=TextFieldDefaults.colors(focusedContainerColor=Color.White,unfocusedContainerColor=Color.White,
+                        focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent),
+                    leadingIcon={Icon(Icons.Outlined.Search,null,Modifier.size(20.dp),tint=Jade)},
+                    placeholder={Text(hint,maxLines=1,style=MaterialTheme.typography.bodyMedium)},
+                    trailingIcon=if(filter.q.isEmpty())null else ({
+                        IconButton({d.edit(filter.copy(q=""))},Modifier.size(48.dp)){Icon(Icons.Outlined.Close,"清空搜索")}
+                    }),keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
+                    keyboardActions=KeyboardActions(onSearch={focus.clearFocus()}))
+            }
+            if(failure.isNotEmpty()){
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical=16.dp)){
+                    Text(failure,style=MaterialTheme.typography.bodyMedium)
+                    Secondary("重试",enabled=!b.busy){
+                        if(failure.contains("刷新"))b.refresh() else retry++
+                    }
+                }
+            }else if(result==null){
+                LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical=12.dp))
+            }else{
+                LazyColumn(state=state,modifier=Modifier.fillMaxSize(),
+                    contentPadding=PaddingValues(bottom=18.dp)){
+                    item("controls"){
+                        result.store?.let{shop->
+                            PlanCard(Modifier.fillMaxWidth().padding(vertical=8.dp)){
+                                Text(shop.s("place").placeText(),Modifier.semantics{heading()},
+                                    fontWeight=FontWeight.Bold,fontSize=18.sp,lineHeight=25.sp)
+                                shop.o("ratingSummary").s("branchCode").takeIf{it.isNotBlank()}?.let{Caption("分店编号 $it")}
+                                if((compact || scale>1.3f) && (shop.isDemoDish() || result.rows.any{it.isDemoDish()}))DemoBadge()
+                                Spacer(Modifier.height(8.dp))
+                                ReviewPreview(b,shop.s("placeId"),place=true,summary=shop.optJSONObject("ratingSummary"))
+                            }
+                        }
+                        DirectoryControls(b,filter,section,::expand,result.store,compact,separateKinds)
+                        if(result.rows.isEmpty())
+                            Text("没有符合条件的菜品",Modifier.padding(vertical=18.dp),color=Ink)
+                    }
+                    if(result.rows.isNotEmpty()){
+                        if(inside){
+                            val groups=result.rows.groupBy{it.s("windowId") to it.s("stall")}
+                            for((id,group) in groups){
+                                item("window-$id"){
+                                    if(id.first.isBlank() || groups.size>1 && compact)Text(if(id.first.isBlank())id.second.ifBlank{"窗口"}+" · 待核实" else id.second,
+                                        Modifier.padding(top=16.dp,bottom=5.dp).semantics{heading()},
+                                        style=MaterialTheme.typography.titleMedium)
+                                    else Spacer(Modifier.height(2.dp))
+                                }
+                                items(group,key={it.id()}){x->DirectoryDish(b,x,compact)}
+                            }
+                        }else{
+                            items(result.rows,key={it.s("placeId")}){place->StoreCard(b,place,filter,compact)}
+                        }
+                        if(result.cursor.isNotEmpty())item("next"){
+                            Secondary(if(loading)"正在加载…" else "加载更多 · "+result.rows.size+"/"+result.total,
+                                Modifier.fillMaxWidth(),!loading){wanted=loaded+1}
+                        }
                     }
                 }
             }
@@ -283,17 +330,23 @@ private fun DirectoryPanel(b:Bites,filter:DirectoryFilter,compact:Boolean,load:s
 
 
 @Composable
-private fun Chip(label:String,active:Boolean=false,action:()->Unit){
+private fun Chip(label:String,active:Boolean=false,icon:Boolean=false,action:()->Unit){
     Box(Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{selected=active}
-        .clickable(onClick=action),contentAlignment=Alignment.Center){
-        Text(label,Modifier.background(if(active)Mint else MaterialTheme.colorScheme.surfaceVariant,
-            RoundedCornerShape(11.dp)).padding(horizontal=11.dp,vertical=7.dp),
-            color=if(active)Jade else Muted,style=MaterialTheme.typography.titleSmall)
+        .clickable(role=Role.Button,onClick=action),contentAlignment=Alignment.Center){
+        val pill=RoundedCornerShape(24.dp)
+        Row(Modifier.background(if(active)Mint else Color.White,pill)
+            .border(1.dp,if(active)Color(0xFFF5BFA9) else MaterialTheme.colorScheme.outlineVariant,pill)
+            .padding(horizontal=10.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(4.dp)){
+            if(icon || active)Icon(if(icon)Icons.Outlined.Tune else Icons.Outlined.Check,
+                null,Modifier.size(16.dp),tint=if(active)Jade else Ink)
+            Text(label,color=if(active)Jade else Ink,style=MaterialTheme.typography.bodySmall,fontWeight=FontWeight.SemiBold)
+        }
     }
 }
 
 @Composable
-private fun DirectoryControls(b:Bites,f:DirectoryFilter,section:String,expand:(String)->Unit,shop:J?){
+private fun DirectoryControls(b:Bites,f:DirectoryFilter,section:String,expand:(String)->Unit,shop:J?,compact:Boolean,separateKinds:Boolean){
     val d=b.discovery
     fun apply(next:DirectoryFilter){
         expand("")
@@ -310,31 +363,25 @@ private fun DirectoryControls(b:Bites,f:DirectoryFilter,section:String,expand:(S
             }
         }
     }
-    FlowRow(modifier=Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+    if(shop!=null || separateKinds)FlowRow(modifier=Modifier.fillMaxWidth(),horizontalArrangement=choices){
         if(shop==null){
             for(nearby in listOf(false,true)){
                 val active=f.nearby==nearby
-                Column(Modifier.heightIn(min=48.dp).semantics{selected=active}.clickable{kind(nearby)},
-                    verticalArrangement=Arrangement.Center){
-                    Text(if(nearby)"周边商家" else "校内食堂",color=if(active)Ink else Muted,
-                        style=if(active)MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium)
-                    if(active)Box(Modifier.padding(top=5.dp).width(56.dp).height(3.dp)
-                        .background(Jade,RoundedCornerShape(2.dp)))
-                }
+                Chip(if(nearby)"周边商家" else "校内食堂",active){kind(nearby)}
             }
         }else{
             Chip("全部",f.stall.isEmpty()){apply(f.copy(stall=""))}
             val windows=shop.rows("windows").filter{it.s("windowId").isNotEmpty()}
-            windows.take(2).forEach{w->
+            windows.take(3).forEach{w->
                 val label=w.s("stall")
                 Chip(label,f.stall==label){apply(f.copy(stall=label))}
             }
-            if(windows.size>2)Chip("更多窗口",windows.drop(2).any{it.s("stall")==f.stall}){expand("窗口")}
+            if(windows.size>3)Chip("更多窗口",windows.drop(3).any{it.s("stall")==f.stall}){expand("窗口")}
         }
-        TextButton({expand("筛选")},Modifier.heightIn(min=48.dp)){Text("筛选",color=if(f.narrowed)Jade else Muted)}
+        if(compact)Chip("筛选",f.narrowed,icon=true){expand("筛选")}
     }
     if(section=="窗口")FlowRow(horizontalArrangement=choices){
-        shop?.rows("windows")?.filter{it.s("windowId").isNotEmpty()}?.drop(2)?.forEach{
+        shop?.rows("windows")?.filter{it.s("windowId").isNotEmpty()}?.drop(3)?.forEach{
             Chip(it.s("stall"),f.stall==it.s("stall")){apply(f.copy(stall=it.s("stall")))}
         }
     }
@@ -355,7 +402,7 @@ private fun DirectoryControls(b:Bites,f:DirectoryFilter,section:String,expand:(S
                 OutlinedTextField(budget,{budget=it},label={Text("价格上限（元）")},singleLine=true,
                     keyboardOptions=KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Decimal),
                     isError=budget.isNotBlank() && parseFen(budget)==null)
-                TextButton({apply(f.copy(price=null,maxFen=parseFen(budget)))},enabled=parseFen(budget)!=null){Text("按金额筛选")}
+                Secondary("按金额筛选",enabled=parseFen(budget)!=null){apply(f.copy(price=null,maxFen=parseFen(budget)))}
             }
             "排序" -> FlowRow(horizontalArrangement=choices){
                 b.cfg.strings("sorts").forEach{Chip(it,f.sort==it){apply(f.copy(sort=it))}}
@@ -373,7 +420,12 @@ private fun DirectoryControls(b:Bites,f:DirectoryFilter,section:String,expand:(S
                 }
             }
         }
-        TextButton({expand("")}){Text("收起筛选")}
+        ChoiceGroup {
+            Chip("收起筛选"){expand("")}
+            Secondary("刷新",enabled=!b.busy){expand("");b.refresh()}
+            if(b.undoId.isNotBlank())Secondary("撤销修改",enabled=!b.busy && b.uncertain==null){b.undo()}
+            if(!b.member)Secondary("退出",enabled=!b.busy){b.logout()}
+        }
     }
     if(f.narrowed || f.nearby || !d.photos)FlowRow(horizontalArrangement=choices){
         if(f.nearby)Chip("外卖线索",f.delivery){apply(f.copy(delivery=!f.delivery))}
@@ -384,7 +436,7 @@ private fun DirectoryControls(b:Bites,f:DirectoryFilter,section:String,expand:(S
         if(f.placeName.isNotEmpty())Chip(f.placeName.placeText(),true){apply(f.copy(placeName=""))}
         if(f.sort.isNotEmpty())Chip(f.sort,true){apply(f.copy(sort=""))}
         if(!d.photos && section.isBlank())Chip("图文"){d.photos=true}
-        if(f.narrowed)TextButton({apply(DirectoryFilter(nearby=f.nearby,placeId=f.placeId))}){Text("清空条件")}
+        if(f.narrowed)Chip("清空条件"){apply(DirectoryFilter(nearby=f.nearby,placeId=f.placeId))}
     }
     if(f.delivery){
         val n=b.menu.filter{it.s("delivery").isNotBlank()}.distinctBy{it.s("placeId")}.size
@@ -395,7 +447,7 @@ private fun DirectoryControls(b:Bites,f:DirectoryFilter,section:String,expand:(S
         Row(Modifier.fillMaxWidth().background(Mint,RoundedCornerShape(12.dp)).padding(horizontal=12.dp),
             verticalAlignment=Alignment.CenterVertically){
             Text("待对比 · "+d.leftName,Modifier.weight(1f),color=Jade)
-            TextButton({d.first(null)}){Text("取消对比")}
+            Secondary("取消对比"){d.first(null)}
         }
     }
 }
@@ -408,25 +460,25 @@ private fun priceRange(place:J):String{
 }
 
 @Composable
-private fun StoreSummary(place:J){
+private fun StoreSummary(b:Bites,place:J){
     val total=place.i("total")
     val available=place.i("available")
     val matched=place.i("matched")
-    val label=if(available>0)"本餐已核实 $available 道 · 符合条件 $matched 道" else "参考菜单 · 共 $total 道"
-    FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-        Text(label,color=Muted,style=MaterialTheme.typography.bodySmall)
-        priceRange(place).takeIf{it.isNotBlank()}?.let{Text(it,color=Ink,style=MaterialTheme.typography.titleSmall)}
-    }
-    val summary=place.optJSONObject("ratingSummary")
     val campus=place.s("campus")+if(place.s("kind")=="周边")"周边" else ""
     val location=place.s("locationHint").ifBlank{if(place.s("kind")=="周边")"地址待核实" else "校内"}
-    FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-        Caption("$campus · $location")
-        if(summary!=null){
-            Caption(if(summary.opt("count")==0)"店铺 0 人评价" else "店铺")
-            RatingLabel(summary)
-        }else Caption("店铺评分暂不可用")
+    val hasPrice=!place.isNull("matchedMinPriceCents")
+    FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+        RatingEntry(b,place.optJSONObject("ratingSummary"),place.s("placeId"),place=true,compact=true)
+        if(hasPrice)Text("$matched 道符合 · ¥"+yuan(place.i("matchedMinPriceCents"))+" 起",
+            Modifier.align(Alignment.CenterVertically),color=Ink,style=MaterialTheme.typography.titleSmall)
+        else if(available==0)Text("参考菜单 · 共 $total 道",Modifier.align(Alignment.CenterVertically),
+            color=Muted,style=MaterialTheme.typography.bodySmall)
     }
+    if(!hasPrice && available>0)FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+        Caption("本餐已核实 $available 道 · 符合条件 $matched 道")
+        priceRange(place).takeIf{it.isNotBlank()}?.let{Text(it,color=Ink,style=MaterialTheme.typography.titleSmall)}
+    }
+    Caption("$campus · $location")
     val details=buildList{
         fun count(label:String,n:Int){if(n>0)add("$label $n 道")}
         fun split(totalKey:String,aKey:String,aLabel:String,bKey:String,bLabel:String,fallback:String){
@@ -455,73 +507,123 @@ private fun StoreCard(b:Bites,place:J,filter:DirectoryFilter,compact:Boolean){
     val d=b.discovery
     val id=place.s("placeId")
     val searching=filter.q.isNotBlank() || filter.narrowed
-    val covers=place.rows("covers").mapNotNull{photo->
+    val covers=(place.rows("covers")+listOfNotNull(place.optJSONObject("thirdCover"))).mapNotNull{photo->
         val offer=b.menu.firstOrNull{it.id()==photo.s("offerId") && it.s("placeId")==id}
         offer?.authorizedPhoto(photoTime(offer.optJSONObject("media")))?.takeIf{it.s("url")==photo.s("url")}
-    }.distinctBy{it.s("sha256")}.take(2)
+    }.distinctBy{it.s("sha256")}.take(3)
     val focus=LocalFocusManager.current
-    Column(Modifier.fillMaxWidth().padding(vertical=9.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-        Column(Modifier.fillMaxWidth().clickable(enabled=!b.busy,onClickLabel="进店"){
+    PlanCard(Modifier.fillMaxWidth().padding(top=10.dp).clip(RoundedCornerShape(20.dp)),padding=0.dp){
+        Column(Modifier.fillMaxWidth().clickable(enabled=!b.busy,onClickLabel="进店",role=Role.Button){
             focus.clearFocus()
             d.enter(id)
         }){
-            Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
-                if(covers.isEmpty() && !searching && !compact){
-                    Icon(Icons.Outlined.Restaurant,null,Modifier.padding(end=8.dp).size(21.dp),tint=Muted)
-                }
-                Text(place.s("place").placeText(),Modifier.weight(1f).semantics{heading()},
-                    style=if(compact)MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall)
-                Text("进店",color=Jade,style=MaterialTheme.typography.titleSmall)
-                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight,null,Modifier.size(20.dp),tint=Jade)
-            }
-            StoreSummary(place)
             if(d.photos && !searching && covers.isNotEmpty()){
-                Row(Modifier.fillMaxWidth().padding(top=9.dp),horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                    covers.forEachIndexed{i,photo->
-                        CloudPhoto(photo,Modifier.weight(if(i==0)1.45f else 1f).height(104.dp))
+                Row(Modifier.fillMaxWidth().height(if(compact)112.dp else 160.dp),
+                    horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                    CloudPhoto(covers.first(),Modifier.weight(1.65f).fillMaxHeight())
+                    if(covers.size>1)Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                        covers.drop(1).forEach{CloudPhoto(it,Modifier.fillMaxWidth().weight(1f))}
                     }
                 }
             }
+            Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(horizontal=12.dp),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                if(covers.isEmpty() && !searching && !compact)
+                    Icon(Icons.Outlined.Restaurant,null,Modifier.size(21.dp),tint=Muted)
+                Column(Modifier.weight(1f)){
+                    Text(place.s("place").placeText(),Modifier.semantics{heading()},fontWeight=FontWeight.Bold,
+                        fontSize=if(compact)16.sp else 18.sp,lineHeight=if(compact)22.sp else 25.sp)
+                    place.o("ratingSummary").s("branchCode").takeIf{it.isNotBlank()}?.let{Caption("分店编号 $it")}
+                }
+                Row(Modifier.background(Mint,RoundedCornerShape(20.dp)).padding(start=10.dp,end=5.dp,top=6.dp,bottom=6.dp),
+                    verticalAlignment=Alignment.CenterVertically){
+                    Text("进店",color=Jade,style=MaterialTheme.typography.titleSmall)
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight,null,Modifier.size(18.dp),tint=Jade)
+                }
+            }
         }
-        if(searching){
-            val hits=place.rows("hits")
-            hits.forEach{DirectoryDish(b,it,compact)}
-            val more=place.i("hitCount")-hits.size
-            if(more>0)TextButton({focus.clearFocus();d.enter(id,true)}){Text("再看 $more 道符合筛选的菜")}
+        Column(Modifier.padding(start=12.dp,end=12.dp,bottom=10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+            StoreSummary(b,place)
+            if(searching){
+                val hits=place.rows("hits")
+                hits.forEach{HorizontalDivider();DirectoryDish(b,it,compact)}
+                val more=place.i("hitCount")-hits.size
+                if(more>0)Secondary("再看 $more 道符合筛选的菜",enabled=!b.busy){focus.clearFocus();d.enter(id,true)}
+            }
         }
     }
-    HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
 }
 
 @Composable
 private fun DirectoryDish(b:Bites,x:J,compact:Boolean){
     val image=x.authorizedPhoto(photoTime(x.optJSONObject("media")))
     val focus=LocalFocusManager.current
-    Row(Modifier.fillMaxWidth().heightIn(min=56.dp).clickable(enabled=!b.busy){
-        focus.clearFocus()
-        b.go(Route.Detail,x)
-    }.padding(vertical=9.dp),verticalAlignment=Alignment.CenterVertically,
-        horizontalArrangement=Arrangement.spacedBy(10.dp)){
-        val stackPhoto=compact && LocalDensity.current.fontScale>1.2f && image!=null
-        if(b.discovery.photos && !stackPhoto){
-            if(image!=null)CloudPhoto(image,Modifier.size(76.dp))
-            else Icon(Icons.Outlined.Restaurant,"暂无可用图片",Modifier.size(24.dp),tint=Muted)
-        }
-        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
-            if(b.discovery.photos && stackPhoto)CloudPhoto(image,Modifier.fillMaxWidth().height(104.dp))
-            FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                Text(x.s("name"),style=MaterialTheme.typography.titleMedium)
-                Text(x.money(),color=if(x.active(b))Ink else Muted,style=MaterialTheme.typography.titleSmall)
+    val d=b.discovery
+    val active=x.active(b)
+    val matches=active && x.optBoolean("matches")
+    val show=d.photos && image!=null
+    val stack=compact || LocalDensity.current.fontScale>1.3f
+    val source=when{
+        !active -> x.supplyNote()
+        !matches -> x.s("matchReason").ifBlank{"不符合本餐条件"}
+        else -> ""
+    }
+    fun details(){focus.clearFocus();b.go(Route.Detail,x)}
+    PlanCard(Modifier.fillMaxWidth().padding(vertical=4.dp),padding=10.dp){
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+            if(d.photos && !stack){
+                if(show)CloudPhoto(image,Modifier.size(92.dp).clickable(enabled=!b.busy,onClickLabel="查看菜品",onClick=::details))
+                else Box(Modifier.size(72.dp).background(Oat,RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center){
+                    Icon(Icons.Outlined.ImageNotSupported,"暂无可用图片",Modifier.size(28.dp),tint=Muted)
+                }
             }
-            val detail=listOf(x.s("stall"),x.s("spec").ifBlank{"规格不详"},x.s("category"),
-                x.strings("tags").take(2).joinToString(" · ")).filter{it.isNotBlank()}
-            Caption(detail.joinToString(" · "))
-            OfferRatings(x,includeStore=false)
-            val source=if(x.active(b)){
-                val at=stampTime(x.optLong("verifiedAt"),b.cfg)
-                (if(x.optBoolean("matches"))"符合条件 · " else "")+x.s("supplySource")+" "+at
-            }else (if(!x.isNull("priceCents"))"参考价 · " else "")+x.supplyNote()
-            Text(source,style=MaterialTheme.typography.labelSmall,color=if(x.active(b))Jade else Muted)
+            Column(Modifier.weight(1f)){
+                val detail=listOf(x.s("stall"),x.s("spec").ifBlank{"规格不详"}).filter(String::isNotBlank).joinToString(" · ")
+                @Composable fun title(){
+                    Text(x.s("name"),fontSize=16.sp,fontWeight=FontWeight.Bold,lineHeight=22.sp)
+                }
+                @Composable fun price(){
+                    Text(x.mealPrice(),color=if(active)Jade else Muted,style=MaterialTheme.typography.titleSmall)
+                }
+                val link=Modifier.heightIn(min=48.dp)
+                    .clickable(enabled=!b.busy,onClickLabel="查看菜品",role=Role.Button,onClick=::details)
+                BoxWithConstraints(Modifier.fillMaxWidth()){
+                    if(stack || maxWidth.value/LocalDensity.current.fontScale<242){
+                        Column(Modifier.fillMaxWidth()){
+                            Column(Modifier.fillMaxWidth().then(link),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                                if(show && stack)CloudPhoto(image,Modifier.fillMaxWidth().height(104.dp))
+                                if(!show && stack && d.photos)Icon(Icons.Outlined.ImageNotSupported,"暂无可用图片",Modifier.size(18.dp),tint=Muted)
+                                FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){title();price()}
+                                Caption(detail)
+                            }
+                            RatingEntry(b,x.optJSONObject("ratingSummary"),x.id(),compact=true)
+                        }
+                    }else{
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            Column(Modifier.weight(1f).then(link),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                                title()
+                                Caption(detail)
+                            }
+                            Column(Modifier.widthIn(max=135.dp),horizontalAlignment=Alignment.End){
+                                price()
+                                RatingEntry(b,x.optJSONObject("ratingSummary"),x.id(),compact=true)
+                            }
+                        }
+                    }
+                }
+                if(source.isNotBlank())Caption((if(!active && !x.isNull("priceCents"))"参考价 · " else "")+source)
+                FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    Secondary(when(d.left){""->"加入对比";x.id()->"取消对比";else->"查看对比"},enabled=!b.busy){
+                        focus.clearFocus()
+                        when(d.left){
+                            ""->d.first(x)
+                            x.id()->d.first(null)
+                            else->b.compare(obj("id" to d.left),x)
+                        }
+                    }
+                    if(matches)Primary("选这道",enabled=!b.busy){focus.clearFocus();b.choose(x)}
+                }
+            }
         }
     }
 }

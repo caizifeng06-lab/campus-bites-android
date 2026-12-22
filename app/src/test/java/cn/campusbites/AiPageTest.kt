@@ -2,6 +2,7 @@ package cn.campusbites
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import java.net.SocketTimeoutException
 import java.util.UUID
@@ -130,6 +131,9 @@ class AiPageTest {
         ui.onNodeWithText(example).performClick()
         consent().performClick()
         ui.onNodeWithText("三丝汤面").assertIsDisplayed()
+        for(label in listOf("详情","收藏","去记餐","换一批","为什么推荐这些？")){
+            ui.onNodeWithText(label).assertHasClickAction().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        }
         ui.onNodeWithText("为什么推荐这些？").performClick()
         ui.onNodeWithText("它比较清淡，价格也在预算内。").assertIsDisplayed()
         emptyResult().assertDoesNotExist()

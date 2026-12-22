@@ -31,16 +31,16 @@ class PlaceReviewTest {
                 RatingEditor(b,J(),listOf("出品稳定"),"",{}, {writes++})
             }
         }}
-        ui.onNodeWithText("发布评价").assertIsNotEnabled()
+        ui.onNodeWithText("预览评价").assertIsNotEnabled()
         ui.onNodeWithText("2 星").performClick()
         ui.onNodeWithText("出品稳定").performClick()
-        ui.onNodeWithText("发布评价").performClick()
+        ui.onNodeWithText("预览评价").performClick()
         ui.onNodeWithText("2 星 · 出品稳定").assertIsDisplayed()
         ui.onNodeWithText("短评（选填）").assertDoesNotExist()
         assertEquals(0,writes)
         ui.onNodeWithText("取消").performClick()
         assertEquals(0,writes)
-        ui.onNodeWithText("发布评价").performClick()
+        ui.onNodeWithText("预览评价").performClick()
         ui.onNodeWithText("确认发布").performClick()
         assertEquals(1,writes)
     }

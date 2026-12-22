@@ -14,6 +14,16 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 
 @Composable
+private fun AnswerAction(label:String,enabled:Boolean,action:()->Unit) {
+    OutlinedButton(action,Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp),enabled=enabled,
+        border=BorderStroke(1.dp,DividerA),shape=RoundedCornerShape(14.dp),
+        colors=ButtonDefaults.outlinedButtonColors(containerColor=Color.White,contentColor=Spice),
+        contentPadding=PaddingValues(horizontal=10.dp,vertical=6.dp)){
+        Text(label,style=MaterialTheme.typography.titleSmall)
+    }
+}
+
+@Composable
 internal fun AiResponse(preview:AiPreview,me:J,enabled:Boolean,select:(J,Route)->Unit,
                         ask:(String)->Unit,openEntry:()->Unit){
     val turn=preview.turn
@@ -35,8 +45,8 @@ internal fun AiResponse(preview:AiPreview,me:J,enabled:Boolean,select:(J,Route)-
         }
         if(cards!=null && cards.items.isNotEmpty() && turn.entry==null){
             FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                TextButton({showCards=!showCards}){Text(if(showCards)"收起菜品" else "查看刚才的菜品")}
-                TextButton({ask("换一批")},enabled=enabled){Text("换一批")}
+                AnswerAction(if(showCards)"收起菜品" else "查看刚才的菜品",enabled){showCards=!showCards}
+                AnswerAction("换一批",enabled){ask("换一批")}
             }
         }
     }
@@ -44,7 +54,7 @@ internal fun AiResponse(preview:AiPreview,me:J,enabled:Boolean,select:(J,Route)-
         AiAnswer(cards,me,enabled,select,if(text==null && preview.turn!=null)ask else null)
     }
     if(preview.history.isNotEmpty()){
-        TextButton({showHistory=!showHistory}){Text(if(showHistory)"收起对话" else "之前的对话")}
+        AnswerAction(if(showHistory)"收起对话" else "之前的对话",enabled){showHistory=!showHistory}
         if(showHistory)preview.history.asReversed().forEach{exchange->
             HorizontalDivider()
             Text(exchange.question,style=MaterialTheme.typography.titleSmall)
@@ -82,8 +92,9 @@ private fun AiAnswer(cards:ToolResult,me:J,enabled:Boolean,select:(J,Route)->Uni
         if(follow!=null && rows.isNotEmpty()){
             FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 listOf("为什么推荐这些？","换一批").forEach{label->
-                    OutlinedButton({follow(label)},enabled=enabled){Text(label,style=MaterialTheme.typography.titleSmall)}
+                    AnswerAction(label,enabled){follow(label)}
                 }
+                if(rows.size>=2 && !cards.places)AnswerAction("比较前两道",enabled){select(rows[0],Route.Compare)}
             }
         }
         if(rows.isEmpty())Text("预算和忌口均已保留。可以换个口味再问我。")
@@ -109,7 +120,7 @@ private fun AiAnswer(cards:ToolResult,me:J,enabled:Boolean,select:(J,Route)->Uni
                     Text("¥"+yuan(x.i("priceCents")),style=MaterialTheme.typography.titleMedium,color=Jade)
                 }
                 FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                    TextButton({select(x,Route.Detail)},enabled=enabled){Text("代表菜详情")}
+                    AnswerAction("代表菜详情",enabled){select(x,Route.Detail)}
                     Button({select(x,Route.Discover)},enabled=enabled){Text("进店看菜单")}
                 }
                 return@Column
@@ -127,10 +138,10 @@ private fun AiAnswer(cards:ToolResult,me:J,enabled:Boolean,select:(J,Route)->Uni
                 }
             }
             FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                TextButton({select(x,Route.Detail)},enabled=enabled){Text("详情")}
+                AnswerAction("详情",enabled){select(x,Route.Detail)}
                 if(cards.action=="choose"){
-                    TextButton({select(x,Route.Favorite)},enabled=enabled && !saved){Text(if(saved)"已收藏" else "收藏")}
-                    TextButton({select(x,Route.Eat)},enabled=enabled){Text("去记餐")}
+                    AnswerAction(if(saved)"已收藏" else "收藏",enabled && !saved){select(x,Route.Favorite)}
+                    AnswerAction("去记餐",enabled){select(x,Route.Eat)}
                     Button({select(x,Route.Home)},enabled=enabled){Text("就吃这道")}
                 }else if(cards.action=="meal"){
                     Button({select(x,Route.Eat)},enabled=enabled){Text("去记餐")}
@@ -140,5 +151,5 @@ private fun AiAnswer(cards:ToolResult,me:J,enabled:Boolean,select:(J,Route)->Uni
             }
         }
     }
-    if(rows.size>=2 && !cards.places)Secondary("比较前两道",Modifier.fillMaxWidth(),enabled){select(rows[0],Route.Compare)}
+    if(follow==null && rows.size>=2 && !cards.places)Secondary("比较前两道",Modifier.fillMaxWidth(),enabled){select(rows[0],Route.Compare)}
 }
