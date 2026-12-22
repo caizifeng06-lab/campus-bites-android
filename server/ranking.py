@@ -6,8 +6,9 @@ from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
 if __package__:
-    from . import catalog_store as store, policy, public_api as api, reviews
+    from . import explore, catalog_store as store, policy, public_api as api, reviews
 else:
+    import explore
     import catalog_store as store
     import policy
     import public_api as api
@@ -15,7 +16,8 @@ else:
 
 Problem = store.Problem
 FIELDS = {"campus", "period", "day", "budget", "place", "light", "strict", "yesterday", "exclude",
-          "skipped", "seen", "previous", "action", "offer", "revision", "rating_version", *api.PINS}
+          "skipped", "seen", "previous", "action", "offer", "revision", "rating_version", *api.PINS,
+          "explore","lockTag","anchor","yesterdayPlace","avoidCategories","softLikes"}
 
 
 def _check(condition, error="bad_selection"):
@@ -58,7 +60,7 @@ def _request(conn, state, body, *, require_version=False):
     meta.update(day=body["day"], period=body["period"])
     profile = (state or {}).get("profile", {})
     effective = {}
-    for key in ("light", "strict", "yesterday"):
+    for key in ("light", "strict", "yesterday", "yesterdayPlace", "explore"):
         value = body.get(key, False)
         _check(type(value) is bool)
         effective[key] = value
@@ -68,8 +70,18 @@ def _request(conn, state, body, *, require_version=False):
     _check(type(strict_profile) is bool, "bad_restriction")
     effective["strictSource"] = "profile" if strict_profile else "meal" if effective["strict"] else "default"
     effective["strict"] = strict_profile or effective["strict"]
-    if effective["yesterday"] and state is None:
+    if (effective["yesterday"] or effective["yesterdayPlace"]) and state is None:
         raise Problem(401, "login_required")
+    lock = body.get("lockTag","")
+    _check(type(lock) is str and (not lock or effective["explore"] and lock in cfg["tags"]))
+    anchor = _id(body["anchor"]) if "anchor" in body else ""
+    _check(not anchor or effective["explore"])
+    likes = _list(body.get("softLikes",[]))
+    excluded = _list(body.get("avoidCategories",[]))
+    _check(set(likes)<=set(cfg["tags"]) and set(excluded)<=set(cfg["categories"]),"unknown_restriction")
+    effective.update(lockTag=lock,anchor=anchor,softLikes=likes,avoidCategories=excluded)
+    history = explore.recent(conn,state,body["day"])
+    effective.update(yesterdayPlaces=history["places"],unknownYesterdayPlaces=history["unknown"])
     if "budget" in body:
         budget, source = body["budget"], "meal"
     elif profile.get("budget") is not None:
@@ -152,6 +164,12 @@ def _unavailable(row, meta):
 
 
 def _exclude(row, f, signals, batch):
+    if f.get("lockTag") and f["lockTag"] not in row["tags"]:
+        return "不含锁定标签"
+    if row["category"] in f.get("avoidCategories",[]):
+        return "本餐排除类别"
+    if f.get("yesterdayPlace") and row.get("placeId") in f["yesterdayPlaces"]:
+        return "昨天已去过"
     if f["place"] and row["place"] != f["place"]:
         return "地点不符"
     if row["id"] in f["skipped"]:
@@ -222,6 +240,11 @@ def _ranked(row, cfg, f, signals, previous, omit=None):
             if points:
                 factors.append(dict(key=key, label=reason, source=sources[key], points=points))
             reasons.append(reason)
+    if previous is None:
+        for key,label,points,source in explore.bonuses(row,signals,f,tags):
+            if key!=omit:
+                factors.append(dict(key=key,label=label,source=source,points=points))
+                reasons.append(label)
     quality = signals.get("offerPoints",{}).get(row["id"])
     if quality and omit!="offerRating":
         label = "菜品口碑高于同校平均" if quality>0 else "菜品口碑低于同校平均"
@@ -241,6 +264,11 @@ def _ranked(row, cfg, f, signals, previous, omit=None):
 
 def _order(row):
     return -row["score"], row["priceCents"], row["id"]
+
+
+def _ordered(rows, f):
+    ordered = sorted(rows,key=_order)
+    return explore.diversify(ordered) if f.get("explore") else ordered
 
 
 def _gap(cents):
@@ -265,7 +293,7 @@ def _explain(choices, cfg, f, signals, action):
                 # Removing a taste may admit a third tag into the two counted preferences.
                 rescored = (_ranked(other, cfg, f, signals, None, key) for other in choices)
                 alternate[key] = {other["id"]: pos for pos, other in
-                                  enumerate(sorted(rescored, key=_order), 1)}
+                                  enumerate(_ordered(rescored,f), 1)}
             without = alternate[key][row["id"]] if normal else rank
             factor.update(withoutRank=without, promoted=normal and without > rank and factor["points"] > 0)
         promoted = [x for x in row["factors"] if x["promoted"]]
@@ -284,7 +312,7 @@ def _explain(choices, cfg, f, signals, action):
             fact = decisive["label"]+"，因此排到前面"
         elif rank == 1 and signals["recent"] and row["id"] not in signals["recent"] and any(
                 r["id"] in signals["recent"] for r in choices):
-            restored = sorted((_ranked(other,cfg,f,signals,None,"recent") for other in choices),key=_order)
+            restored = _ordered((_ranked(other,cfg,f,signals,None,"recent") for other in choices),f)
             position = next(i for i,other in enumerate(restored,1) if other["id"] == row["id"])
             if position > 1:
                 row["comparison"] = dict(key="recent",label="近期吃过",source="meals",withoutRank=position)
@@ -307,6 +335,8 @@ def _explain(choices, cfg, f, signals, action):
             fact = f"{len(choices)} 道中价格最低"
         else:
             fact = f"符合条件的 {len(choices)} 道之一"
+        if f.get("lockTag") and normal:
+            fact = "保留"+f["lockTag"]+" · "+fact
         row["shortReason"] = fact+" · "+_gap(gap)
     return visible
 
@@ -380,6 +410,9 @@ def select(conn, state, body):
     else:
         rows = list(store.select_items(conn, meta["campus"], meta["day"], meta["period"]))
         signals = _signals(cfg, meta, state, rows)
+        if f["explore"]:
+            signals["activity"]=explore.recent(conn,state,meta["day"])
+            signals["anchor"]=next((r for r in rows if r["id"]==f["anchor"]),None)
         if body.get("action") == "replace":
             previous = next((r for r in rows if r["id"] == body["previous"]), None)
             if previous is None:
@@ -409,7 +442,7 @@ def select(conn, state, body):
             window = previous["windowId"]
             choices.sort(key=lambda r: (not (window and window == r["windowId"]), r["priceCents"], r["id"]))
         else:
-            choices.sort(key=_order)
+            choices = _ordered(choices,f)
         if choices:
             status = "ok"
         elif not available:
@@ -437,6 +470,7 @@ def select(conn, state, body):
     revision = (state or {}).get("revision")
     yesterday = (date.fromisoformat(meta["day"])-timedelta(days=1)).isoformat()
     return dict(meta, effective=f, state=status, items=items, total=len(choices),
+                exploration=dict(samples=(signals or {}).get("activity",{}).get("samples",0)),
                 profileRevision=(state or {}).get("profileRevision",revision),
                 requestVersion=_fingerprint(meta,revision,body,choices,failures), explanationVersion="explain-1",
                 yesterdayRecords=sum(m["day"] == yesterday for m in (state or {}).get("meals",[])),

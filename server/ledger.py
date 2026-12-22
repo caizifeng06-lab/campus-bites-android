@@ -40,6 +40,10 @@ CREATE TABLE IF NOT EXISTS selection_history(
   uid TEXT REFERENCES ledger_heads, id TEXT NOT NULL, day TEXT NOT NULL, period TEXT NOT NULL,
   ids TEXT NOT NULL, chosen TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(uid,id)
 );
+CREATE TABLE IF NOT EXISTS exploration_choices(
+ uid TEXT NOT NULL, id TEXT NOT NULL, outcome TEXT NOT NULL, PRIMARY KEY(uid,id),
+ FOREIGN KEY(uid,id) REFERENCES selection_history(uid,id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS ledger_requests(
   uid TEXT REFERENCES ledger_heads, request_id TEXT NOT NULL, digest BLOB NOT NULL,
   resource TEXT NOT NULL, revision INTEGER NOT NULL, at INTEGER NOT NULL, result TEXT,
@@ -184,9 +188,12 @@ def state(conn, uid):
             FROM meals m LEFT JOIN feedback f ON m.uid=f.uid AND m.id=f.meal_id
             WHERE m.uid=? ORDER BY m.at DESC,m.rowid""", (uid,)):
         result["meals"].append(dict(row))
+    outcomes = dict(conn.execute("SELECT id,outcome FROM exploration_choices WHERE uid=?",(uid,)))
     for row in conn.execute("""SELECT id,day,period,ids,chosen,at FROM selection_history
                             WHERE uid=? ORDER BY at DESC,rowid""", (uid,)):
         result["history"].append(dict(row, ids=json.loads(row["ids"])))
+        if row["id"] in outcomes:
+            result["history"][-1]["exploration"]=outcomes[row["id"]]
     return result
 
 
@@ -243,6 +250,8 @@ def write(conn, uid, area, field, value):
         else:
             conn.execute("INSERT INTO selection_history VALUES(?,?,?,?,?,?,?)",
                          (uid,field,value["day"],value["period"],dump(value["ids"]),value["chosen"],value["at"]))
+            if "exploration" in value:
+                conn.execute("INSERT INTO exploration_choices VALUES(?,?,?)",(uid,field,value["exploration"]))
     else:
         raise ValueError("unrecognized ledger resource")
 
@@ -436,8 +445,14 @@ def patch(conn, personal, area, data, now):
         if "context" in data:
             context=data["context"]
             need(type(context) is dict and all(context.get(k)==data[k] for k in ("day","period")))
-            selected(conn,personal,dict(offer=data["chosen"],context=context),"meals")
+            offer = selected(conn,personal,dict(offer=data["chosen"],context=context),"meals")
             data={k:v for k,v in data.items() if k!="context"}
+            if context.get("explore"):
+                if __package__:
+                    from . import explore
+                else:
+                    import explore
+                data["exploration"]=explore.outcome(explore.recent(conn,personal,data["day"]),offer)
         ids = data["ids"]
         need(type(ids) is list and 1<=len(ids)<=cfg["topN"] and all(isinstance(x,str) for x in ids))
         need(len(set(ids))==len(ids) and data["chosen"] in ["",*ids] and data["period"] in cfg["periods"])
