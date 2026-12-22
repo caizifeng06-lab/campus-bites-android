@@ -24,6 +24,19 @@ KEPT,RELEASED='香菇滑鸡饭','菌菇汤面'
 LAST='按当前供应和常用条件试算，实际结果会随时段和供应变化。'
 
 
+class TrialUI(UI):
+    def scroll(self,reverse=False):
+        rows=self.nodes()
+        frames=[bounds(n) for n in rows if n.get('scrollable')=='true']
+        if not frames:
+            return super().scroll(reverse)
+        # The pinned actions may have their own small scrollable viewport.
+        l,t,r,b=max(frames,key=layout.area)
+        x=(l+r)//2
+        low,high=t+(b-t)*2//3,t+(b-t)//3
+        self.swipe(x,high if reverse else low,x,low if reverse else high)
+
+
 def controls(rows,content,bottom):
     tabs=tab_rects(rows)
     assert all(layout.target_size(t,NARROW,content)['usable'] for t in tabs)
@@ -172,7 +185,7 @@ def trial(ui,db,proxy,rec,case):
     case.update(previews=len(case['trials']),saveTaps=count,mealWrites=1,mealsAfterUndo=0)
 
 
-def run(out):
+def run(out,trial_only=False):
     out=out.absolute()
     if not __debug__ or out.exists() or out.resolve()!=out or ROOT in out.parents:
         raise Blocked('use a new external private directory with assertions enabled')
@@ -190,7 +203,10 @@ def run(out):
             layout.guard(serial,owner)
             assert 'Success' in adb(serial,'install',str(APK),timeout=120)
             with layout.restore(serial,owner):
-                for size,task,user,other in ((PRIMARY,direct,receipt.B,receipt.A),(NARROW,trial,receipt.A,receipt.B)):
+                tasks=((PRIMARY,direct,receipt.B,receipt.A),(NARROW,trial,receipt.A,receipt.B))
+                if trial_only:
+                    tasks=tasks[1:]
+                for size,task,user,other in tasks:
                     key='target-'+task.__name__
                     case=dict(id=key,status='INCOMPLETE',display=asdict(size))
                     report['cases'].append(case)
@@ -198,7 +214,7 @@ def run(out):
                     save(path,report)
                     if size!=PRIMARY:
                         layout.set_screen(serial,owner,f'{size.width}x{size.height}',str(size.dpi),size)
-                    with UI(serial,out) as ui:
+                    with (TrialUI if task==trial else UI)(serial,out) as ui:
                         layout.guard(serial,owner)
                         report['installedSha256']=installed_hashes(digest,ui)
                         untouched=receipt.identity(db,other)
@@ -228,7 +244,7 @@ def run(out):
                         installed_hashes(digest,ui)
             layout.guard(serial,owner)
             assert read_screen(serial)==PRIMARY
-        if len(report['cases'])!=2 or any(c['status']!='CAPTURED' for c in report['cases']):
+        if len(report['cases'])!=len(tasks) or any(c['status']!='CAPTURED' for c in report['cases']):
             report['status']='FAILED'
             raise AssertionError('inspect target-receipt.json and original artifacts')
         report['status']='CAPTURED'
@@ -239,4 +255,6 @@ def run(out):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out',type=Path)
-    run(parser.parse_args().out)
+    parser.add_argument('--trial-only',action='store_true')
+    args=parser.parse_args()
+    run(args.out,args.trial_only)

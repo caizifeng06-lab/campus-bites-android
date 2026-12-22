@@ -121,7 +121,8 @@ def shot(ui,rec,journal,tag,visible):
 
 def refresh(ui):
     index=len(requests)
-    ui.tap('刷新',True)
+    # Home keeps Refresh below the alternatives. The journal has a toolbar action.
+    findtap(ui,'刷新')
     limit=monotonic()+10
     while not any(r['path']=='/v2/bootstrap' and r['status']==200 for r in requests[index:]):
         assert monotonic()<limit,'bootstrap did not complete'

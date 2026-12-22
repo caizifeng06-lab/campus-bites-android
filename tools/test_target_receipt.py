@@ -26,6 +26,14 @@ def event(path):
 
 
 class TargetReceipt(unittest.TestCase):
+    def test_middle_swipe_avoids_sticky_apply_control(self):
+        ui=Mock()
+        ui.nodes.return_value=[{'bounds':'[0,0][640,1688]'},
+                              {'bounds':'[0,184][640,1110]','scrollable':'true'}]
+        t.TrialUI.scroll(ui)
+        x,y,u,v=ui.swipe.call_args.args
+        self.assertTrue(0<x==u<640 and 184<v<y<1110)
+
     def test_current_tab_has_bounds_even_without_click(self):
         rows=nodes()
         rows[0].update(clickable='false',selected='true',focusable='true')

@@ -12,6 +12,18 @@ def node(i, text, box, parent=-1, desc="", click=False):
 
 
 class LayoutChecks(unittest.TestCase):
+    def test_returning_to_filters_does_not_guarantee_the_badge_is_visible(self):
+        ui=Mock()
+        near=[node(0,"调整条件",(24,100,192,168))]
+        badge=node(1,lj.a11y_choice.BADGE,(36,300,1040,375))
+        ui.nodes.side_effect=[near,near+[badge]]
+        lj.restore_heading(ui)
+        ui.scroll.assert_called_once_with(True)
+        ui.nodes.side_effect=None
+        ui.nodes.return_value=near
+        with self.assertRaises(AssertionError):
+            lj.restore_heading(ui)
+
     def test_failure_location_does_not_export_text_or_stack_paths(self):
         import a11y_choice as choice
         hidden="synthetic-sensitive-sample"
@@ -159,6 +171,7 @@ class LayoutChecks(unittest.TestCase):
         ui.nodes.return_value=self.rows+[node(i,label,(80,400,800,600),0,click=True)
                                       for i,label in enumerate(("取消选定","刷新","调整条件","吃过了，记一餐"),7)]
         ui.wait.return_value={"bounds":"[80,400][800,600]"}
+        ui.nodes.return_value.append(node(90,lj.a11y_choice.BADGE,(50,180,900,240)))
         for view in ui.nodes.return_value:
             view["class"]="android.view.View"
         ui.focus.return_value=False

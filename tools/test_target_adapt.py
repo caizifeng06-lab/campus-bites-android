@@ -32,6 +32,13 @@ def nodes(width,checked=False):
 
 
 class TargetAdapt(unittest.TestCase):
+    def test_swipe_starts_inside_body_above_exit_gap(self):
+        from unittest.mock import Mock
+        ui=Mock()
+        a.scroll_compare(ui,(32,1280,608,1408),[0,48,640,1592])
+        x,low,x2,high=ui.swipe.call_args.args
+        self.assertTrue(32<x==x2<608 and 160<high<low<1264)
+
     def test_current_tab_is_selected_and_focusable_but_has_no_navigation_action(self):
         for screen in a.SCREENS:
             viewport=[0,48,screen.width,1592]

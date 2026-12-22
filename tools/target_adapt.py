@@ -115,6 +115,14 @@ def press(ui,rect):
     settled(ui)
 
 
+def scroll_compare(ui,exit_box,content):
+    l,top,r,_=content
+    x=(exit_box[0]+exit_box[2])//2
+    span=exit_box[1]-top
+    assert l<x<r and span>=320
+    ui.swipe(x,top+span*2//3,x,top+span//3)
+
+
 def compare(ui,rec,screen,row,api):
     left,right,_,price,location=PAIRS[0]
     findtap(ui,'发现')
@@ -137,9 +145,16 @@ def compare(ui,rec,screen,row,api):
     row['top']=exit_rect(ui.nodes(),screen,content)
     before=ui.actions.get('swipe',0)
     for label in (left,right,END):
-        find(ui,label)
-    # Reach the bottom, even when just the first line of the disclaimer was visible.
-    ui.scroll()
+        for _ in range(14):
+            rows=ui.nodes()
+            assert exit_rect(rows,screen,content)==row['top']
+            if any(n['text']==label and bounds(n)[3]-bounds(n)[1]>=24 for n in rows):
+                break
+            scroll_compare(ui,row['top'],content)
+        else:
+            raise AssertionError('missing comparison text in scrollable body')
+    # Reach the bottom even if only one line of the disclaimer is visible.
+    scroll_compare(ui,row['top'],content)
     ui.wait(END,10,True)
     content=frame(ui,rec,'bottom')
     rows=ui.nodes()
@@ -223,7 +238,7 @@ def consent(ui,rec,screen,row,api):
     frame(ui,rec,'returned')
 
 
-def run(out):
+def run(out,narrow_compare=False):
     out=out.absolute()
     if not __debug__ or out.exists() or out.resolve()!=out or ROOT in out.parents:
         raise Blocked('enable assertions and use a new external private directory')
@@ -245,12 +260,12 @@ def run(out):
             layout.guard(serial,owner)
             media.install_card(serial)
             with layout.restore(serial,owner):
-                for screen in SCREENS:
+                for screen in (SCREENS[:1] if narrow_compare else SCREENS):
                     layout.set_screen(serial,owner,f'{screen.width}x{screen.height}',str(screen.dpi),screen)
                     with UI(serial,out) as ui:
                         layout.guard(serial,owner)
                         report['installedSha256']=installed_hashes(digest,ui)
-                        for task in (compare,consent):
+                        for task in ((compare,) if narrow_compare else (compare,consent)):
                             key=f'{task.__name__}-{screen.width//2}-20'
                             row=dict(id=key,screen=asdict(screen),status='INCOMPLETE')
                             report['cases'].append(row)
@@ -287,7 +302,7 @@ def run(out):
                         installed_hashes(digest,ui)
             layout.guard(serial,owner)
             assert read_screen(serial)==PRIMARY
-        if len(report['cases'])!=4 or any(r['status']!='CAPTURED' for r in report['cases']):
+        if len(report['cases'])!=(1 if narrow_compare else 4) or any(r['status']!='CAPTURED' for r in report['cases']):
             report['status']='FAILED'
             raise AssertionError('inspect target-adapt.json and original artifacts')
         report['status']='CAPTURED'
@@ -298,4 +313,6 @@ def run(out):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out',type=Path)
-    run(parser.parse_args().out)
+    parser.add_argument('--narrow-compare',action='store_true')
+    args=parser.parse_args()
+    run(args.out,args.narrow_compare)

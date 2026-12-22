@@ -10,6 +10,20 @@ from lab import Blocked, create_tls
 
 
 class HomeJournalExpiryTests(unittest.TestCase):
+    def test_refresh_finds_offscreen_home_link_and_requires_a_fresh_response(self):
+        ui=Mock()
+        ui.tap.side_effect=TimeoutError('refresh below first screen')
+        calls=[dict(path='/v2/bootstrap',status=200)]
+        def found(client,text):
+            self.assertIs(client,ui)
+            self.assertEqual(text,'刷新')
+            calls.append(dict(path='/v2/bootstrap',status=200))
+        with patch.object(h,'requests',calls),patch.object(h,'findtap',side_effect=found) as touch, \
+                patch.object(h,'settled') as ready:
+            self.assertEqual(h.refresh(ui),1)
+            touch.assert_called_once()
+            ready.assert_called_once_with(ui)
+
     def test_grant_boundary_and_corrupt_restore_no_resurrection(self):
         with TemporaryDirectory() as tmp, patch.object(client_lab,'CERT',create_tls(Path(tmp))), \
                 client_lab.sandbox([],catalog='demo') as (db,url,proxy,clock):

@@ -281,6 +281,16 @@ def failure_location(exc):
     return result
 
 
+def restore_heading(ui):
+    # The filter button can reappear before the meal banner above it.
+    for attempt in range(4):
+        if any(n['text']==a11y_choice.BADGE for n in ui.nodes()):
+            return
+        if attempt<3:
+            ui.scroll(True)
+    raise AssertionError('home banner still missing after scrolling to top')
+
+
 def home(ui,rec,screen,mode,row):
     start=len(requests)
     row['step']='entry'
@@ -349,6 +359,8 @@ def home(ui,rec,screen,mode,row):
     row['scrollToBottom']=ui.actions.get('swipe',0)-before
     rec.shot('bottom')
     reach(ui,'调整条件',screen,reverse=True)
+    if screen==PRIMARY:
+        restore_heading(ui)
     rec.shot('return')
     try:
         if screen==PRIMARY:

@@ -7,7 +7,7 @@ CASES = ['layout-demo-1440-10', 'layout-demo-640-20', 'layout-demo-780-20',
          'layout-demo-1200-20', 'layout-fixed-1440-10']
 
 
-def collect(out):
+def collect(out, primary_only=False):
     from client_lab import APK, CERT
     from lab import PRIMARY, avd_name, devices
     from layout_journey import SCREENS, layout
@@ -21,7 +21,8 @@ def collect(out):
     assert len(subset) == 4
     out.mkdir(parents=True, exist_ok=False)
     with devices(out/'avd.log', count=1, screen=PRIMARY) as ids:
-        layout(ids, out, avd_name(ids[0]), screens=subset, include_fixed=True)
+        layout(ids, out, avd_name(ids[0]), screens=(PRIMARY,) if primary_only else subset,
+               include_fixed=not primary_only)
 
 
 def sample(out):
@@ -49,8 +50,9 @@ if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('out', type=Path)
     cli.add_argument('--sample', action='store_true', help='check captured PNGs offline with Pillow')
+    cli.add_argument('--primary-only', action='store_true', help='repeat the demo primary path only')
     args = cli.parse_args()
     folder = args.out.resolve()
     if args.sample:
         raise SystemExit(sample(folder))
-    collect(folder)
+    collect(folder, args.primary_only)
