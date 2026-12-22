@@ -13,6 +13,7 @@ import subprocess as sp
 import tempfile
 import time
 import zipfile
+import zlib
 
 from lab import adb, avd_name
 
@@ -135,14 +136,45 @@ class UI:
             self.installed = False
 
     def _rpc(self,op,**args):
-        self.sock.sendall((json.dumps(dict(args,op=op))+'\n').encode())
-        raw = self.stream.readline()
-        if not raw:
-            raise RuntimeError('UI probe disconnected')
-        result = json.loads(raw)
+        try:
+            self.sock.sendall((json.dumps(dict(args,op=op))+'\n').encode())
+            result=self._reply(op)
+        except (OSError,RuntimeError):
+            # An incomplete frame cannot delimit the next command. No replay.
+            self.stream.close()
+            self.sock.close()
+            raise
         if 'error' in result:
             raise RuntimeError('UI '+op+' failed: '+result['error'])
         return result['data']
+
+    def _reply(self,op):
+        raw = self.stream.readline()
+        if not raw.endswith(b'\n'):
+            raise RuntimeError('UI probe incomplete reply')
+        try:
+            result = json.loads(raw)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise RuntimeError('UI probe malformed reply') from None
+        if not isinstance(result,dict):
+            raise RuntimeError('UI probe unexpected reply')
+        if 'error' in result:
+            return result
+        if op=='shot':
+            size,crc=result.get('pngBytes'),result.get('crc32')
+            if (type(size) is not int or not 20<=size<=32*1024*1024 or
+                    type(crc) is not int or not 0<=crc<=0xffffffff):
+                raise RuntimeError('UI probe invalid frame header')
+            png=self.stream.read(size)
+            if (len(png)!=size or zlib.crc32(png)!=crc or
+                    not png.startswith(b'\x89PNG\r\n\x1a\n') or
+                    not png.endswith(b'\0\0\0\0IEND\xaeB\x60\x82')):
+                raise RuntimeError('UI probe incomplete or damaged frame')
+            # Maintain the existing host-side screenshot API.
+            return {'data':base64.b64encode(png).decode('ascii')}
+        if 'data' not in result:
+            raise RuntimeError('UI probe missing result')
+        return result
 
     def focus(self,label):
         return self._rpc("focus",label=label)
