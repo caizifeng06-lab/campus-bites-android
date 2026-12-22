@@ -7,7 +7,7 @@ import androidx.lifecycle.viewModelScope
 import java.util.UUID
 import kotlinx.coroutines.*
 
-val tabs=listOf(Route.Home,Route.Discover,Route.Records,Route.Mine)
+val tabs=listOf(Route.Home,Route.Discover,Route.Ai,Route.Records,Route.Mine)
 private fun CloudError.messageForUi()=when(code){
     "locked_meal"->"该餐已锁定，请先解锁再修改"
     "share_expired"->"分享已过期或撤回"
@@ -118,6 +118,7 @@ class Bites:ViewModel(){
     private var interrupted:Resume?=null
     // Only the guest's explicit, reviewed meal survives the sign-in screen. Never persisted.
     internal var spokenReturn by mutableStateOf<SpokenReturn?>(null)
+    internal var aiPreview:AiPreview?=null
     internal var savedFavorite by mutableStateOf<J?>(null)
     internal fun signInForMeal(resume:SpokenReturn){
         if(busy || member || gate!=Gate.App)return
@@ -192,6 +193,7 @@ class Bites:ViewModel(){
         error=""
     }
     private fun reset(){
+        aiPreview=null
         spokenReturn=null
         savedFavorite=null
         sequence++

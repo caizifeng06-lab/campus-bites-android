@@ -171,24 +171,16 @@ internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,
                         placeholder={Text("例如：十五以内，清淡点，不要香菜")},
                         isError=input.length>SpokenRules.LIMIT,
                         supportingText={Text(if(input.length>SpokenRules.LIMIT)"请缩短到 200 字以内" else "默认在本机识别。")})
-                    if(canAssist && ai.i("toolsVersion")==1){
-                        if(input.isBlank())ProfileAction("试试：十五元以内，清淡点，帮我比较两道菜",!busy){
-                            input="十五元以内，清淡点，帮我比较两道菜"
-                            invalid=false
-                        }
-                        else Text("AI 可以直接查菜单、比价格，或帮你准备收藏和记餐。",color=Muted,
-                                style=MaterialTheme.typography.bodySmall)
-                    }else Text("还可以说“不吃昨天吃过的”或“换口味”。确认后只调整这一餐。",color=Muted,
+                    Text("还可以说“不吃昨天吃过的”或“换口味”。确认后只调整这一餐。",color=Muted,
                         style=MaterialTheme.typography.bodySmall)
                     if(invalid)SpokenNotice("暂时无法识别。原条件没有变化，请重写或改用手选。")
                     Primary("识别条件",Modifier.fillMaxWidth(),!busy && input.isNotBlank() && input.length<=SpokenRules.LIMIT){
                         interpret()
                     }
-                    if(canAssist){
+                    if(canAssist && ai.i("toolsVersion")!=1){
                         val blocked=privateMealInput(input)
-                        if(ai.i("toolsVersion")==1)AiToolPanel(b,input,busy,close,b.member && !blocked)
                         if(!b.member) {
-                            Secondary(if(ai.i("toolsVersion")==1)"登录后让 AI 选餐" else "登录后用 AI 辅助理解",Modifier.fillMaxWidth(),
+                            Secondary("登录后用 AI 辅助理解",Modifier.fillMaxWidth(),
                                 !busy && !blocked && input.length<=SpokenRules.LIMIT) {
                                 focus.clearFocus()
                                 b.signInForMeal(SpokenReturn(input,null,original,emptySet()))

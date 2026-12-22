@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 fun Content(b:Bites){
     when(b.route){
         Route.Home,Route.Yesterday->Home(b)
+        Route.Ai->AiPage(b)
         Route.Lists,Route.Plans->ListsPlans(b)
         Route.Room->RoomPage(b)
         Route.Heat->HeatPage(b)

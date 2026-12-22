@@ -189,8 +189,8 @@ def main():
             return
         launch(serial)
         if args.deepseek:
-            print("登录或注册临时账号，打开选餐 → 一句话选餐 → 让 AI 直接选餐。")
-            print("仅在确认后发送。每次最多两次模型请求，本次服务合计上限 30 次。")
+            print("点底栏中央的 AI 选餐，登录或注册临时账号，点示例或直接发送选餐要求。")
+            print("首次发送要确认授权。每句话最多两次模型请求，本次服务合计上限 30 次。")
         print('Visit as guest or register a disposable account inside the app.')
         input('Press Enter to close this emulator and discard the temporary database. ')
 

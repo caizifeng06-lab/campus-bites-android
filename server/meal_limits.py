@@ -142,4 +142,3 @@ def protect(text, scope, cfg):
     if re.search(rf"{_YDAY}|{_NO}|过敏|不耐受|禁食|拒绝|不能|不允许|不碰|不可以|不接受|避免|吃不了|吃不得|不可以吃",line):
         _ask()
     return out
-

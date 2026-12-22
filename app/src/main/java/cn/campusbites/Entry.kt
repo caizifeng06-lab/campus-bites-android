@@ -266,11 +266,13 @@ fun UpgradePage(count: Int, error: String, cancel: () -> Unit, discard: () -> Un
 
 @Composable
 private fun MealTab(index: Int, selected: Boolean, modifier: Modifier, open: () -> Unit) {
-    val (label, icon) = when (index) {
-        0 -> "选餐" to Icons.Outlined.RamenDining
-        1 -> "发现" to Icons.Outlined.Explore
-        2 -> "记录" to Icons.Outlined.CalendarToday
-        else -> "我的" to Icons.Outlined.PersonOutline
+    val route=tabs[index]
+    val icon = when (route) {
+        Route.Home -> Icons.Outlined.RamenDining
+        Route.Discover -> Icons.Outlined.Explore
+        Route.Records -> Icons.Outlined.CalendarToday
+        Route.Mine -> Icons.Outlined.PersonOutline
+        else -> null
     }
     val color = if (selected) Jade else Muted
     Column(
@@ -279,9 +281,16 @@ private fun MealTab(index: Int, selected: Boolean, modifier: Modifier, open: () 
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
     ) {
-        Icon(icon, null, Modifier.size(21.dp), tint = color)
-        Spacer(Modifier.height(6.dp))
-        Text(label, color = color, style = MaterialTheme.typography.labelMedium,
+        if(icon==null){
+            Box(Modifier.size(29.dp).background(Brush.linearGradient(listOf(Color(0xFFFF865B),
+                if(selected)Jade else Color(0xFFE14434))),RoundedCornerShape(11.dp)),contentAlignment=Alignment.Center){
+                AiSpark(Modifier.size(22.dp),Color.White)
+            }
+        }else{
+            Icon(icon, null, Modifier.size(21.dp), tint = color)
+            Spacer(Modifier.height(6.dp))
+        }
+        Text(route.title, color = if(route==Route.Ai)Jade else color, style = MaterialTheme.typography.labelMedium,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
     }
 }
@@ -299,7 +308,7 @@ fun Destinations(selected: Int, select: (Int) -> Unit, content: @Composable () -
                         .verticalScroll(remember { ScrollState(0) }).padding(horizontal = 8.dp, vertical = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    repeat(4) { i ->
+                    repeat(tabs.size) { i ->
                         MealTab(i, selected == i, Modifier.fillMaxWidth()) { select(i) }
                     }
                 }
@@ -319,7 +328,7 @@ fun Destinations(selected: Int, select: (Int) -> Unit, content: @Composable () -
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    repeat(4) { i ->
+                    repeat(tabs.size) { i ->
                         MealTab(i, selected == i, Modifier.weight(1f)) { select(i) }
                     }
                 }

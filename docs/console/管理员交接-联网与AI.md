@@ -1,5 +1,7 @@
 # 食间管理端交接单
 
+从 [开发分支](https://github.com/caizifeng06-lab/campus-bites-android/tree/codex/campus-student-delivery) 取源码。交接包只含说明、配置示例与测试记录，不含部署凭据、数据库或候选程序。
+
 交给网站与服务管理员。目标是让 https://campus-admin.qianban.cloud/ 的管理操作能被配套 Android 服务读回，且操作有权限和审计记录。公网仍在原静态版本。本次未发布、未改 Nginx、未写正式库。项目所有者已将控制台后续制作与上线交给管理员。
 
 ## 已完成

@@ -97,7 +97,7 @@ class EntryTest {
         ui.runOnIdle { assertEquals(1, discarded) }
     }
 
-    @Test fun nineLayoutsShowGuestAndFourTappableDestinations() {
+    @Test fun nineLayoutsShowGuestAndFiveTappableDestinations() {
         val size = mutableStateOf(320 to 1f)
         val inside = mutableStateOf(false)
         val selected = mutableStateOf(0)
@@ -122,7 +122,7 @@ class EntryTest {
             }
             ui.onNodeWithText("游客访问").assertIsDisplayed().performClick()
             ui.onNodeWithTag(if (width >= 600) "rail" else "bottom").assertIsDisplayed()
-            listOf("选餐", "发现", "记录", "我的").forEachIndexed { i, label ->
+            listOf("选餐", "发现", "AI 选餐", "记录", "我的").forEachIndexed { i, label ->
                 ui.onNodeWithText(label).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
                     .assertWidthIsAtLeast(48.dp).performClick()
                 ui.runOnIdle { assertEquals(i, selected.value) }

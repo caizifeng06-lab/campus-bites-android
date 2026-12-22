@@ -61,7 +61,7 @@ fun checkOffer(x:J,f:MealScope,active:Boolean){
 }
 
 enum class Route(val title:String,val link:String,val locked:Boolean=true,val needsItem:Boolean=false){
-    Home("选餐","home",false),Discover("发现","discover",false), Detail("详情","detail",false),
+    Home("选餐","home",false),Discover("发现","discover",false), Ai("AI 选餐","ai",false), Detail("详情","detail",false),
     Compare("比较","compare",false), Records("记录","records"),Mine("我的","me"),Report("报表","report"),
     Profile("口味档案","profile"), Favorite("收藏","favorite",true,true), Block("避雷","block",true,true),
     Eat("确认吃过","eat",true,true), Manual("手填记餐","manual"), Yesterday("排除昨天","yesterday"),

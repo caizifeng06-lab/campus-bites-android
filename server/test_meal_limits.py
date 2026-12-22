@@ -82,4 +82,3 @@ class MealLimits(unittest.TestCase):
                 with self.assertRaises(catalog_store.Problem) as c:
                     self.protect(text)
                 self.assertEqual((c.exception.status,c.exception.body["error"]), (400,"need_clarification"))
-

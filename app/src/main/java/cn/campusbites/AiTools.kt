@@ -1,17 +1,5 @@
 package cn.campusbites
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.unit.dp
-import java.util.UUID
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
-
 private val toolLabels=mapOf("search_meals" to "查找菜品","list_places" to "按店查找",
     "compare_meals" to "比较菜品","check_offer" to "核对供应","find_alternatives" to "寻找替代",
     "prepare_favorite" to "准备收藏","prepare_meal" to "准备记餐","show_results" to "整理候选")
@@ -21,7 +9,10 @@ internal fun aiToolScope(scope:MealScope,cfg:J):J =
         pins.forEach { put(it,cfg.get(it)) }
     }
 
-internal data class ToolResult(val scope:MealScope,val items:List<J>,val summary:String,val action:String)
+internal data class ToolResult(val scope:MealScope,val items:List<J>,val steps:List<String>,
+    val conditions:String,val comparison:String,val action:String){
+    val summary get()=steps.joinToString(" → ")+"\n"+conditions+comparison
+}
 
 // Validate the returned selection against the same snapshot. Only narrower constraints
 // can pass; never copy a generated field, an account or a menu row into a mutation.
@@ -95,7 +86,7 @@ internal fun aiToolResult(reply:J,initial:MealScope,cfg:J,ceiling:Int,profile:J=
             else->"\n同规格，"+(if(delta<0)a else b).s("name")+" 便宜 ¥"+yuan(kotlin.math.abs(delta))
         }
     }
-    return ToolResult(scope,rows,tools.joinToString(" → "){toolLabels.getValue(it)}+"\n"+summary+comparison,action)
+    return ToolResult(scope,rows,tools.map { toolLabels.getValue(it) },summary,comparison,action)
 }
 
 internal fun toolError(e:Exception):String=when {
@@ -106,108 +97,4 @@ internal fun toolError(e:Exception):String=when {
     e is CloudError && e.status==409->"餐次或菜单有变化，请回到选餐页刷新后再试。"
     e is java.net.SocketTimeoutException || e is CloudError && e.status==504->"等待超时，未自动重试。可修改原话或手选。"
     else->"暂时无法核实候选菜品，请重新描述或改用手选。"
-}
-
-@Composable
-internal fun AiToolPanel(b:Bites,input:String,busy:Boolean,close:()->Unit,enabled:Boolean){
-    if(!b.member)return
-    val focus=LocalFocusManager.current
-    val coroutine=rememberCoroutineScope()
-    val scope=b.f
-    val cfg=b.cfg
-    val me=b.me
-    val ceiling=b.rank.o("effective").limitCents() ?: scope.limitCents
-    val ready=enabled && !busy && input.isNotBlank() && input.length<=200 && !privateMealInput(input)
-    var dialog by remember(input,scope,cfg,me){mutableStateOf(false)}
-    var waiting by remember{mutableStateOf(false)}
-    var result by remember{mutableStateOf<ToolResult?>(null)}
-    var error by remember{mutableStateOf("")}
-    val cards=result
-    Secondary("让 AI 直接选餐",Modifier.fillMaxWidth(),ready && !waiting){
-        focus.clearFocus()
-        result=null
-        error=""
-        dialog=true
-    }
-    if(!dialog)return
-    fun send(){
-        if(!dialog || waiting || !ready || !b.member || b.busy || result!=null || error.isNotEmpty())return
-        waiting=true
-        coroutine.launch {
-            try{
-                require(ceiling!=null)
-                val body=obj("version" to 1,"consent" to true,"text" to input,
-                    "requestId" to UUID.randomUUID().toString(),"scope" to aiToolScope(scope,cfg))
-                val reply=b.background("/v2/ai/tools",body) ?: return@launch
-                if(dialog && b.me===me && b.cfg===cfg && b.f==scope)
-                    result=aiToolResult(reply,scope,cfg,ceiling,me.o("profile"))
-            }catch(e:CancellationException){throw e}
-            catch(e:Exception){error=toolError(e)}
-            finally{waiting=false}
-        }
-    }
-    fun select(x:J,route:Route){
-        if(cards==null || !dialog || waiting || b.busy || !ready || b.me!==me || b.f!=scope || b.cfg!==cfg)return
-        dialog=false
-        close()
-        b.change(cards.scope,trial=true,afterChange={
-            when {
-                b.f!=cards.scope || !b.member || b.me.s("uid")!=me.s("uid") ||
-                    pins.any { cfg.optLong(it)!=b.cfg.optLong(it) } || x.id() in b.me.strings("blocked") ->
-                    b.error="本餐信息有变化，请重新选餐。"
-                route==Route.Favorite && x.id() in b.me.strings("favorites")->b.message="这道菜已收藏"
-                route==Route.Home->b.choose(x)
-                route==Route.Compare->b.compare(cards.items[0],cards.items[1])
-                else->b.go(route,x)
-            }
-        })
-    }
-    AlertDialog(onDismissRequest={dialog=false},
-        title={Text(when { waiting->"正在查询菜单…"; cards!=null->"本餐候选"; error.isNotEmpty()->"请核对要求"; else->"让 DeepSeek 直接选餐？" })},
-        text={
-            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                when{
-                    waiting->{
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                        Text("已发送，离开后不显示结果。不会自动下单、收藏或记餐。",color=Muted)
-                    }
-                    error.isNotEmpty()->Text(error)
-                    cards==null->{
-                        Text("仅向 DeepSeek 发送这句话和必要的候选临时编号、价格及标签，不发送账号、历史或菜单原文。最多两次模型请求，按用量计费。请先去掉个人信息。")
-                        Text(input,style=MaterialTheme.typography.bodyLarge)
-                        Text("只查找和比较，选择、收藏与记餐都要你确认。",color=Muted)
-                    }
-                    else->{
-                        Text(cards.summary)
-                        if(cards.items.isEmpty())Text("本餐没有符合条件的菜，预算和忌口均未放宽。")
-                        else Text("点选操作后按以上条件重新核对。收藏与记餐需再次确认。",color=Muted)
-                        if(cards.items.size>=2)TextButton({select(cards.items[0],Route.Compare)}){Text("比较前两道")}
-                        for(x in cards.items){
-                            HorizontalDivider()
-                            Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                                x.optJSONObject("media")?.let{CloudPhoto(it,Modifier.size(70.dp))}
-                                Column(Modifier.weight(1f)){
-                                    Text(x.s("name")+"  "+x.money(),style=MaterialTheme.typography.titleMedium)
-                                    Text(x.location(),color=Muted)
-                                    if(x.s("spec").isNotBlank())Text(x.s("spec"),color=Muted)
-                                }
-                            }
-                            Row {
-                                TextButton({select(x,Route.Detail)}){Text("详情")}
-                                val saved=x.id() in me.strings("favorites")
-                                TextButton({select(x,Route.Favorite)},enabled=!saved){Text(if(saved)"已收藏" else "收藏")}
-                                TextButton({select(x,Route.Eat)}){Text("去记餐")}
-                            }
-                            if(cards.action=="choose")Secondary("就吃这道",Modifier.fillMaxWidth()){select(x,Route.Home)}
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton={if(cards==null && !waiting && error.isEmpty())TextButton(::send,enabled=ready){Text("同意并发送")}},
-        dismissButton={TextButton({dialog=false}){Text(when{
-            waiting->"不再等待"
-            cards==null && error.isEmpty()->"取消"
-            else->"返回修改"
-        })}})
 }
