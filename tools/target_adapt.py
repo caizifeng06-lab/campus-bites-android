@@ -26,8 +26,34 @@ TEXT='我确认无私人信息，同意将照片与署名交给食间审核，�
 END='复制菜名仅供自行搜索，不代表已购买或吃过。'
 
 
+def tab_rects(rows):
+    # Compose exposes the current Tab as selected rather than a second navigation action.
+    boxes=[]
+    selected=0
+    for label in TABS:
+        tab=layout.button(rows,label)
+        if tab is None:
+            candidates=[n for row in rows if row['text']==label
+                        for n in layout.parents(rows,row) if n.get('selected')=='true'
+                        and n.get('focusable')=='true' and n['enabled']=='true']
+            if len(candidates)==1:
+                tab=bounds(candidates[0])
+                selected+=1
+        boxes.append(tab)
+    assert selected<=1
+    return boxes
+
+
+def geometry(rows):
+    # Only retain UI geometry and flags for the allowlisted controls.
+    return {key:[[dict(rect=bounds(n),**{k:n.get(k) for k in
+                 ('enabled','clickable','focusable','selected','checked','scrollable','class')})
+                 for n in layout.parents(rows,node)] for node in rows if node['text']==label]
+            for key,label in enumerate((*TABS,EXIT,TEXT,REVIEW))}
+
+
 def body(rows,screen,content):
-    tabs=[layout.button(rows,label) for label in TABS]
+    tabs=tab_rects(rows)
     assert all(layout.target_size(r,screen,content)['usable'] for r in tabs), 'navigation clipped'
     x,y,r,b=content
     if screen.width==1200:
@@ -107,6 +133,7 @@ def compare(ui,rec,screen,row,api):
     ui.wait(price,10,True)
     ui.wait(location,10,True)
     content=frame(ui,rec,'price')
+    row['geometry']=geometry(ui.nodes())
     row['top']=exit_rect(ui.nodes(),screen,content)
     before=ui.actions.get('swipe',0)
     for label in (left,right,END):
@@ -179,6 +206,7 @@ def consent(ui,rec,screen,row,api):
         rows=ui.nodes()
         assert all(n['text']!='提交实拍审核？' for n in rows)
         assert all(bounds(n)[1]<preview[1] for n in rows if n['text']=='重新选图'), 'form did not scroll'
+        row['geometry']=geometry(rows)
         boxes=consent_rects(rows,screen,content,checked)
         row[label]=boxes
         if not checked:

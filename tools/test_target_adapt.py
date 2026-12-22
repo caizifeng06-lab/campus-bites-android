@@ -32,6 +32,19 @@ def nodes(width,checked=False):
 
 
 class TargetAdapt(unittest.TestCase):
+    def test_current_tab_is_selected_and_focusable_but_has_no_navigation_action(self):
+        for screen in a.SCREENS:
+            viewport=[0,48,screen.width,1592]
+            rows=nodes(screen.width)
+            rows[1].update(clickable='false',selected='true',focusable='true')
+            self.assertEqual(a.exit_rect(rows,screen,viewport)[3],1390)
+            for change in (dict(enabled='false'),dict(selected='false'),
+                           dict(focusable='false'),dict(bounds='[20,1400][60,1412]')):
+                damaged=[dict(n) for n in rows]
+                damaged[1].update(change)
+                with self.assertRaises(AssertionError):
+                    a.exit_rect(damaged,screen,viewport)
+
     def test_synthetic_pair_and_unillustrated_photo_target(self):
         import compare_journey as pair
         from demo_catalog import database

@@ -13,19 +13,19 @@ from lab import PRIMARY,Blocked,Screen,adb,avd_name,devices,read_screen
 import layout_journey as layout
 import receipt_journey as receipt
 from supply_journey import check_apk,installed_hashes
+from target_adapt import TABS,tab_rects
 from verify import ROOT,environment,save
 from welcome_journey import option_active
 
 
 NARROW=Screen(640,1688,320,2.0)
-TABS=('选餐','发现','记录','我的')
 EDIT,SAVE='继续修改','确认保存'
 KEPT,RELEASED='香菇滑鸡饭','菌菇汤面'
 LAST='按当前供应和常用条件试算，实际结果会随时段和供应变化。'
 
 
 def controls(rows,content,bottom):
-    tabs=[layout.button(rows,label) for label in TABS]
+    tabs=tab_rects(rows)
     assert all(layout.target_size(t,NARROW,content)['usable'] for t in tabs)
     assert all(l[2]<=r[0] for l,r in zip(tabs,tabs[1:]))
     viewport=(*content[:3],min(t[1] for t in tabs))

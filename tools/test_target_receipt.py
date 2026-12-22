@@ -26,6 +26,11 @@ def event(path):
 
 
 class TargetReceipt(unittest.TestCase):
+    def test_current_tab_has_bounds_even_without_click(self):
+        rows=nodes()
+        rows[0].update(clickable='false',selected='true',focusable='true')
+        self.assertEqual(t.controls(rows,[0,48,640,1592],True)['save'],(332,1300,604,1410))
+
     def test_both_full_actions_and_last_notice_clear_bottom_navigation(self):
         viewport=[0,50,640,1592]
         self.assertEqual(t.controls(nodes(),viewport,True)['save'],(332,1300,604,1410))
