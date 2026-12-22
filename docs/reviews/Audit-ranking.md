@@ -49,3 +49,22 @@ python -B -m unittest discover -s server -p "test_decision*.py" -v
 ~~~
 
 真实订单、正式学生账号和平台服务未用于以上测试。原始失败日志只在私有测试目录保留。
+
+## 整体回归后的补修
+
+| 场景 | 失败、修复和复验 |
+| --- | --- |
+| 档案兼容 | tools 初次全量中，双登录反馈和跨端回执两项失败。单跑反馈在第二个空档案复现。新增断言在 feedback-shape-red.log 记录到多余的 `budgetCents: null`。修复后旧档案、整元和清空不增加字段，非整元保留整数分。原始档案、读取、保存回执与原请求重放逐一比对，撤销账本仍同步记录两种金额的版本。 |
+| 初次使用 | 演示库加入评价后，旧测试把全体菜品都有的同校评价误作个人偏好。原来没有评价的菜单和现有菜单分别实跑注册、建档、跳过、重登。两个版本均为游客 23 项中牛肉炒河粉 9 元居首，12 元上限、清淡且严格不辣后 5 项中清汤抄手 9.50 元居首。去掉清淡后回到第 2 位。新版本前三道各自去掉公共评价后名次不变。新增负测拒绝遗漏、冒充个人来源、错误分值、错误名次、伪提升及重复因素。 |
+| 口语 B01 | 另立 AuditSpeechTest，照独立审计顺序标注 24 句，从 tools/defaults.json 读入默认配置。开发分支的 TEST-cn.campusbites.AuditSpeechTest.xml 记录明确句 22/22，硬限制静默遗漏 0。“两个人，一共三十块”不自动平分。“我想吃饭，不吃面”保留避开面食。两句均要求追问。旧 100 句另外保留，此处不合并计算。 |
+| 价格回退 | 原申请按起始版本加 1 推测审批版本，其他菜先改价后导致 409。reverse-red.log 复现。改为核对原申请采纳后的实际版本，继续检查提交的当前版本和目标版本。之后只更新其他菜可发起回退，本菜再改后旧申请及旧提议审核均被拦截。reverse-green.log 为 4/4 通过。 |
+
+在仓库根目录用 PowerShell 复跑下列两组。对应私有日志为 adjust/feedback-shape-all.log（47/47）和 adjust/welcome-review-both.log（12/12）。这两组只覆盖相关路径。完整工具套件中的 Git 环境异常由集成人单独核验。
+
+~~~powershell
+$env:PYTHONPATH='tools;server'
+python -B -m unittest test_feedback_boundary test_pending_writes test_ledger test_sync test_decision_audit test_decision_clients test_admin_api -v
+python -B -m unittest test_welcome_journey -v
+~~~
+
+清单双账号实装测试与 HTTP 多方测试的区分，见[分享实装记录](Audit-sharing.md)。

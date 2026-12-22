@@ -97,6 +97,15 @@ def check_profile_shape(profile):
             raise Problem(503,"ledger_inconsistent")
 
 
+def projected_profile(profile):
+    # Null is needed inside the sparse undo ledger but is not a new public
+    # field on a legacy profile. Read, write and receipt must agree exactly.
+    result = PROFILE_DEFAULTS | profile
+    if result["budgetCents"] is None:
+        del result["budgetCents"]
+    return result
+
+
 def profile_snapshot(conn, uid):
     profile = dict(campus="", place="", budget=None, likes=[], avoids=[], spice="")
     try:
@@ -105,6 +114,8 @@ def profile_snapshot(conn, uid):
     except (TypeError,ValueError,RecursionError):
         raise Problem(503,"ledger_inconsistent") from None
     check_profile_shape(profile)
+    if profile.get("budgetCents") is None:
+        profile.pop("budgetCents",None)
     return profile
 
 
@@ -206,7 +217,7 @@ def state(conn, uid):
 def personal_state(conn, uid):
     """Project missing fields without writing preferences on login or cancel."""
     personal = state(conn, uid)
-    personal["profile"] = PROFILE_DEFAULTS | personal["profile"]
+    personal["profile"] = projected_profile(personal["profile"])
     return personal
 
 
@@ -424,7 +435,7 @@ def patch(conn, personal, area, data, now):
         # stays null, so a stale undo can never resurrect an overlapping amount.
         if changed & {"budget","budgetCents"}:
             changed.update(("budget","budgetCents"))
-        return [("profile",k,profile[k]) for k in sorted(changed)], profile
+        return [("profile",k,profile[k]) for k in sorted(changed)], projected_profile(profile)
     if area=="marks":
         need(data.get("kind") in ("favorite","blocked") and type(data.get("enabled")) is bool)
         need({"offer","kind","enabled"}<=data.keys() and not data.keys()-{"offer","kind","enabled","context"})
@@ -530,6 +541,8 @@ def patch(conn, personal, area, data, now):
 
 def previous(personal, area, field):
     if area=="profile":
+        if field=="budgetCents":
+            return personal["profile"].get(field)
         return personal["profile"][field]
     if area in ("favorite","blocked"):
         return field in personal["favorites" if area=="favorite" else "blocked"]
@@ -574,7 +587,7 @@ def receipt(row, head):
     if row["revision"] == head:
         result["result"] = json.loads(row["result"])
         if row["resource"] == "profile":
-            result["result"] = PROFILE_DEFAULTS | result["result"]
+            result["result"] = projected_profile(result["result"])
     return result
 
 

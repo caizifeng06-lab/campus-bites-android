@@ -258,13 +258,41 @@ class WelcomeTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             j.cycle_check(base,current,dict(effective=dict(page['effective'],budgetSource='profile')),3)
 
+    def test_public_rating_is_checked_separately_and_cannot_claim_first(self):
+        with TemporaryDirectory() as tmp,patch.object(client_lab,'CERT',create_tls(Path(tmp))), \
+                client_lab.sandbox([],catalog='demo') as (_,url,_,_):
+            page = Probe(url,client_lab.CERT).call(None,j.SELECT,'POST',j.SCOPE)
+            hero = j.rank(page,False)
+            self.assertGreater(page['rating_version'],1)
+            review, = hero['factors']
+            self.assertEqual(review,dict(key='offerRating',source='reviews',points=-0.01,
+                                         label='菜品口碑低于同校平均',promoted=False,withoutRank=1))
+            for wrong in ([],[dict(review,promoted=True)],[dict(review,withoutRank=2)],
+                          [dict(review,source='profile')],[dict(review,points=2)],[review,review]):
+                with self.subTest(wrong=wrong),self.assertRaises(AssertionError):
+                    j.rank(dict(page,items=[dict(hero,factors=wrong),*page['items'][1:]]),False)
+
+    def test_original_unrated_register_choose_skip_and_distinct_unknowns(self):
+        # Recreate the original unpopulated release alongside the populated run.
+        with patch('demo_people.seed') as populate:
+            self._register_choose_skip_and_distinct_unknowns(populated=False)
+            populate.assert_called_once()
+
     def test_https_register_choose_skip_and_distinct_unknowns(self):
+        self._register_choose_skip_and_distinct_unknowns(populated=True)
+
+    def _register_choose_skip_and_distinct_unknowns(self,populated):
         with TemporaryDirectory() as tmp,patch.object(client_lab,'CERT',create_tls(Path(tmp))), \
                 client_lab.sandbox([],catalog='demo') as (db,url,proxy,clock):
             api = Probe(url,client_lab.CERT)
             proxy.inject = j.Trace()
             cold = api.call(None,j.SELECT,'POST',j.SCOPE)
             first = j.rank(cold,False)
+            if populated:
+                self.assertGreater(cold['rating_version'],1)
+            else:
+                self.assertEqual(cold['rating_version'],1)
+                self.assertEqual(first['factors'],[])
             self.assertEqual(first['priceCents'],900)
             pins = {k:cold[k] for k in ('catalog_version','media_version','config_version')}
             selection = dict(j.SCOPE,revision=first['revision'],action='confirm',offer=first['id'],**pins)
@@ -305,6 +333,9 @@ class WelcomeTests(unittest.TestCase):
                     self.assertEqual(hero['name'],'清汤抄手')
                     self.assertEqual(hero['priceCents'],950)
                     self.assertEqual(hero['factors'][0]['withoutRank'],2)
+                    if not populated:
+                        self.assertEqual(hero['factors'],[dict(key='like:清淡',label='偏好清淡',
+                            source='profile',points=3,withoutRank=2,promoted=True)])
                     for bad in (dict(factors=[]),dict(shortReason='预算内'),dict(media=None),
                                 dict(tags=['香辣']),dict(ingredientState='unknown')):
                         with self.assertRaises(AssertionError):

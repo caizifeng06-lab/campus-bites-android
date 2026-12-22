@@ -92,16 +92,27 @@ def rank(page,completed):
     assert effective['profileSpice']=='' and not effective['light']
     assert not effective['place'] and not effective['avoids'] and not effective['profileAvoids']
     first = rows[0]
+    # The original demo had no ratings (version 1). In the populated demo every
+    # lunch option carries exactly the same public adjustment. Removing it must
+    # preserve each rank, and the original personal signals must match exactly.
+    rating = []
+    if page['rating_version'] > 1:
+        for pos,row in enumerate(rows,1):
+            factor = dict(key='offerRating',source='reviews',points=-0.01,
+                          label='菜品口碑低于同校平均',withoutRank=pos,promoted=False)
+            assert [x for x in row['factors'] if x['key']=='offerRating']==[factor]
+            if pos==1:
+                rating.append(factor)
     assert first['media'] and first['rank']==1
     assert first['place']+' · '+first['stall']==LOCATION and first['spec']=='单份'
     if completed:
         assert page['total']==5 and first['name']==SECOND and first['priceCents']==950
         assert first['shortReason']=='偏好清淡，因此排到前面 · 比预算少 2.5 元'
         assert first['factors']==[dict(key='like:清淡',label='偏好清淡',source='profile',
-                                       points=3,withoutRank=2,promoted=True)]
+                                       points=3,withoutRank=2,promoted=True)]+rating
     else:
         assert page['total']==23 and first['name']==HERO and first['priceCents']==900
-        assert not first['factors'] and first['shortReason']=='23 道中价格最低 · 比预算少 6 元'
+        assert first['factors']==rating and first['shortReason']=='23 道中价格最低 · 比预算少 6 元'
     return first
 
 
