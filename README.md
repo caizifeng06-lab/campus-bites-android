@@ -6,6 +6,8 @@
 > [0.6.0 开发记录](docs/delivery/README.md) · D22 P1 整体验证与跨端改价 · P0 已记录 2 轮 · P1 已记录 0 轮 · P2 已记录 0 轮 · P1 整体验证通过（单列）。下文 0.5.0 部分保留为历史基线。
 <!-- /CampusBites:delivery -->
 
+**独立审计后专项整改**　[交付与复跑](docs/reviews/Audit-delivery.md) · [128 项复核范围](docs/reviews/Audit-scope.csv) · [双端启动](RunDual.cmd)。演示库与正式数据隔离。
+
 [当前文档总目录](docs/README.md) · [下一版要求](docs/next/README.md) · [分级开发与自动合并](docs/next/执行规程.md) · [用户故事](docs/course/用户故事与验收.md)
 
 **每次开发先读**　[项目规则](AGENTS.md) · [体验复盘 #50](https://github.com/caizifeng06-lab/campus-bites-android/issues/50) · [每轮体验验收](docs/体验验收.md) · [记录模板](docs/reviews/TEMPLATE.md)

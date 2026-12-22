@@ -1,5 +1,7 @@
 # 食间 0.6.0 开发与复验证据
 
+[独立审计后整改与双端启动](../reviews/Audit-delivery.md) · [128 项复核范围](../reviews/Audit-scope.csv) · [逐场景设备证据](../reviews/Audit-devices.csv)。下方保留原分级验收历史。
+
 [当前验收进度](https://github.com/caizifeng06-lab/campus-bites-android/issues/56#issuecomment-7923550075) · [GitHub 里程碑](https://github.com/caizifeng06-lab/campus-bites-android/milestones) · [P0 定向复验](../reviews/P0-targeted.md)
 
 P0 已记录 2 轮 · P1 已记录 0 轮 · P2 已记录 0 轮 · P1 整体验证通过（单列）。只统计已有结论的轮次，含未通过的轮次。进行中的实测见上方进度记录。
