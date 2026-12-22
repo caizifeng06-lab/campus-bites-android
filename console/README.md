@@ -1,4 +1,6 @@
-# 食间控制台 · 本机复核
+# 食间控制台 · 本机复核与联网候选
+
+[公网接入进度与验收](../docs/reviews/Console-connected.md) · [管理员交接](deploy/README.md) · [站点配置](deploy/site.conf)。构建联网版使用 npm run build:connected，输出 dist-connected。原 npm run build 仍为静态原型。切换网页前须通过站点代理和 CSP 检查。
 
 在仓库根目录执行 `console\RunConsole.cmd`，或在交互终端运行 `python -B console/lab.py --web`。用浏览器打开 [管理工作台](http://127.0.0.1:5191/)，从终端选择账号和一次性生成的口令。关闭网页后在终端按 Enter，销毁本次临时库。请勿录屏口令、填写个人信息或选择私人照片。
 
