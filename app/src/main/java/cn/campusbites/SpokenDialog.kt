@@ -267,7 +267,7 @@ internal fun SpokenEditor(b:Bites,close:()->Unit,onManual:(MealScope?)->Unit,
             compact -> config.screenHeightDp.dp
             review==null -> 490.dp
             warning!=null || pending.isNotEmpty() -> 710.dp
-            else -> 620.dp
+            else -> 720.dp
         }
         // Keep the draft controls inline. A retained content lambda must not keep the
         // initial review, warning or eligibility when the editor changes modes.

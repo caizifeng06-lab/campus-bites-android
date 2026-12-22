@@ -20,6 +20,15 @@ class ReviewFilterTest {
 
     private val place=UUID.randomUUID().toString()
     private val id=UUID.randomUUID().toString()
+    @Test fun restoringReviewPhotosChecksPlaceSpecAndCampusEvenForKnownIds(){
+        val target=obj("id" to id,"campus" to "粤海","name" to "炒粉","placeId" to place,"spec" to "单份")
+        assertTrue(sameReviewedDish(target,J(target.toString())))
+        for(k in listOf("id","placeId","name","campus","spec")){
+            assertFalse(k,sameReviewedDish(target,J(target.toString()).put(k,"不同")))
+        }
+        assertFalse(sameReviewedDish(J(),J()))
+    }
+
     private fun response()=obj("target" to obj("kind" to "place","name" to "一食堂",
         "campus" to "粤海","id" to place),"sort" to "recent","hasText" to true,
         "rating_version" to 3,"preview" to false,"mineVisible" to false,"mine" to null,

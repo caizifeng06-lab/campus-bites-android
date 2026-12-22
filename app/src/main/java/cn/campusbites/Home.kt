@@ -189,7 +189,6 @@ private fun Conditions(b:Bites,largeText:Boolean,inlineProfile:Boolean,spoken:()
     val profile=b.me.o("profile")
     val text=buildList{
         if(effective.s("place").isNotEmpty())add(effective.s("place").placeText())
-        if(f.light)add("清淡")
         if(effective.s("strictSource")=="profile")add("档案 · 完全不吃辣")
         else if(f.strict)add("仅确认不辣")
         if(f.yesterday)add("排除昨天已吃")

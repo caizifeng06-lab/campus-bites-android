@@ -409,14 +409,37 @@ internal fun ReviewPreview(b:Bites,id:String,place:Boolean=false,modifier:Modifi
     }
 }
 
+internal fun sameReviewedDish(target:J,row:J):Boolean =
+    validId(target.id()) && validId(target.s("placeId")) &&
+        listOf("id","campus","placeId","name","spec").all{target.s(it)==row.s(it)}
+
 @Composable
 private fun ReviewSubject(b:Bites,target:J){
     val dish=target.s("kind")=="offer"
-    val offer=if(!dish)null else (b.stack.mapNotNull{it.item}+b.rank.rows()+b.menu).firstOrNull{
-        it.id()==target.id() && it.s("name")==target.s("name") && it.s("spec")==target.s("spec")
+    val config=b.cfg
+    val scope=b.f
+    val enabled=dish && config.o("flags").optBoolean("showImages") && config.s("imageMode")!="none"
+    val existing=if(!dish)null else (b.stack.mapNotNull{it.item}+b.rank.rows()+b.menu).firstOrNull{
+        sameReviewedDish(target,it)
     }
-    val photo=if(b.cfg.o("flags").optBoolean("showImages") && b.cfg.s("imageMode")!="none")
-        offer?.authorizedPhoto(photoTime(offer.optJSONObject("media"))) else null
+    // Sign-in can change the top picks and remove the original subject.
+    // Look up only that public offer, never carry a guest photo over sign-in.
+    val offer=key(b.epoch,b.me,target.id(),config,scope,existing){
+        var restored by remember{mutableStateOf<J?>(null)}
+        LaunchedEffect(enabled){
+            if(enabled && existing==null && validId(target.id()) && scope.campus==target.s("campus")){
+                try {
+                    val row=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+                        readItem(config,scope,target.id())
+                    }
+                    if(sameReviewedDish(target,row))restored=row
+                }catch(e:CancellationException){throw e}
+                catch(_:Exception){restored=null}
+            }
+        }
+        existing ?: restored
+    }
+    val photo=if(enabled)offer?.authorizedPhoto(photoTime(offer.optJSONObject("media"))) else null
     val synthetic=target.s(if(dish)"place" else "name").endsWith("·演示") || offer?.isDemoDish()==true
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
         Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(Mint),contentAlignment=Alignment.Center){
