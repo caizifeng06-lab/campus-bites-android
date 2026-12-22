@@ -311,7 +311,7 @@ test('隔离 Python 服务 · 学生记餐、权限、网页审核、重新读�
   await button(p, '登录').click()
   await expect(p.getByLabel('校区')).toHaveValue('丽湖')
   await expect(p.locator('.queue')).toContainText('暂无符合条件的数据')
-  await p.route('**/_lab/v1/changes', (route) =>
+  await p.route('**/_lab/v2/admin/changes?**', (route) =>
     route.fulfill({ status: 401, json: { error: 'session_expired' } }),
   )
   await button(p, '刷新数据').click()

@@ -38,7 +38,10 @@ def seed(conn):
                     source="隔离测试", date=SCOPE["day"], url="", price=None, status="待核实")
         store.insert_offer(conn, item, 0)
         free = [] if contains is None else [x for x in policy.get(conn)["allergens"] if x != contains]
-        item.update(revision=0, price=price, tags=tags, knownFree=free,
+        # The seven test recipes explicitly specify their staples. No inference from a name.
+        staple = {1:"饭类",2:"饭类",3:"饭类",4:"面食",5:"饭类",6:"饭类",7:"饭类"}[n]
+        item.update(ingredientMode="verify",ingredientProof="固定配方复核",stapleDeclaration=staple,
+                    revision=0, price=price, tags=tags, knownFree=free,
                     checked=SCOPE["day"], period=SCOPE["period"])
         change = store.create(conn, dict(name="rankauthor", role="maintainer"),
                               dict(operation="核实供应", item=item, proof="合成证据", id=str(uuid4())))
@@ -290,6 +293,78 @@ class RankingTest(unittest.TestCase):
         self.assertEqual(self.ids(strict=True), [1])
         self.conn.execute("UPDATE menu_checks SET tags='[\"不辣\",\"香辣\"]' WHERE offer_id=?", (uid(1),))
         self.assertEqual(self.ids(strict=True), [])
+
+    def test_profile_hard_restriction_overrides_temporary_false_and_soft_signals(self):
+        self.state["profile"] = dict(spice="爱辣", likes=["香辣"], avoids=[])
+        self.state["favorites"] = [uid(3)]
+        spicy = self.context(strict=False)
+        self.assertEqual(self.ids()[0], 3)
+        regular = self.ask()["effective"]
+        strict = self.ask(strict=True)["effective"]
+        self.state["profile"]["strictNoSpice"] = True
+        for query in ({}, {"strict": False}, {"strict": True}):
+            self.assertEqual(self.ids(**query), [1])
+            effective = self.ask(**query)["effective"]
+            self.assertIs(effective["strict"], True)
+            self.assertEqual(effective["strictSource"], "profile")
+            self.assertEqual((effective["profileSpice"], effective["profileLikes"]), ("爱辣", ["香辣"]))
+        self.assertEqual(regular["strictSource"], "default")
+        self.assertEqual(strict["strictSource"], "meal")
+        self.assertEqual(self.ids(action="replace", previous=uid(1)), [])
+        for check in (lambda: self.ask(**spicy, action="confirm", offer=uid(3)),
+                      lambda: ranking.validate(self.conn, self.state, uid(3), spicy, "meals"),
+                      lambda: ranking.preview(self.conn, self.state, dict(context=spicy, offer=uid(3)))):
+            with self.assertRaises(store.Problem) as e:
+                check()
+            self.assertEqual((e.exception.status, e.exception.body["reason"]), (409, "未确认不辣"))
+        self.assertEqual(self.ids(exclude=["鸡蛋"]), [])
+
+    def test_profile_and_confirmed_meal_sources_never_become_suggestions(self):
+        self.state["profile"] = dict(avoids=["花生"], likes=["清淡"])
+        self.state["meals"] = [meal(id="first", note="太油"), meal(id="second", note="太油")]
+        before = self.ask(exclude=["鸡蛋"])
+        self.assertEqual(before["effective"].get("profileAvoids"), ["花生"])
+        self.assertEqual(before["effective"]["lessOilSources"], [])
+        self.assertEqual(before["feedbackSuggestion"]["sources"], ["first", "second"])
+        self.state["meals"][1]["action"] = "以后少油"
+        approved = self.ask()
+        self.assertEqual(approved["effective"]["lessOilSources"], ["second"])
+        self.assertIsNone(approved["feedbackSuggestion"])
+        self.state["meals"].pop()
+        self.assertEqual(self.ask()["effective"]["lessOilSources"], [])
+        self.assertIsNone(self.ask()["feedbackSuggestion"])
+        guest = ranking.select(self.conn, None, SCOPE)["effective"]
+        for field in ("profileLikes", "profileAvoids", "lessOilSources"):
+            self.assertEqual(guest[field], [])
+
+    def test_onboarding_first_meal_revalidated_after_cross_session_edit(self):
+        # Two authenticated sessions on the real service routes, no in-memory
+        # state injected into ranking. Reuse a choice opened before the change.
+        c = self.conn
+        identity = dict(user="new_student", password=uuid4().hex)
+        a = "Bearer " + server.route(c, "POST", "/v1/register", "", identity)["token"]
+        b = "Bearer " + server.route(c, "POST", "/v1/login", "", identity)["token"]
+        def save(auth, base, changes):
+            return server.route(c, "POST", "/v2/me/profile", auth,
+                                dict(requestId=uuid4().hex, base=base, data=changes))
+        def choose(auth):
+            return server.route(c, "POST", "/v2/selection", auth, dict(SCOPE, strict=False))
+        save(a, 0, dict(onboardingState="completed", spice="爱辣", campus="粤海", budget=12))
+        first = choose(b)
+        self.assertEqual(first["items"][0]["id"], uid(3))
+        self.assertEqual(first["effective"]["budgetSource"], "profile")
+        ctx = dict(SCOPE, strict=False, revision=first["items"][0]["revision"],
+                   **{k:first[k] for k in ("catalog_version","config_version","media_version")})
+        edit = save(a, 1, dict(strictNoSpice=True))
+        self.assertEqual([row["id"] for row in choose(b)["items"]], [uid(1)])
+        with self.assertRaises(store.Problem) as err:
+            server.route(c, "POST", "/v2/me/meals", b, dict(requestId=uuid4().hex, base=2,
+                         data=dict(offer=uid(3), context=ctx)))
+        self.assertEqual(err.exception.status, 409)
+        self.assertEqual(server.route(c, "GET", "/v2/me", b, {})["meals"], [])
+        server.route(c, "POST", "/v2/me/undo", b, dict(requestId=uuid4().hex, base=2,
+                     data=dict(target=edit["requestId"])))
+        self.assertEqual(choose(a)["items"][0]["id"], uid(3))
 
     def test_B_already_seen_not_skipped(self):
         seen=[uid(1),uid(3),uid(4)]

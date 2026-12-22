@@ -3,6 +3,8 @@ package cn.campusbites
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,95 +23,30 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-
-@Composable
-private fun RiceBowl(modifier: Modifier) {
-    Canvas(modifier) {
-        val factor = minOf(size.width / 264f, size.height / 172f)
-        withTransform({
-            translate((size.width - 264f * factor) / 2, (size.height - 172f * factor) / 2)
-            scale(factor, factor, Offset.Zero)
-        }) {
-            val wood = Color(0xFFA15D2C)
-            val leaf = Color(0xFF4B9D6B)
-            val pale = Color(0xFFAACFBC)
-            drawOval(Color(0xFFD0E9DB), Offset(43f, 144f), Size(165f, 14f))
-            for (x in listOf(84f, 124f)) {
-                drawPath(Path().apply {
-                    moveTo(x, 33f)
-                    cubicTo(x-15, 23f, x+8, 19f, x, 8f)
-                }, Color(0xFF74AA90), style = Stroke(4f, cap = StrokeCap.Round))
-            }
-            drawLine(wood, Offset(159f, 92f), Offset(223f, 15f), 7f, StrokeCap.Round)
-            drawLine(wood, Offset(170f, 96f), Offset(246f, 35f), 7f, StrokeCap.Round)
-            val rice = Path().apply {
-                moveTo(40f, 86f)
-                cubicTo(41f, 62f, 59f, 48f, 85f, 51f)
-                cubicTo(104f, 32f, 139f, 28f, 157f, 47f)
-                cubicTo(188f, 40f, 203f, 66f, 208f, 86f)
-                close()
-            }
-            drawPath(rice, Color.White)
-            drawPath(rice, pale, style = Stroke(2f))
-            drawCircle(leaf, 21f, Offset(161f, 70f))
-            drawCircle(Color(0xFF78B858), 21f, Offset(182f, 55f))
-            drawCircle(Color(0xFF479666), 17f, Offset(194f, 73f))
-            drawPath(Path().apply {
-                moveTo(54f, 83f)
-                cubicTo(55f, 51f, 89f, 42f, 113f, 53f)
-                cubicTo(145f, 39f, 163f, 64f, 140f, 84f)
-                close()
-            }, Color(0xFFFFD16A))
-            drawCircle(Color(0xFFEE802D), 14f, Offset(103f, 66f))
-            drawCircle(Color(0xFFFFAF54), 4f, Offset(99f, 61f))
-            drawPath(Path().apply {
-                moveTo(27f, 82f)
-                lineTo(223f, 82f)
-                quadraticTo(208f, 127f, 153f, 140f)
-                lineTo(150f, 148f)
-                lineTo(100f, 148f)
-                lineTo(97f, 140f)
-                quadraticTo(43f, 127f, 27f, 82f)
-                close()
-            }, Jade)
-            drawLine(Color(0xFFA7D9BE), Offset(44f, 96f), Offset(206f, 96f), 3f, StrokeCap.Round)
-        }
-    }
-}
 
 @Composable
 fun Welcome(login: () -> Unit, register: () -> Unit, guest: () -> Unit,signout:String="") {
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.TopCenter) {
         val height = maxHeight
         val compact = height < 570.dp || LocalDensity.current.fontScale >= 1.5f
-        val art = when {
-            compact && height < 530.dp -> 0.dp
-            compact -> 78.dp
-            height < 710.dp -> 132.dp
-            else -> 198.dp
-        }
         Column(
             Modifier.widthIn(max = 470.dp).fillMaxWidth().verticalScroll(remember { ScrollState(0) })
                 .heightIn(min = height).padding(horizontal = 24.dp, vertical = if (compact) 8.dp else 24.dp),
             verticalArrangement = Arrangement.Center
         ) {
-            if (art > 0.dp) {
-                RiceBowl(Modifier.fillMaxWidth().height(art).background(Mint, RoundedCornerShape(24.dp))
-                    .padding(vertical = if (compact) 6.dp else 18.dp))
-                Spacer(Modifier.height(if (compact) 8.dp else 28.dp))
+            if(!compact) {
+                Icon(Icons.Outlined.RamenDining,null,Modifier.size(42.dp),tint=Jade)
+                Spacer(Modifier.height(18.dp))
             }
             Text("食间", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
             Spacer(Modifier.height(6.dp))
@@ -133,27 +70,27 @@ fun Welcome(login: () -> Unit, register: () -> Unit, guest: () -> Unit,signout:S
 @Composable
 private fun Credential(
     title: String, value: String, change: (String) -> Unit, password: Boolean, enabled: Boolean,
-    requester: FocusRequester, invalid: Boolean, next: () -> Unit
+    requester: FocusRequester, invalid: Boolean, focusChanged: (Boolean) -> Unit = {}, next: () -> Unit
 ) {
     var visible by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     val stroke = when {
         invalid -> MaterialTheme.colorScheme.error
         focused -> Jade
-        else -> Color(0xFFC6D7CF)
+        else -> Color(0xFFCEC5C2)
     }
     val shape = RoundedCornerShape(14.dp)
     Text(title, Modifier.clearAndSetSemantics { }, style = MaterialTheme.typography.titleSmall)
     Spacer(Modifier.height(6.dp))
     Row(
         Modifier.fillMaxWidth().border(if (focused) 2.dp else 1.dp, stroke, shape)
-            .background(Color(0xFFFAFCFB), shape).padding(horizontal = 12.dp),
+            .background(Color(0xFFFBFAF9), shape).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         BasicTextField(
             value = value, onValueChange = change, enabled = enabled, singleLine = true,
             modifier = Modifier.weight(1f).testTag(if (password) "password" else "account")
-                .focusRequester(requester).onFocusChanged { focused = it.isFocused }
+                .focusRequester(requester).onFocusChanged { focused = it.isFocused; focusChanged(it.isFocused) }
                 .semantics { contentDescription = title }
                 .heightIn(min = 54.dp),
             cursorBrush = SolidColor(Jade),
@@ -235,7 +172,17 @@ fun AuthPage(
             }
         }
         val mode = if (register) "注册" else "登录"
-        Box(Modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.TopCenter) {
+        val submitView = remember { BringIntoViewRequester() }
+        var passwordFocused by remember { mutableStateOf(false) }
+        BoxWithConstraints(Modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.TopCenter) {
+            // The parent consumes IME insets. Request the whole action after focus or a viewport
+            // resize, once the password field has made its own caret visible.
+            LaunchedEffect(passwordFocused, maxHeight, alert) {
+                if (passwordFocused) {
+                    withFrameNanos { }
+                    submitView.bringIntoView()
+                }
+            }
             Column(
                 Modifier.widthIn(max = 470.dp).fillMaxWidth().verticalScroll(remember { ScrollState(0) })
                     .padding(horizontal = 22.dp, vertical = 12.dp)
@@ -250,7 +197,7 @@ fun AuthPage(
                 Text(mode + "食间", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
                 Spacer(Modifier.height(8.dp))
                 Text(if (purpose.isBlank()) "管理你的口味和就餐记录" else "登录后继续$purpose",
-                    color = Muted, style = MaterialTheme.typography.bodyMedium)
+                    color = Muted, style = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Heading))
                 Spacer(Modifier.height(26.dp))
                 Credential("账号", account, { account = it; localError = ""; edited = true },
                     false, !blocked, userFocus, localError == "请输入账号") { passwordFocus.requestFocus() }
@@ -260,15 +207,17 @@ fun AuthPage(
                 }
                 Spacer(Modifier.height(16.dp))
                 Credential("密码", secret, { secret = it; localError = ""; edited = true },
-                    true, !blocked, passwordFocus, localError == "请输入密码", send)
+                    true, !blocked, passwordFocus, localError == "请输入密码", { passwordFocused = it }, send)
                 if (register) {
                     Text("密码长度为 8–128 位", Modifier.padding(top = 5.dp),
                         color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
                 InlineProblem(alert)
                 Spacer(Modifier.height(24.dp))
-                Primary(if (blocked) "正在$mode…" else mode, Modifier.fillMaxWidth().testTag("auth-submit"),
-                    enabled = !blocked, action = send)
+                Box(Modifier.fillMaxWidth().bringIntoViewRequester(submitView).padding(bottom = 6.dp)) {
+                    Primary(if (blocked) "正在$mode…" else mode, Modifier.fillMaxWidth().testTag("auth-submit"),
+                        enabled = !blocked, action = send)
+                }
                 TextButton(onClick = { secret = ""; switchMode() }, enabled = !blocked,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text(if (register) "已有账号，去登录" else "没有账号，去注册")
@@ -317,26 +266,37 @@ fun UpgradePage(count: Int, error: String, cancel: () -> Unit, discard: () -> Un
 
 @Composable
 private fun MealTab(index: Int, selected: Boolean, modifier: Modifier, open: () -> Unit) {
-    val (label, icon) = when (index) {
-        0 -> "选餐" to Icons.Outlined.RamenDining
-        1 -> "发现" to Icons.Outlined.Explore
-        2 -> "记录" to Icons.Outlined.CalendarToday
-        else -> "我的" to Icons.Outlined.PersonOutline
+    val route=tabs[index]
+    val icon = when (route) {
+        Route.Home -> Icons.Outlined.RamenDining
+        Route.Discover -> Icons.Outlined.Explore
+        Route.Records -> Icons.Outlined.CalendarToday
+        Route.Mine -> Icons.Outlined.PersonOutline
+        else -> null
     }
     val color = if (selected) Jade else Muted
     Column(
         modifier.heightIn(min = 56.dp).clip(RoundedCornerShape(15.dp))
-            .background(if (selected) Mint else Color.Transparent)
             .selectable(selected, onClick = open, role = Role.Tab)
-            .padding(vertical = 6.dp),
+            .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
     ) {
-        Icon(icon, null, Modifier.size(21.dp), tint = color)
-        Spacer(Modifier.height(2.dp))
-        Text(label, color = color, style = MaterialTheme.typography.labelMedium,
+        if(icon==null){
+            Box(Modifier.size(29.dp).background(Brush.linearGradient(listOf(Color(0xFFFF865B),
+                if(selected)Jade else Color(0xFFE14434))),RoundedCornerShape(11.dp)),contentAlignment=Alignment.Center){
+                AiSpark(Modifier.size(22.dp),Color.White)
+            }
+        }else{
+            Icon(icon, null, Modifier.size(21.dp), tint = color)
+            Spacer(Modifier.height(6.dp))
+        }
+        Text(route.title, color = if(route==Route.Ai)Jade else color, style = MaterialTheme.typography.labelMedium,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
     }
 }
+
+// Descendants see the remaining content width, which already excludes the rail.
+internal val LocalNavigationRail = staticCompositionLocalOf { false }
 
 @Composable
 fun Destinations(selected: Int, select: (Int) -> Unit, content: @Composable () -> Unit) {
@@ -348,13 +308,15 @@ fun Destinations(selected: Int, select: (Int) -> Unit, content: @Composable () -
                         .verticalScroll(remember { ScrollState(0) }).padding(horizontal = 8.dp, vertical = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    repeat(4) { i ->
+                    repeat(tabs.size) { i ->
                         MealTab(i, selected == i, Modifier.fillMaxWidth()) { select(i) }
                     }
                 }
                 VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
-                    Box(Modifier.widthIn(max = 800.dp).fillMaxSize()) { content() }
+                    CompositionLocalProvider(LocalNavigationRail provides true) {
+                        Box(Modifier.widthIn(max = 800.dp).fillMaxSize()) { content() }
+                    }
                 }
             }
         } else {
@@ -364,9 +326,9 @@ fun Destinations(selected: Int, select: (Int) -> Unit, content: @Composable () -
                 Row(
                     Modifier.fillMaxWidth().testTag("bottom").selectableGroup()
                         .padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    repeat(4) { i ->
+                    repeat(tabs.size) { i ->
                         MealTab(i, selected == i, Modifier.weight(1f)) { select(i) }
                     }
                 }

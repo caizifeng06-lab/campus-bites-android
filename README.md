@@ -1,5 +1,15 @@
 # 食间 CampusBites
 
+<!-- CampusBites:delivery -->
+> [当前验收进度](https://github.com/caizifeng06-lab/campus-bites-android/issues/56#issuecomment-7923550075) · [GitHub 里程碑](https://github.com/caizifeng06-lab/campus-bites-android/milestones)
+>
+> [0.6.0 开发记录](docs/delivery/README.md) · D22 P1 整体验证与跨端改价 · P0 已记录 2 轮 · P1 已记录 0 轮 · P2 已记录 0 轮 · P1 整体验证通过（单列）。下文 0.5.0 部分保留为历史基线。
+<!-- /CampusBites:delivery -->
+
+**独立审计后专项整改**　[交付与复跑](docs/reviews/Audit-delivery.md) · [128 项复核范围](docs/reviews/Audit-scope.csv) · [双端启动](RunDual.cmd)。演示库与正式数据隔离。
+
+[当前文档总目录](docs/README.md) · [下一版要求](docs/next/README.md) · [分级开发与自动合并](docs/next/执行规程.md) · [用户故事](docs/course/用户故事与验收.md)
+
 **每次开发先读**　[项目规则](AGENTS.md) · [体验复盘 #50](https://github.com/caizifeng06-lab/campus-bites-android/issues/50) · [每轮体验验收](docs/体验验收.md) · [记录模板](docs/reviews/TEMPLATE.md)
 
 开始前运行 `python tools/experience.py start`，提交前运行 `python tools/experience.py check`。工程验收、产品体验、真人试点和正式上线分别留证。
@@ -10,9 +20,9 @@
 
 面向深圳大学学生的 Android 选餐应用。选好校区、餐次和预算，可以查看符合条件的当餐菜品、换掉售罄项、比较价格，再决定是否记录这一餐。
 
-**0.5.0 候选版开发分支** · [版本与验收目录](docs/050/README.md) · [复核交接与课程更新](docs/050/handoff.md) · [后端接口](server/README.md) · [开发总单 #46](https://github.com/caizifeng06-lab/campus-bites-android/issues/46)
+**0.5.0 已合入主线** · [版本与验收目录](docs/050/README.md) · [复核交接与课程更新](docs/050/handoff.md) · [后端接口](server/README.md) · [开发总单 #46](https://github.com/caizifeng06-lab/campus-bites-android/issues/46)
 
-本分支用于隔离 HTTPS 联调，未部署到正式服务。候选资格、构建提交、签名检查、安装包摘要及逐项结论以同次完整验收报告为准。
+送审提交 2f1d1da，合入点 3c6778b。隔离 HTTPS 工程检查和产品体验分别判定。复核发现首次建档、图片、理由和记餐仍需整改，未确认正式部署。候选资格、构建提交、签名检查、安装包摘要及逐项结论以同次完整验收报告为准。
 
 ## 如何使用
 

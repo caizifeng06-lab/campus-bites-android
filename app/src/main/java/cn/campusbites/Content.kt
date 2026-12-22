@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.automirrored.outlined.Rule
+import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -14,30 +15,74 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 @Composable
 fun Content(b:Bites){
     when(b.route){
         Route.Home,Route.Yesterday->Home(b)
+        Route.Ai->AiPage(b)
+        Route.Lists,Route.Plans->ListsPlans(b)
+        Route.Room->RoomPage(b)
+        Route.Heat->HeatPage(b)
         Route.Profile->Profile(b)
+        Route.Photo->PhotoContribution(b,b.target.item)
         Route.Discover,Route.Detail,Route.Compare->Discovery(b)
         Route.Records,Route.Report,Route.Manual,Route.Eat,Route.Feedback->Journal(b)
         Route.Correction,Route.Changes,Route.Review->Moderation(b)
+        Route.Groups->Groups(b)
+        Route.PlaceReviews,Route.WritePlace,Route.OfferReviews,Route.WriteOffer->PublicReviews(b)
+        Route.RatingQueue->RatingQueue(b)
+        Route.MyReviews->MyReviews(b)
         Route.Mine->Account(b)
         Route.History,Route.Marks->CollectionPage(b)
         Route.Favorite,Route.Block->ConfirmMark(b)
     }
 }
 
+// A meal's own id identifies its receipt, while a directory row's id identifies the offer.
+internal fun J.recallPhoto(offer: String, now: Long): J? {
+    val boundOffer = if (has("offer")) receiptOfferId() else id()
+    if (now <= 0 || offer.isBlank() || boundOffer != offer) return null
+    return optJSONObject("media")?.takeIf {
+        it.s("status") == "approved" && it.s("offerId") == offer && CloudApi.photoRef(it, now = now) != null
+    }
+}
+
+@Composable
+internal fun RecallThumbnail(row: J, offer: String, size: Dp = 76.dp) {
+    if (offer.isBlank()) return
+    val photo = row.recallPhoto(offer, photoTime(row.optJSONObject("media")))
+    if (photo != null) {
+        VisibleThumbnail(size) { CloudPhoto(photo, Modifier.fillMaxSize()) }
+    } else MissingMealPhoto()
+}
+
+// These scrolling columns keep every row composed. Reserve its space without requesting offscreen photos.
+@Composable
+internal fun VisibleThumbnail(size: Dp, content: @Composable () -> Unit) {
+    var visible by remember { mutableStateOf(false) }
+    Box(Modifier.size(size).onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }) {
+        if (visible) content()
+    }
+}
+
 @Composable
 private fun AccountLine(label:String,icon:ImageVector,detail:String="",action:()->Unit){
+    AccountLine(label, detail, { Icon(icon,null,Modifier.size(21.dp),tint=Jade) }, action)
+}
+
+@Composable
+private fun AccountLine(label:String,detail:String,leading:@Composable ()->Unit,action:()->Unit){
     Row(Modifier.fillMaxWidth().heightIn(min=56.dp).clickable(role=Role.Button,onClick=action)
         .padding(vertical=12.dp,horizontal=4.dp),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(12.dp)){
-        Icon(icon,null,Modifier.size(21.dp),tint=Jade)
+        leading()
         Column(Modifier.weight(1f)){
             Text(label,style=MaterialTheme.typography.titleMedium,color=Ink)
             if(detail.isNotBlank())Text(detail,style=MaterialTheme.typography.bodySmall,color=Muted)
@@ -64,19 +109,28 @@ private fun Account(b:Bites){
             }
         }
         Spacer(Modifier.height(14.dp))
+        AccountLine("就餐记录",Icons.Outlined.CalendarToday){b.go(Route.Records)}
         AccountLine("口味档案",Icons.Outlined.Tune,buildList{
-            if(!profile.isNull("budget"))add("常用 "+profile.i("budget")+" 元")
+            if(profile.limitCents()!=null)add("常用 "+profile.amountText()+" 元")
             addAll(profile.strings("likes"))
             if(profile.strings("avoids").isNotEmpty())add("避开 "+profile.strings("avoids").joinToString("、"))
         }.joinToString(" · ").ifEmpty{"常用预算、喜好与忌口"}){b.go(Route.Profile)}
         AccountLine("收藏与避雷",Icons.Outlined.BookmarkBorder,
             "收藏 "+info.strings("favorites").size+" · 避雷 "+info.strings("blocked").size){b.go(Route.Marks)}
+        AccountLine("我的清单",Icons.AutoMirrored.Outlined.List){b.go(Route.Lists)}
+        AccountLine("饮食计划",Icons.Outlined.DateRange){b.go(Route.Plans)}
+        AccountLine("一起吃",Icons.Outlined.Group){b.go(Route.Room)}
+        AccountLine("食堂热度",Icons.Outlined.Whatshot){b.go(Route.Heat)}
         AccountLine("推荐历史",Icons.Outlined.History){b.go(Route.History)}
+        if(info.s("role")=="student")AccountLine("我的评价",Icons.Outlined.RateReview,b.f.campus){b.go(Route.MyReviews)}
         AccountLine("反馈来源",Icons.Outlined.Forum){b.go(Route.Feedback)}
         HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
         AccountLine("纠错进度",Icons.AutoMirrored.Outlined.FactCheck){b.go(Route.Changes)}
+        if(info.s("role")=="student")AccountLine("维护小组",Icons.Outlined.Groups){b.go(Route.Groups)}
         if(maintainer && b.f.campus in scope)AccountLine("审核",Icons.AutoMirrored.Outlined.Rule,b.f.campus){b.go(Route.Review)}
+        if(maintainer && b.f.campus in scope)AccountLine("评价审核",Icons.Outlined.RateReview,b.f.campus){b.go(Route.RatingQueue)}
         Spacer(Modifier.height(18.dp))
+        PhotoContribution(b)
         Secondary("退出登录",Modifier.fillMaxWidth()){b.logout()}
         Spacer(Modifier.height(24.dp))
     }
@@ -103,11 +157,13 @@ private fun CollectionPage(b:Bites){
                 Secondary("取消"){confirm=false}
             }
             list.forEach{h->
+                if(h.s("exploration").isNotBlank())
+                    Text("尝鲜选定 · "+h.s("exploration"),style=MaterialTheme.typography.labelSmall,color=Jade)
                 Text(h.s("day")+" · "+h.s("period"),color=Muted,style=MaterialTheme.typography.bodySmall)
                 for(id in h.strings("ids")){
                     val row=index[id]
-                    if(row!=null) AccountLine(row.s("name"),if(h.s("chosen")==id)Icons.Outlined.CheckCircle else Icons.Outlined.Restaurant,
-                        if(h.s("chosen")==id)"当时选定" else "当时备选"){b.go(Route.Detail,row)}
+                    if(row!=null) AccountLine(row.s("name"),if(h.s("chosen")==id)"当时选定" else "当时备选",
+                        { RecallThumbnail(row,id) }){b.go(Route.Detail,row)}
                     else Text("其他校区或已下架",color=Muted)
                 }
                 HorizontalDivider()
@@ -120,7 +176,7 @@ private fun CollectionPage(b:Bites){
             for(id in names){
                 val x=index[id]
                 if(x!=null){
-                    AccountLine(x.s("name"),Icons.Outlined.Restaurant,x.location()){b.go(Route.Detail,x)}
+                    AccountLine(x.s("name"),x.location(),{ RecallThumbnail(x,id) }){b.go(Route.Detail,x)}
                     Secondary(if(favorite)"取消收藏" else "解除避雷"){b.go(if(favorite)Route.Favorite else Route.Block,x)}
                 }else{
                     Text("其他校区或已下架 · "+id.takeLast(6),color=Muted)
@@ -149,7 +205,10 @@ private fun ConfirmMark(b:Bites){
         Text(listOf(item.money(),item.s("spec"),item.s("status")).filter(String::isNotBlank).joinToString(" · "),color=Jade)
         Text(if(favorite)"收藏只改变个人列表与推荐排序，不会增加就餐次数。" else
             if(enable)"以后推荐时会跳过这道菜。可在“我的”里解除。" else "解除后，仍会按本人的预算与忌口筛选。",color=Muted)
-        Primary("确认"+(if(enable)"" else "取消")+b.route.title,Modifier.fillMaxWidth(),!b.busy){b.mark(item,favorite,enable)}
-        Secondary("取消",Modifier.fillMaxWidth(),!b.busy){b.back()}
+        val pending=b.uncertain!=null
+        Primary("确认"+(if(enable)"" else "取消")+b.route.title,Modifier.fillMaxWidth(),!b.busy && !pending){
+            b.mark(item,favorite,enable)
+        }
+        Secondary(if(pending)"返回" else "取消",Modifier.fillMaxWidth(),!b.busy){b.back()}
     }
 }

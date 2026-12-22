@@ -8,6 +8,7 @@ from lab import adb
 from test_ranking import uid, SCOPE
 import catalog_store as store
 from storage_ui import offline, identity
+from entry_ui import open_tomato
 from verify import save
 
 def pref(*args):
@@ -120,6 +121,70 @@ def discovery_only(clients,db,proxy,clock):
     from discover_ui import discover
     return discover(clients,db,proxy,clock)
 
+def auth_target(nodes,mode,viewport):
+    # The Text node alone understates the clickable region. Reject a clipped parent too.
+    from layout_journey import button
+    target=button(nodes,mode)
+    assert target,mode+' submission missing'
+    left,top,right,bottom=target
+    assert viewport[0]<=left<right<=viewport[2] and viewport[1]<=top<bottom<viewport[3],(mode,target,viewport)
+    assert min(right-left,bottom-top)>=96,(mode,'target below 48dp',target)
+    return target
+
+def auth_keyboard(u,shell,prefix,width,mode):
+    from device_record import content_rect
+    start=len(requests)
+    u.tap(mode,True)
+    u.wait(mode+'食间')
+    u.wait('显示密码')
+    seen=dict(auth=labels(u))
+    screen(u,prefix+('login' if mode=='登录' else 'register'))
+    field=next(n for n in u.nodes() if n['editable']=='true')
+    x,y,r,b=bounds(field)
+    u.tap_xy((x+r)//2,(y+b)//2)
+    time.sleep(.65)
+    assert 'mInputShown=true' in shell('dumpsys','input_method')
+    assert any(n['editable']=='true' and n['focused']=='true' for n in u.nodes())
+    shell('input','keyevent','KEYCODE_TAB')
+    time.sleep(.75)
+    assert any(n['password']=='true' and n['focused']=='true' for n in u.nodes())
+    screen(u,prefix+'keyboard')
+    seen['keyboard']=True
+    nodes=u.nodes()
+    password=seen['focusedPasswordBounds']=bounds(next(n for n in nodes if n['password']=='true' and n['focused']=='true'))
+    assert seen['focusedPasswordBounds'][3]<1688-96
+    assert 'mInputShown=true' in shell('dumpsys','input_method')
+    viewport=seen['imeViewport']=content_rect(shell('dumpsys','window','displays'),width*2,1688)
+    assert viewport[1]<=password[1]<password[3]<=viewport[3]<1688-96, (password,viewport)
+    # First frame must already expose the entire button, before any manual swipe.
+    submit=seen['submitBounds']=auth_target(nodes,mode,viewport)
+    assert password[3]<=submit[1]
+    # Drag within the form, never across the keyboard or a system bar.
+    switch='没有账号，去注册' if mode=='登录' else '已有账号，去登录'
+    y=(password[3]+submit[1])//2
+    u.swipe(width,y,width,viewport[1]+(y-viewport[1])//3)
+    time.sleep(.65)
+    screen(u,prefix+'keyboard-scroll')
+    assert 'mInputShown=true' in shell('dumpsys','input_method')
+    nodes=u.nodes()
+    assert any(n['password']=='true' and n['focused']=='true' for n in nodes)
+    seen['switchBounds']=auth_target(nodes,switch,viewport)
+    seen['scrolledSubmitBounds']=auth_target(nodes,mode,viewport)
+    assert seen['scrolledSubmitBounds'][3]<=seen['switchBounds'][1]
+    shell('input','keyevent','KEYCODE_BACK')
+    time.sleep(.6)
+    assert 'mInputShown=true' not in shell('dumpsys','input_method')
+    u.wait(mode+'食间')
+    full=seen['restoredSubmitBounds']=auth_target(u.nodes(),mode,[0,0,width*2,1688-96])
+    for rect in (submit,seen['scrolledSubmitBounds']):
+        assert (rect[2]-rect[0],rect[3]-rect[1])==(full[2]-full[0],full[3]-full[1]),(mode,rect,full)
+    screen(u,prefix+'keyboard-closed')
+    u.back()
+    u.wait('游客访问',exact=True)
+    assert not any(r['path'] in ('/v1/login','/v1/register') for r in requests[start:])
+    seen['returnedToWelcome']=True
+    return seen
+
 def matrix(u,db):
     serial=u.serial
     def shell(*args):
@@ -152,27 +217,8 @@ def matrix(u,db):
                 assert focus
                 seen=dict(width=width,scale=scale,entry=labels(u),focus=focus)
                 screen(u,prefix+'welcome')
-                u.tap('登录',True)
-                u.wait('登录食间')
-                u.wait('显示密码')
-                seen['auth']=labels(u)
-                screen(u,prefix+'login')
-                field=next(n for n in u.nodes() if n['editable']=='true')
-                x,y,r,b=bounds(field)
-                u.tap_xy((x+r)//2,(y+b)//2)
-                time.sleep(.65)
-                assert 'mInputShown=true' in shell('dumpsys','input_method')
-                assert any(n['editable']=='true' and n['focused']=='true' for n in u.nodes())
-                shell('input','keyevent','KEYCODE_TAB')
-                time.sleep(.75)
-                assert any(n['password']=='true' and n['focused']=='true' for n in u.nodes())
-                screen(u,prefix+'keyboard')
-                seen['keyboard']=True
-                seen['focusedPasswordBounds']=bounds(next(n for n in u.nodes() if n['password']=='true' and n['focused']=='true'))
-                assert seen['focusedPasswordBounds'][3]<1688-96
-                shell('input','keyevent','KEYCODE_BACK')
-                time.sleep(.3)
-                u.back()
+                seen.update(auth_keyboard(u,shell,prefix,width,'登录'))
+                seen['registration']=auth_keyboard(u,shell,prefix+'signup-',width,'注册')
                 findtap(u,'游客访问')
                 u.wait('本餐条件')
                 find(u,long,False)
@@ -210,6 +256,13 @@ def ui(clients,db,proxy,clock):
     return dict(matrix=count,keyboardFocus='account to password',guestCancel=9,discovery=result,
                 confirmed=dashboard(clients,db,proxy,clock))
 
+def _check_dashboard(tab, lines):
+    # Only this exact, dated warning belongs on the isolated debug home screen.
+    notice=f"隔离演示 · {SCOPE['day']} {SCOPE['period']} · 非实际在售"
+    assert lines.count(notice)==int(tab=='选餐')
+    other=' '.join(line for line in lines if line!=notice)
+    assert all(word not in other for word in ('备份','本机模式','演示','示例菜单','订单'))
+
 def dashboard(clients,db,proxy,clock):
     u=clients[0]
     from journal_ui import _fixture
@@ -222,7 +275,7 @@ def dashboard(clients,db,proxy,clock):
         if tab!='选餐':u.tap(tab,True)
         u.wait({'选餐':'本餐条件','记录':'近 7 天 · 3 餐','我的':'studenta','发现':'周边商家'}[tab],15)
         screen(u,'student-'+tab)
-        assert all(word not in ' '.join(visible(u)) for word in ('备份','本机模式','演示','示例菜单','订单'))
+        _check_dashboard(tab,visible(u))
         if tab=='记录':
             for entry in ['时蔬拌面','清蒸鱼','紫菜汤']:find(u,entry)
             findtap(u,'口味报表')
@@ -232,9 +285,7 @@ def dashboard(clients,db,proxy,clock):
             screen(u,'counting')
         if tab=='我的': assert '审核' not in visible(u)
     # Explicit user copy and paste are separate from adding a meal.
-    u.field(0,'番茄滑')
-    findtap(u,'番茄滑蛋饭')
-    u.wait('详情',exact=True)
+    open_tomato(u)
     findtap(u,'复制菜名')
     u.wait('已复制菜名')
     findtap(u,'记录')

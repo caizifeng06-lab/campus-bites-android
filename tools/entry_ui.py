@@ -4,12 +4,15 @@ No traffic or device setup here. The caller owns the fresh acceptance AVD, serve
 active request recorder. Evidence never serializes form values, headers or tokens.
 """
 from contextlib import closing
+import re
 import secrets
 import time
 from uuid import uuid4
 
-from client_lab import launch, login, findtap, PACKAGE, PASSWORD, requests
+from client_lab import launch, login, find, findtap, PACKAGE, PASSWORD, requests
 from lab import adb
+from storage_ui import identity
+from frame_check import rendered_shot
 import catalog_store as store
 import server
 from test_ranking import FIXTURE, SCOPE, uid
@@ -17,12 +20,13 @@ from test_ranking import FIXTURE, SCOPE, uid
 # Independent checklist for #9. Use a valid stable offer in every item link and
 # also probe the item links with no identifier to check guard order.
 PRIVATE = {
+    "write-offer-review":"评这道菜", "write-place-review":"写评价","rating-queue":"评价审核","my-reviews":"我的评价",
     "records": "记录", "me": "我的", "report": "报表", "profile": "口味档案",
     "favorite": "收藏", "block": "避雷", "eat": "确认吃过", "manual": "手填记餐",
     "yesterday": "排除昨天", "history": "推荐历史", "feedback": "反馈",
-    "correction": "纠错", "changes": "纠错进度", "review": "审核", "marks": "收藏与避雷",
+    "photo": "照片维护", "correction": "纠错", "changes": "纠错进度", "groups": "维护小组", "review": "审核", "marks": "收藏与避雷",
 }
-ITEM_LINKS = {"favorite", "block", "eat", "correction"}
+ITEM_LINKS = {"write-offer-review","write-place-review","favorite", "block", "eat", "correction", "photo"}
 OFFER_IDS = {dish[0]: uid(index) for index, dish in enumerate(FIXTURE, 1)}
 
 
@@ -72,6 +76,11 @@ def _restart(ui):
     _welcome(ui)
 
 
+def registered_home(ui):
+    # Accessibility can report the new home while the previous profile is still on screen.
+    return rendered_shot(ui,"entry-registered",("本餐条件","选餐","我的"))
+
+
 def entry(ui, db, apk, old):
     start = len(requests)
     launch(ui)
@@ -106,12 +115,15 @@ def entry(ui, db, apk, old):
     # Use a new synthetic identity. Verify the successful response against the isolated DB.
     user = "entry_" + secrets.token_hex(4)
     fresh = _submit(ui, user, register=True)
+    ui.wait("先认识一下你的口味", timeout=20)
+    rendered_shot(ui,"entry-first-profile",("先认识一下你的口味","平时在哪吃"))
+    ui.tap("跳过",exact=True)
     ui.wait("本餐条件", timeout=20)
     registered_status = _wait_call(fresh, "/v1/register", 200)["status"]
     with closing(server.connect(db)) as conn:
         role = conn.execute("SELECT role FROM users WHERE name=?", (user,)).fetchone()[0]
     assert role == "student"
-    ui.shot("entry-registered")
+    registered_home(ui)
     _logout(ui, user)
     ui.shot("entry-logout")
     # Back from the root can exit the app, but must never reveal private screens.
@@ -129,7 +141,7 @@ def entry(ui, db, apk, old):
     adb(ui.serial, "shell", "am", "start", "-W", "-n", PACKAGE+"/.MainActivity")
     ui.wait("studenta", timeout=15)
     assert not any(r["path"] == "/v1/login" for r in requests[before_resume:])
-    ui.shot("entry-resume")
+    rendered_shot(ui,"entry-resume",("口味档案","推荐历史"))
     _restart(ui)
     assert "studenta" not in _visible(ui)
     ui.shot("entry-restart")
@@ -181,18 +193,40 @@ def _links(ui):
     return checked
 
 
+def open_tomato(ui):
+    """From the campus directory, check the exact hit, window and fresh offer read."""
+    ui.wait("周边商家", timeout=20, exact=True)
+    ui.field(0,"番茄滑蛋")
+    name = FIXTURE[0][0]
+    start = len(requests)
+    findtap(ui, name)
+    ui.wait("详情", timeout=20, exact=True)
+    find(ui, name)
+    find(ui, "一食堂 · 03 号窗口")
+    calls = [(r["method"], r["path"], r["status"]) for r in requests[start:]]
+    assert ("GET", "/v2/offers/"+OFFER_IDS[name], 200) in calls
+    assert ("POST", "/v2/selection/inspect", 200) in calls
+    return name
+
+
 def _detail(ui):
     ui.tap("发现", exact=True)
-    ui.wait("发现", exact=True)
-    deadline=time.monotonic()+20
-    while len([n for n in ui.nodes() if n["text"]=="发现"])<2:
-        if time.monotonic()>deadline: raise AssertionError("Discover did not load")
-        time.sleep(.1)
-    name = _wait_dish(ui)
-    ui.tap(name, exact=True)
-    ui.wait("详情", exact=True)
-    ui.wait(name, exact=True)
-    return name
+    return open_tomato(ui)
+
+
+def _check_guest_reads(rows):
+    # These three endpoints use POST bodies for read-only filters and offer matching.
+    queries = {"/v2/selection", "/v2/directory", "/v2/selection/inspect"}
+    reads = {"/v2/bootstrap", "/v1/menus", "/v2/offers/"+uid(1)}
+    for row in rows:
+        path = row["path"]
+        assert not row["auth"] and row["status"] == 200
+        if row["method"] == "POST":
+            assert path in queries
+        else:
+            assert row["method"] == "GET" and (path in reads or
+                re.fullmatch(r"/v2/media/[-_A-Za-z0-9]{1,128}/[1-9][0-9]*/[0-9a-f]{64}", path))
+    assert {r["path"] for r in rows if r["method"] == "POST"} == queries
 
 
 def _reprice(db, name):
@@ -220,9 +254,37 @@ def _favorites(db, user):
                     WHERE u.name=? AND m.kind='favorite' ORDER BY m.offer""", (user,))]
 
 
+def reselect(ui,db,name,difference,sign):
+    """Stay signed in after a changed offer. Reopen at the new price and cancel."""
+    key=OFFER_IDS[name]
+    assert (difference['offer'],difference['oldCents'],difference['newCents'])==(key,1000,1100)
+    ui.wait(name,exact=True,timeout=20)
+    start=len(requests)
+    findtap(ui,name)
+    ui.wait('详情',exact=True,timeout=20)
+    expected=(name,'一食堂 · 03 号窗口')
+    assert {*expected,'¥11 · 份'}<=_visible(ui)
+    # Public offer data never carries a user token. Only the following
+    # preference check can prove that the signed-in session was restored.
+    reads=[(r['method'],r['path'],r['auth'],r['status']) for r in requests[start:]
+           if r['path'].startswith('/v2/offers/') or r['path']=='/v2/selection/inspect']
+    assert reads==[('GET','/v2/offers/'+key,False,200),
+                   ('POST','/v2/selection/inspect',True,200)]
+    rendered_shot(ui,'guest-updated-detail',expected)
+    findtap(ui,'收藏')
+    ui.wait('确认收藏',exact=True,timeout=20)
+    assert {*expected,'¥11 · 份 · 供应'}<=_visible(ui)
+    findtap(ui,'取消')
+    ui.wait('详情',exact=True,timeout=20)
+    rendered_shot(ui,'guest-recheck-cancelled',expected)
+    assert not _favorites(db,'studenta')
+    assert not any(r['path']=='/v2/me/marks' and r['method']=='POST' for r in requests[sign:])
+
+
 def guest(ui, db, apk, old):
     launch(ui)
     _welcome(ui)
+    before = {user: identity(db, user) for user in ("studenta", "studentb")}
     start = len(requests)
     first = _guest_home(ui)
     ui.shot("guest-home")
@@ -250,13 +312,12 @@ def guest(ui, db, apk, old):
     findtap(ui, "已有账号，去登录")
     _guard(ui, "收藏", at)
     ui.tap("返回", exact=True)
-    ui.wait("详情", exact=True)
-    ui.wait(name, exact=True)
+    find(ui, "详情")
+    find(ui, name)
     ui.shot("guest-return")
     public = requests[start:]
-    assert public and not any(r["auth"] or r["path"].startswith(("/v2/me/", "/v1/changes"))
-                              or r["path"] == "/v2/me" for r in public)
-    assert all(r["method"] == "GET" or r["path"] == "/v2/selection" for r in public)
+    _check_guest_reads(public)
+    assert all(identity(db, user) == initial for user, initial in before.items())
     assert not _favorites(db,"studenta") and not _favorites(db,"studentb")
 
     at = len(requests)
@@ -270,6 +331,7 @@ def guest(ui, db, apk, old):
     assert not _favorites(db,"studenta")
     assert not any(r["path"] == "/v2/me/marks" and r["method"] == "POST" for r in requests[sign:])
 
+    reselect(ui,db,name,difference,sign)
     _restart(ui)
     _guest_home(ui)
     name2 = _detail(ui)
@@ -300,6 +362,9 @@ def guest(ui, db, apk, old):
     ui.wait("登录后继续我的", exact=True)
     account = "return_" + secrets.token_hex(4)
     sign = _submit(ui, account, register=True)
+    ui.wait("先认识一下你的口味", timeout=20)
+    assert account not in _visible(ui)
+    ui.tap("跳过",exact=True)
     ui.wait(account, timeout=20)
     _wait_call(sign, "/v1/register", 200)
     assert not _favorites(db, account)
@@ -308,5 +373,5 @@ def guest(ui, db, apk, old):
     return dict(publicRequests=len(public), publicWrites=0, first=first, next=changed,
                 registeredReadTarget="我的",
                 restrictedLinks=links, protectedTabs=["记录","我的"], cancelledDetail=name,
-                changedDuringLogin=difference, staleWrites=0, confirmedOffer=OFFER_IDS[name2],
+                changedDuringLogin=difference, reselectedThenCancelled=True, staleWrites=0, confirmedOffer=OFFER_IDS[name2],
                 favoritesBefore=0, favoritesAfter=1, otherAccountFavorites=0)

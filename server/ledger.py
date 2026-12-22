@@ -40,6 +40,13 @@ CREATE TABLE IF NOT EXISTS selection_history(
   uid TEXT REFERENCES ledger_heads, id TEXT NOT NULL, day TEXT NOT NULL, period TEXT NOT NULL,
   ids TEXT NOT NULL, chosen TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(uid,id)
 );
+CREATE TABLE IF NOT EXISTS reported_orders(
+ uid TEXT REFERENCES ledger_heads, id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(uid,id)
+);
+CREATE TABLE IF NOT EXISTS exploration_choices(
+ uid TEXT NOT NULL, id TEXT NOT NULL, outcome TEXT NOT NULL, PRIMARY KEY(uid,id),
+ FOREIGN KEY(uid,id) REFERENCES selection_history(uid,id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS ledger_requests(
   uid TEXT REFERENCES ledger_heads, request_id TEXT NOT NULL, digest BLOB NOT NULL,
   resource TEXT NOT NULL, revision INTEGER NOT NULL, at INTEGER NOT NULL, result TEXT,
@@ -53,9 +60,12 @@ CREATE TABLE IF NOT EXISTS ledger_changes(
 CREATE INDEX IF NOT EXISTS ledger_versions ON ledger_changes(uid,area,field,revision);
 """
 PROFILE = ("campus","place","budget","likes","avoids","spice")
+# Explicit v2 choices only. v1 imports keep their exact six-field readback.
+PROFILE_DEFAULTS = dict(onboardingState="", strictNoSpice=False, budgetCents=None)
 FEEDBACK = ("rating","note","action","comment")
-RESOURCES = ("profile","marks","meals","feedback","history")
+RESOURCES = ("profile","marks","meals","feedback","history","orders")
 REQUEST = re.compile(r"[A-Za-z0-9_-]{16,64}")
+MAX_REVISION = 2**63 - 1
 
 
 def need(ok, code="bad_fields"):
@@ -68,10 +78,123 @@ def revision(conn, uid):
     return row[0] if row else 0
 
 
-def state(conn, uid):
+def check_profile_shape(profile):
+    # A snapshot can predate today's catalog. Check the stored types without
+    # invalidating older campus names or tags due to a later policy update.
+    budget = profile.get("budget")
+    cents = profile.get("budgetCents")
+    if (not set(PROFILE) <= profile.keys() or profile.keys()-set(PROFILE)-PROFILE_DEFAULTS.keys()
+            or any(type(profile[k]) is not str for k in ("campus","place","spice"))
+            or (budget is not None and (type(budget) is not int or not 1 <= budget <= 500))
+            or (cents is not None and (budget is not None or type(cents) is not int or not 1 <= cents <= 50000))
+            or type(profile.get("strictNoSpice",False)) is not bool
+            or profile.get("onboardingState","") not in ("","skipped","completed")):
+        raise Problem(503,"ledger_inconsistent")
+    for key in ("likes","avoids"):
+        labels = profile[key]
+        if (type(labels) is not list or any(type(x) is not str for x in labels)
+                or len(labels) != len(set(labels))):
+            raise Problem(503,"ledger_inconsistent")
+
+
+def projected_profile(profile):
+    # Null is needed inside the sparse undo ledger but is not a new public
+    # field on a legacy profile. Read, write and receipt must agree exactly.
+    result = PROFILE_DEFAULTS | profile
+    if result["budgetCents"] is None:
+        del result["budgetCents"]
+    return result
+
+
+def profile_snapshot(conn, uid):
     profile = dict(campus="", place="", budget=None, likes=[], avoids=[], spice="")
-    for key,val in conn.execute("SELECT field,value FROM profiles WHERE uid=?", (uid,)):
-        profile[key] = json.loads(val)
+    try:
+        for key,val in conn.execute("SELECT field,value FROM profiles WHERE uid=?", (uid,)):
+            profile[key] = json.loads(val)
+    except (TypeError,ValueError,RecursionError):
+        raise Problem(503,"ledger_inconsistent") from None
+    check_profile_shape(profile)
+    if profile.get("budgetCents") is None:
+        profile.pop("budgetCents",None)
+    return profile
+
+
+def request_digest(area, base, data):
+    return hashlib.sha256(dump([area,base,data]).encode()).digest()
+
+
+def check_deleted_rows(conn, uid):
+    # Each accepted mutation has base = revision - 1. Later writes clear the
+    # receipt body, but the digest still identifies an explicit delete. The
+    # previous value is nulled on undo or replacement, so those are excluded.
+    rows = conn.execute("""SELECT c.area,c.field,c.revision,r.digest FROM ledger_changes c
+            JOIN ledger_requests r USING(uid,revision)
+            WHERE c.uid=? AND c.area=r.resource AND c.previous IS NOT NULL AND c.previous<>'null'
+            AND ((c.area='meals' AND EXISTS(
+                SELECT 1 FROM meals WHERE uid=c.uid AND id=c.field))
+              OR (c.area='feedback' AND EXISTS(
+                SELECT 1 FROM feedback WHERE uid=c.uid AND meal_id=c.field))
+              OR (c.area='history' AND EXISTS(
+                SELECT 1 FROM selection_history WHERE uid=c.uid AND id=c.field)))""", (uid,))
+    for area,field,rev,digest in rows:
+        delete = {"delete":True}
+        if area == "meals":
+            delete["id"] = field
+        elif area == "feedback":
+            delete["mealId"] = field
+        if type(rev) is not int or rev <= 0 or digest == request_digest(area,rev-1,delete):
+            raise Problem(503,"ledger_inconsistent")
+
+
+def check_snapshot(conn, uid):
+    """Reject a torn private restore before login or any authenticated read/write."""
+    head = revision(conn, uid)
+    if type(head) is not int or not 0 <= head <= MAX_REVISION:
+        raise Problem(503,"ledger_inconsistent")
+    profile = profile_snapshot(conn, uid)
+    last = conn.execute("""SELECT revision,resource,result FROM ledger_requests
+                           WHERE uid=? ORDER BY revision DESC LIMIT 1""", (uid,)).fetchone()
+    if not last:
+        # A migrated v1 ledger can have a nonzero head without any v2 receipts.
+        if head == 0 and conn.execute("""SELECT 1 FROM profiles WHERE uid=?1
+                UNION ALL SELECT 1 FROM marks WHERE uid=?1
+                UNION ALL SELECT 1 FROM meals WHERE uid=?1
+                UNION ALL SELECT 1 FROM feedback WHERE uid=?1
+                UNION ALL SELECT 1 FROM reported_orders WHERE uid=?1
+                  UNION ALL SELECT 1 FROM selection_history WHERE uid=?1
+                UNION ALL SELECT 1 FROM ledger_changes WHERE uid=?1 LIMIT 1""", (uid,)).fetchone():
+            raise Problem(503,"ledger_inconsistent")
+        return
+    if type(last["revision"]) is not int or not head or last["revision"] != head:
+        raise Problem(503,"ledger_inconsistent")
+    try:
+        result = json.loads(last["result"])
+    except (TypeError,ValueError,RecursionError):
+        raise Problem(503,"ledger_inconsistent") from None
+    if not isinstance(result,dict) or not result:
+        raise Problem(503,"ledger_inconsistent")
+    if last["resource"] == "profile":
+        check_profile_shape(result)
+        if (PROFILE_DEFAULTS | result) != (PROFILE_DEFAULTS | profile):
+            raise Problem(503,"ledger_inconsistent")
+    if last["resource"] == "meals":
+        # A current delete receipt must never expose a meal from an earlier copy.
+        key = result.get("id")
+        if not isinstance(key,str) or not key:
+            raise Problem(503,"ledger_inconsistent")
+        present = conn.execute("SELECT 1 FROM meals WHERE uid=? AND id=?", (uid,key)).fetchone()
+        if bool(present) == (result.get("deleted") is True):
+            raise Problem(503,"ledger_inconsistent")
+    check_deleted_rows(conn,uid)
+
+
+def profile_campus(conn, uid):
+    row = conn.execute("SELECT value FROM profiles WHERE uid=? AND field='campus'", (uid,)).fetchone()
+    return (json.loads(row[0]) or None) if row else None
+
+
+def state(conn, uid):
+    profile = profile_snapshot(conn, uid)
     result = dict(revision=revision(conn, uid), profile=profile, favorites=[], blocked=[], meals=[], history=[])
     for kind,offer in conn.execute("SELECT kind,offer FROM marks WHERE uid=? ORDER BY offer", (uid,)):
         result["favorites" if kind=="favorite" else "blocked"].append(offer)
@@ -82,10 +205,31 @@ def state(conn, uid):
             FROM meals m LEFT JOIN feedback f ON m.uid=f.uid AND m.id=f.meal_id
             WHERE m.uid=? ORDER BY m.at DESC,m.rowid""", (uid,)):
         result["meals"].append(dict(row))
+    outcomes = dict(conn.execute("SELECT id,outcome FROM exploration_choices WHERE uid=?",(uid,)))
     for row in conn.execute("""SELECT id,day,period,ids,chosen,at FROM selection_history
                             WHERE uid=? ORDER BY at DESC,rowid""", (uid,)):
         result["history"].append(dict(row, ids=json.loads(row["ids"])))
+        if row["id"] in outcomes:
+            result["history"][-1]["exploration"]=outcomes[row["id"]]
     return result
+
+
+def personal_state(conn, uid):
+    """Project missing fields without writing preferences on login or cancel."""
+    personal = state(conn, uid)
+    personal["profile"] = projected_profile(personal["profile"])
+    return personal
+
+
+def project_places(conn, uid, meals):
+    """Attach only the current public place identity for an owner's confirmed offer."""
+    locations = dict(conn.execute("""SELECT m.id,p.id FROM meals m
+        JOIN menu_offers o ON o.id=m.offer JOIN menu_windows w ON w.id=o.window_id
+        JOIN menu_places p ON p.id=w.place_id WHERE m.uid=? AND m.source NOT IN ('手填','手动录入','粘贴')""",
+        (uid,)))
+    for meal in meals:
+        if meal["id"] in locations:
+            meal["placeId"] = locations[meal["id"]]
 
 
 def feedback_of(m):
@@ -100,6 +244,11 @@ def write(conn, uid, area, field, value):
             conn.execute("INSERT OR IGNORE INTO marks VALUES(?,?,?)",(uid,area,field))
         else:
             conn.execute("DELETE FROM marks WHERE uid=? AND kind=? AND offer=?", (uid,area,field))
+    elif area == "orders":
+        if value is None:
+            conn.execute("DELETE FROM reported_orders WHERE uid=? AND id=?",(uid,field))
+        else:
+            conn.execute("INSERT OR REPLACE INTO reported_orders VALUES(?,?,?)",(uid,field,dump(value)))
     elif area == "meals":
         if value is None:
             conn.execute("DELETE FROM meals WHERE uid=? AND id=?", (uid,field))
@@ -123,6 +272,8 @@ def write(conn, uid, area, field, value):
         else:
             conn.execute("INSERT INTO selection_history VALUES(?,?,?,?,?,?,?)",
                          (uid,field,value["day"],value["period"],dump(value["ids"]),value["chosen"],value["at"]))
+            if "exploration" in value:
+                conn.execute("INSERT INTO exploration_choices VALUES(?,?,?)",(uid,field,value["exploration"]))
     else:
         raise ValueError("unrecognized ledger resource")
 
@@ -175,9 +326,38 @@ def check_feedback(cfg, meal):
     meal["comment"] = store.field(meal["comment"],120,True)
 
 
-def profile_patch(conn, old, data):
-    need(not data.keys()-set(PROFILE))
+def confirm_suggestion(conn, personal, data, cfg):
+    """Recompute the account's suggestion in the same write transaction as the action."""
+    if __package__:
+        from . import ranking
+    else:
+        import ranking
+    need(set(data)=={"mealId","action","confirmSuggestion"} and data["action"]=="以后少油",
+         "bad_suggestion")
+    consent = data["confirmSuggestion"]
+    need(type(consent) is dict and set(consent) in ({"sources","config_version"},
+                                                    {"sources","config_version","campus"}), "bad_suggestion")
+    site = consent.get("campus", cfg["campus"])
+    sources = consent["sources"]
+    version = consent["config_version"]
+    need(site in cfg["campuses"] and type(version) is int and version >= 0 and
+         type(sources) is list and all(type(s) is str and 0 < len(s) <= 128 for s in sources) and
+         len(set(sources)) == len(sources), "bad_suggestion")
+    current = policy.get(conn, site)
+    suggestion = ranking.feedback_suggestion(personal, current)
+    if (not suggestion or suggestion["mealId"] != data["mealId"] or version != current["config_version"]
+            or set(suggestion["sources"]) != set(sources)):
+        raise Problem(409,"suggestion_changed",revision=personal["revision"])
+    return current
+
+
+def profile_patch(conn, old, data, *, undo=False):
+    need(not data.keys()-set(PROFILE)-PROFILE_DEFAULTS.keys())
     profile = old | data
+    if "onboardingState" in data:
+        choices = ("skipped", "completed", "") if undo else ("skipped", "completed")
+        need(data["onboardingState"] in choices, "bad_onboarding_state")
+    need(type(profile["strictNoSpice"]) is bool, "bad_restriction")
     site = profile["campus"]
     need(site=="" or site in policy.get(conn)["campuses"],"bad_campus")
     cfg = policy.get(conn,site or None)
@@ -185,8 +365,15 @@ def profile_patch(conn, old, data):
     if place and not conn.execute("SELECT 1 FROM menu_places WHERE campus=? AND name=?", (site,place)).fetchone():
         raise Problem(400,"bad_place")
     profile["place"] = place
-    budget = profile["budget"]
-    need(budget is None or (type(budget) is int and 1<=budget<=500),"bad_budget")
+    if "budget" in data or "budgetCents" in data:
+        if __package__:
+            from . import ranking
+        else:
+            import ranking
+        cents = ranking.limit_cents(data,nullable=True)
+        # One logical limit. Whole yuan stay readable by legacy clients.
+        whole = cents is not None and cents%100 == 0
+        profile.update(budget=cents//100 if whole else None, budgetCents=None if whole else cents)
     store.labels(profile["likes"],cfg["tags"])
     store.labels(profile["avoids"],cfg["allergens"])
     need(profile["spice"]=="" or profile["spice"] in cfg["spice"],"bad_spice")
@@ -219,9 +406,10 @@ def meal_patch(conn, personal, data, cfg, today, now):
         if editing:
             need(not data.keys()-fields-manual-{"id"} and len(data)>1)
         else:
-            need(not data.keys()-fields-manual-{"source"} and data.get("source") in ("手填","手动录入"))
+            need(not data.keys()-fields-manual-{"source"} and data.get("source") in ("手填","手动录入","粘贴"))
             need({"name","day","period"} <= data.keys())
-        meal = prior.copy() if editing else dict(id=key,offer="",spec="",category="",location="",source="手填",at=now,priceCents=None)
+        source = "粘贴" if data.get("source") == "粘贴" else "手填"
+        meal = prior.copy() if editing else dict(id=key,offer="",spec="",category="",location="",source=source,at=now,priceCents=None)
         meal.update({k:data[k] for k in manual & data.keys()})
         meal["name"] = store.field(meal["name"],100)
         for k in ("spec","location"):
@@ -242,7 +430,12 @@ def patch(conn, personal, area, data, now):
     """Build a list of (scope, field, replacement) before touching any personal rows."""
     if area=="profile":
         profile = profile_patch(conn,personal["profile"],data)
-        return [("profile",k,profile[k]) for k in data if profile[k]!=personal["profile"][k]], profile
+        changed = {k for k,v in profile.items() if v!=personal["profile"].get(k)}
+        # Undo is sparse by field. Always version both encodings, even when one
+        # stays null, so a stale undo can never resurrect an overlapping amount.
+        if changed & {"budget","budgetCents"}:
+            changed.update(("budget","budgetCents"))
+        return [("profile",k,profile[k]) for k in sorted(changed)], projected_profile(profile)
     if area=="marks":
         need(data.get("kind") in ("favorite","blocked") and type(data.get("enabled")) is bool)
         need({"offer","kind","enabled"}<=data.keys() and not data.keys()-{"offer","kind","enabled","context"})
@@ -254,7 +447,46 @@ def patch(conn, personal, area, data, now):
         return [(kind,offer,enabled)],dict(kind=kind,offer=offer,enabled=enabled)
     campus = personal["profile"]["campus"] or None
     cfg,today = policy.get(conn,campus),policy.today(conn,campus)
+    if area=="orders":
+        if data.get("kind")=="order_import":
+            if __package__:
+                from . import order_import
+            else:
+                import order_import
+            return order_import.batch(data,personal["orders"],cfg,today,now)
+        allowed={"id","delete","source","day","name","period","category","location","priceCents","spec"}
+        need(not data.keys()-allowed and data.get("source","手录订单")=="手录订单")
+        current=next((r for r in personal["orders"] if data.get("id")==r["id"]),None)
+        if current and current.get("sourceKey") and not data.get("delete"):
+            need(len(data)>1 and not data.keys()-{"id","day","name","period","location","priceCents"})
+            revised=current|data
+            for k in ("name","location"):
+                revised[k]=store.field(revised[k],100,True)
+            need(bool(revised["name"] or revised["location"]))
+            if revised["day"]!="":
+                known_day(revised["day"],today)
+            need(revised["period"]=="" or revised["period"] in cfg["periods"])
+            price=revised["priceCents"]
+            need(price is None or type(price) is int and 0<=price<=1_000_000)
+            return [("orders",current["id"],revised)],revised
+        fields=dict(data)
+        if "id" not in fields:
+            fields["source"]="手填"
+        else:
+            fields.pop("source",None)
+        key,order=meal_patch(conn,dict(personal,meals=personal["orders"]),fields,cfg,today,now)
+        if order:
+            order["source"]="手录订单"
+        return [("orders",key,order)],order or dict(id=key,deleted=True)
     if area=="meals":
+        if "merge" in data:
+            need(set(data)=={"id","merge"} and data["id"]!=data["merge"])
+            first,other=(next((m for m in personal["meals"] if m["id"]==data[k]),None) for k in ("id","merge"))
+            if not first or not other:
+                raise Problem(404,"unknown_meal")
+            # Never discard a different feedback, price, or offer association.
+            need(all(first[k]==other[k] for k in first if k not in ("id","at")),"different_receipts")
+            return [("meals",other["id"],None)],dict(id=other["id"],deleted=True,kept=first["id"])
         key,meal = meal_patch(conn, personal, data, cfg, today, now)
         return [("meals",key,meal)],meal or dict(id=key,deleted=True)
     if area=="feedback":
@@ -262,7 +494,12 @@ def patch(conn, personal, area, data, now):
         meal = next((m for m in personal["meals"] if m["id"]==key),None)
         if not meal:
             raise Problem(404,"unknown_meal")
-        if data.get("delete") is True:
+        if "confirmSuggestion" in data:
+            cfg = confirm_suggestion(conn,personal,data,cfg)
+            changed = dict(meal,action=data["action"])
+            check_feedback(cfg,changed)
+            values = feedback_of(changed)
+        elif data.get("delete") is True:
             need(set(data)=={"delete","mealId"})
             need(any(feedback_of(meal).values()),"no_feedback")
             values = feedback_of({})
@@ -281,8 +518,14 @@ def patch(conn, personal, area, data, now):
         if "context" in data:
             context=data["context"]
             need(type(context) is dict and all(context.get(k)==data[k] for k in ("day","period")))
-            selected(conn,personal,dict(offer=data["chosen"],context=context),"meals")
+            offer = selected(conn,personal,dict(offer=data["chosen"],context=context),"meals")
             data={k:v for k,v in data.items() if k!="context"}
+            if context.get("explore"):
+                if __package__:
+                    from . import explore
+                else:
+                    import explore
+                data["exploration"]=explore.outcome(explore.recent(conn,personal,data["day"]),offer)
         ids = data["ids"]
         need(type(ids) is list and 1<=len(ids)<=cfg["topN"] and all(isinstance(x,str) for x in ids))
         need(len(set(ids))==len(ids) and data["chosen"] in ["",*ids] and data["period"] in cfg["periods"])
@@ -298,6 +541,8 @@ def patch(conn, personal, area, data, now):
 
 def previous(personal, area, field):
     if area=="profile":
+        if field=="budgetCents":
+            return personal["profile"].get(field)
         return personal["profile"][field]
     if area in ("favorite","blocked"):
         return field in personal["favorites" if area=="favorite" else "blocked"]
@@ -332,7 +577,7 @@ def undo_patch(conn, uid, data, personal):
     if not changes:
         raise Problem(409,"undo_conflict",revision=personal["revision"])
     if record["resource"]=="profile":
-        profile_patch(conn, personal["profile"], {k:v for _,k,v in changes})
+        profile_patch(conn, personal["profile"], {k:v for _,k,v in changes}, undo=True)
     return changes,dict(target=data["target"],resource=record["resource"])
 
 
@@ -341,6 +586,8 @@ def receipt(row, head):
                   at=row["at"],replay=True,currentRevision=head)
     if row["revision"] == head:
         result["result"] = json.loads(row["result"])
+        if row["resource"] == "profile":
+            result["result"] = projected_profile(result["result"])
     return result
 
 
@@ -348,9 +595,9 @@ def mutate(conn, uid, area, body):
     need(type(body) is dict and set(body)=={"requestId","base","data"})
     key = request_key(body["requestId"])
     base,data = body["base"],body["data"]
-    need(type(base) is int and base>=0 and type(data) is dict and data)
+    need(type(base) is int and 0 <= base <= MAX_REVISION and type(data) is dict and data)
     head = revision(conn,uid)
-    digest = hashlib.sha256(dump([area,base,data]).encode()).digest()
+    digest = request_digest(area,base,data)
     done = conn.execute("SELECT * FROM ledger_requests WHERE uid=? AND request_id=?",(uid,key)).fetchone()
     if done:
         if done["digest"]!=digest:
@@ -360,8 +607,12 @@ def mutate(conn, uid, area, body):
         return receipt(done,head)
     if base!=head:
         raise Problem(409,"changed",revision=head)
+    if head == MAX_REVISION:
+        raise Problem(503,"ledger_revision_exhausted")
     now = policy.now()*1000
-    personal = state(conn,uid)
+    personal = personal_state(conn,uid)
+    if area in ("orders","undo"):
+        personal["orders"]=orders(conn,uid)
     if area=="undo":
         changes,result = undo_patch(conn,uid,data,personal)
     else:
@@ -389,6 +640,11 @@ def mutate(conn, uid, area, body):
     return dict(revision=next_rev,requestId=key,resource=area,at=now,replay=False,result=result)
 
 
+def orders(conn,uid):
+    return [json.loads(row[0]) for row in conn.execute(
+        "SELECT payload FROM reported_orders WHERE uid=? ORDER BY rowid DESC",(uid,))]
+
+
 def report(personal, query, today):
     try:
         pairs = parse_qsl(query,strict_parsing=True,keep_blank_values=True,max_num_fields=12,errors="strict")
@@ -403,11 +659,11 @@ def report(personal, query, today):
     end = date.fromisoformat(today)
     offsets = {"week":end.weekday(),"month":end.day-1,"last7":6,"last30":29}
     start = (end-timedelta(days=offsets.get(scope,0))).isoformat()
-    missing = {"category":"未分类","source":"来源不明","note":"未填原因"}
+    missing = {"day":"日期不明","category":"未分类","source":"来源不明","note":"未填原因"}
     def bucket(m,k):
         return m[k] or missing.get(k,"")
-    items = []
-    for m in personal["meals"]:
+    items,placed = [],[]
+    for pos,m in enumerate(personal["meals"]+personal.get("orders",[])):
         day = m["day"]
         if scope in offsets and not start<=day<=today:
             continue
@@ -415,9 +671,9 @@ def report(personal, query, today):
             continue
         if any((v not in m[k] if k in ("name","location") else v!=bucket(m,k)) for k,v in params.items()):
             continue
-        items.append(m)
+        (items if pos<len(personal["meals"]) else placed).append(m)
     items.sort(key=lambda m:(m["day"],m["at"]),reverse=True)
-    return dict(count=len(items),meals=items,priceCents=sum(m["priceCents"] or 0 for m in items),
+    return dict(ordered=len(placed),orders=placed,count=len(items),meals=items,priceCents=sum(m["priceCents"] or 0 for m in items),
                 unpriced=sum(m["priceCents"] is None for m in items),
                 feedback=sum(bool(m["note"] or m["comment"] or m["action"] not in ("","仅记录")) for m in items),
                 liked=sum(m["rating"]=="喜欢" for m in items),undated=sum(not m["day"] for m in items),
@@ -441,11 +697,23 @@ def handle(conn,user,method,path,body,query=""):
         row = conn.execute("SELECT * FROM ledger_requests WHERE uid=? AND request_id=?", (uid,key)).fetchone()
         if not row:
             raise Problem(404,"unknown_request")
-        return receipt(row,revision(conn,uid))
-    personal = state(conn,uid)
+        reply = receipt(row,revision(conn,uid))
+        if row["resource"] == "meals" and "result" not in reply:
+            # A later write cleared the original payload. Never infer the meal from
+            # its name or timestamp, or read a tombstone or another user's record.
+            live = conn.execute("""SELECT m.id FROM ledger_changes c
+                                   JOIN meals m ON m.uid=c.uid AND m.id=c.field
+                                   WHERE c.uid=? AND c.revision=? AND c.area='meals'""",
+                                (uid,row["revision"])).fetchone()
+            if live:
+                reply["liveMealId"] = live["id"]
+        return reply
+    personal = personal_state(conn,uid)
     if not area:
         return personal
     result = dict(revision=personal["revision"])
+    if area in ("report","orders"):
+        personal["orders"]=orders(conn,uid)
     if area=="marks":
         result.update(favorites=personal["favorites"],blocked=personal["blocked"])
     elif area=="feedback":

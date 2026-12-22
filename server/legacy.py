@@ -29,8 +29,13 @@ class Reject(Exception):
 
 
 def migrated(conn, uid):
-    row = conn.execute("SELECT status FROM legacy_imports WHERE uid=?", (uid,)).fetchone()
-    return bool(row and row[0] != "quarantined")
+    # A restored marker by itself is not proof that the imported ledger survived.
+    return conn.execute("""SELECT 1 FROM legacy_imports i JOIN ledger_heads h ON h.uid=i.uid
+        WHERE i.uid=? AND typeof(h.revision)='integer' AND typeof(i.source_revision)='integer'
+        AND i.source_revision BETWEEN 0 AND 9223372036854775806
+        AND h.revision>0 AND (i.status='protected' OR
+        (i.status IN ('imported','deleted') AND h.revision>=i.source_revision))""",
+        (uid,)).fetchone() is not None
 
 
 def _check(valid, code="invalid"):
@@ -176,20 +181,20 @@ def _source(conn, uid, raw, revision):
     _check(type(revision) is int and 0 <= revision < 2**63-1, "invalid_revision")
     # A torn restore can expose an old snapshot alongside a newer delete receipt.
     # The v1 owner FK is resolved solely through the current row's immutable UID.
-    receipt = conn.execute("""SELECT r.digest,r.revision FROM receipts r JOIN users u ON u.name=r.owner
-        WHERE u.uid=? ORDER BY r.revision DESC LIMIT 1""", (uid,)).fetchone()
-    if receipt:
-        _check(type(receipt[1]) is int and 0 < receipt[1] < 2**63-1, "receipt_conflict")
-    if receipt and receipt[1] >= revision:
-        latest = receipt[1]
+    receipts = conn.execute("""SELECT DISTINCT r.digest,r.revision FROM receipts r
+        JOIN users u ON u.name=r.owner WHERE u.uid=? AND
+        r.revision=(SELECT MAX(revision) FROM receipts WHERE owner=u.name)""", (uid,)).fetchall()
+    if receipts:
+        latest = receipts[0][1]
+        _check(type(latest) is int and 0 < latest < 2**63-1, "receipt_conflict")
         cleared = hashlib.sha256(json.dumps(["DELETE", latest-1, None]).encode()).digest()
-        if receipt[0] == cleared:
+        # A verified delete wins ties. A newer snapshot with no corresponding
+        # write receipt is not a trustworthy replacement for deleted data.
+        if latest >= revision and any(row[0] == cleared for row in receipts):
             return None, latest
-        _check(latest == revision, "receipt_conflict")
-        if raw is not None:
-            _check(type(raw) is str, "invalid_envelope")
-            saved = hashlib.sha256(json.dumps(["PUT", latest-1, raw]).encode()).digest()
-            _check(receipt[0] == saved, "receipt_conflict")
+        _check(latest == revision and len(receipts) == 1 and type(raw) is str, "receipt_conflict")
+        saved = hashlib.sha256(json.dumps(["PUT", latest-1, raw]).encode()).digest()
+        _check(receipts[0][0] == saved, "receipt_conflict")
     _check(raw is None or revision > 0, "invalid_revision")
     return raw, revision
 
@@ -206,9 +211,12 @@ def migrate(conn, *, excluded_uids=()):
     reasons = Counter()
     for uid, revision, raw, done in conn.execute("""SELECT u.uid,u.revision,u.snapshot,i.status
         FROM users u LEFT JOIN legacy_imports i ON i.uid=u.uid
-        WHERE u.snapshot IS NOT NULL OR u.revision<>0 OR i.uid IS NOT NULL ORDER BY u.uid"""):
+        WHERE u.snapshot IS NOT NULL OR u.revision<>0 OR i.uid IS NOT NULL OR
+        EXISTS(SELECT 1 FROM receipts WHERE owner=u.name) ORDER BY u.uid"""):
         report["scanned"] += 1
         if done:
+            if done != "quarantined" and not migrated(conn, uid):
+                raise RuntimeError("Incomplete private ledger after restore")
             report["replayed"] += 1
             continue
         local = Counter()

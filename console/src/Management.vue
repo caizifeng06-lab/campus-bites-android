@@ -12,7 +12,6 @@ import {
   entries,
   filter,
   index,
-  lab,
   limit,
   meal,
   modalError,
@@ -30,7 +29,14 @@ import {
 } from './store'
 import { clone, photoOp, time, type Account, type Boot, type Offer, type Change } from './domain'
 import type { Entry, Place } from './demo'
+import MediaSubmission from './MediaSubmission.vue'
+import AdminQueue from './AdminQueue.vue'
 import Photo from './Photo.vue'
+const usesService = __SERVICE__ === true
+const submission = ref<InstanceType<typeof MediaSubmission>>()
+const showingQueue = computed(
+  () => usesService && page.value === '图片管理' && ['待审核', '申请记录'].includes(filter.value),
+)
 const emit = defineEmits<{ inspect: [Change]; history: [Entry]; detail: [Offer]; editImage: [Offer] }>()
 const search = (...s: string[]) => s.join(' ').toLowerCase().includes(query.value.trim().toLowerCase())
 const subset = <T,>(arr: T[]) => arr.slice((index.value - 1) * limit, index.value * limit)
@@ -52,7 +58,7 @@ const people = computed(() =>
 )
 const logs = computed(() => entries.value.filter((e) => search(e.target, e.trace, e.actor, e.label)))
 const sites = computed(() =>
-  lab
+  usesService
     ? Array.from(new Map(offers.value.map((x) => [x.windowId || x.place + x.stall, x])).values()).map(
         (o) => ({ ...o, windowId: o.windowId || '' }),
       )
@@ -73,7 +79,7 @@ const total = computed(() =>
 const titles: Record<string, string> = {
   食堂与窗口: '校区目录',
   用户权限: '账号与权限',
-  操作日志: lab ? '可见申请记录' : '变更历史',
+  操作日志: usesService ? '可见申请记录' : '变更历史',
   图片管理: '图片与绑定',
 }
 const role = (u: Account) => ({ maintainer: '目录维护者', admin: '账号管理员', student: '学生' })[u.role]
@@ -123,7 +129,7 @@ function apply() {
     )
     return
   }
-  if (lab) return
+  if (usesService) return
   if (drawer.value === '举报错图' && target.value?.media) {
     const row = { ...clone(target.value), media: null }
     confirmAction('提交错图举报？', '等待其他维护者复核，采纳后此位置将显示缺图。', () =>
@@ -183,7 +189,7 @@ function configText(b: Boot) {
   )
 }
 function save() {
-  if (lab || !actor.value || !canEdit.value || !boot.value || draftForSite.value) return
+  if (usesService || !actor.value || !canEdit.value || !boot.value || draftForSite.value) return
   const b = draft.value
   if (
     !reason.value.trim() ||
@@ -209,7 +215,7 @@ function save() {
   })
 }
 function publish(yes: boolean) {
-  if (lab || !canEdit.value) return
+  if (usesService || !canEdit.value) return
   const d = draftForSite.value,
     b = scene.value.boot
   if (!d || (yes && (d.by === actor.value?.user || d.base !== b.config_version)))
@@ -246,9 +252,7 @@ function resetFilter() {
       <h2>推荐与筛选</h2>
       <em>v{{ boot.config_version }}</em>
     </div>
-    <p class="notice" v-if="lab">
-      当前读取 /v2/bootstrap。配置发布、回退和审核只有服务端工具，网页暂时只读。
-    </p>
+
     <div v-if="draftForSite" class="notice">
       <b>{{ draftForSite.by }} 的草稿 · 基准 v{{ draftForSite.base }}</b>
       <p>生效中　{{ configText(boot) }}</p>
@@ -257,7 +261,7 @@ function resetFilter() {
       <button v-if="draftForSite.by === actor?.user" class="btn" @click="publish(false)">撤回草稿</button>
       <button v-else class="btn solid" @click="publish(true)">复核并发布</button>
     </div>
-    <fieldset :disabled="lab || !!draftForSite">
+    <fieldset :disabled="usesService || !!draftForSite">
       <div class="form-grid">
         <label
           >默认预算（元）<select v-model="draft.defaultBudget">
@@ -276,30 +280,30 @@ function resetFilter() {
         >
       </div>
       <label>校区公告<textarea rows="3" v-model="draft.announcement" maxlength="140"></textarea></label>
-      <label v-if="!lab">调整理由<input maxlength="160" v-model="reason" /></label>
+      <label v-if="!usesService">调整理由<input maxlength="160" v-model="reason" /></label>
     </fieldset>
     <p class="warning" v-if="modalError">{{ modalError }}</p>
-    <button v-if="!lab && !draftForSite" class="btn solid" @click="save">提交草稿</button>
-    <p v-if="!lab">由另一位同校区维护者发布。已发布的版本可在操作日志中回退。</p>
+    <button v-if="!usesService && !draftForSite" class="btn solid" @click="save">提交草稿</button>
+    <p v-if="!usesService">由另一位同校区维护者发布。已发布的版本可在操作日志中回退。</p>
   </section>
   <section v-else class="card management">
     <div class="card-title">
       <h2>{{ titles[page] }}</h2>
-      <em>{{ total }}</em>
+      <em v-if="!showingQueue">{{ total }}</em>
       <div class="spacer" />
-      <label class="search"
+      <label v-if="!showingQueue" class="search"
         ><Search :size="16" /><input
           v-model="query"
           :placeholder="page === '操作日志' ? '搜索操作、对象或编号' : '搜索名称或位置'"
       /></label>
-      <button v-if="page === '食堂与窗口' && !lab" class="btn solid" @click="newPlace">
+      <button v-if="page === '食堂与窗口' && !usesService" class="btn solid" @click="newPlace">
         <Plus />添加窗口
       </button>
     </div>
     <div v-if="page === '图片管理' || page === '用户权限'" class="tabs">
       <button
         v-for="t in page === '图片管理'
-          ? ['全部', ...(lab ? [] : ['待审核']), '缺图', '已绑定']
+          ? ['全部', '待审核', ...(usesService ? ['申请记录'] : []), '缺图', '已绑定']
           : ['全部', '学生', '目录维护者', '账号管理员']"
         :key="t"
         :class="{ on: filter === t }"
@@ -308,159 +312,163 @@ function resetFilter() {
         {{ t }}
       </button>
     </div>
-    <p class="notice" v-if="lab && page === '图片管理'">
-      仅查看当前已授权图片。上传、审核、举报和撤回等待媒体管理接口。
-    </p>
-    <p class="notice" v-if="lab && page === '操作日志'">
-      仅显示当前餐次可见的最近申请及其结论。完整审计接口尚未开放。
-    </p>
-    <p class="notice" v-if="page === '用户权限'">
-      模拟账号管理员只管理角色、校区授权与停用状态。不能查看学生个人数据或审核目录。
-    </p>
-    <div v-if="!total" class="empty">
-      <Search />暂无符合条件的数据<button class="link" @click="resetFilter">清除筛选</button>
-    </div>
-    <div v-else class="scroll">
-      <table v-if="page === '食堂与窗口'">
-        <thead>
-          <tr>
-            <th>校区</th>
-            <th>食堂</th>
-            <th>楼层</th>
-            <th>窗口</th>
-            <th>菜品数</th>
-            <th>操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(w, n) in subset(venues)" :key="n">
-            <td>{{ w.campus }}</td>
-            <td>{{ w.place }}</td>
-            <td>{{ w.floor || '未核实' }}</td>
-            <td>{{ w.stall || '待核实' }}</td>
-            <td>{{ w.windowId ? offers.filter((o) => o.windowId === w.windowId).length : '—' }}</td>
-            <td>
-              <button
-                class="link"
-                :disabled="!w.windowId || !dishFor(w) || (lab && meal !== boot?.currentPeriod)"
-                @click="openWindow(w)"
-              >
-                {{ !w.windowId ? '窗口待核实' : dishFor(w) ? '变更营业状态' : '待添加菜品' }}
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <table v-if="page === '图片管理' && filter === '待审核'">
-        <thead>
-          <tr>
-            <th>菜品</th>
-            <th>绑定位置</th>
-            <th>类型</th>
-            <th>操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="x in subset(images)" :key="x.id">
-            <td>
-              <span class="dish"><Photo :media="x.item.media || x.old?.media" />{{ x.item.name }}</span>
-            </td>
-            <td>{{ x.item.place }} · {{ x.item.stall }} · {{ x.item.spec }}</td>
-            <td>{{ x.item.media?.kind || '错图举报' }}</td>
-            <td><button class="link" @click="emit('inspect', x)">审核详情</button></td>
-          </tr>
-        </tbody>
-      </table>
-      <table v-if="page === '图片管理' && filter !== '待审核'">
-        <thead>
-          <tr>
-            <th>图片与菜品</th>
-            <th>绑定位置</th>
-            <th>状态</th>
-            <th>来源 / 作者</th>
-            <th>操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="o in subset(media)" :key="o.id">
-            <td>
-              <button class="dish" @click="emit('detail', o)"><Photo :media="o.media" />{{ o.name }}</button>
-            </td>
-            <td>{{ o.place }} · {{ o.stall }} · {{ o.spec }}</td>
-            <td>{{ o.media?.kind || '缺图' }}</td>
-            <td>{{ o.media?.author || '—' }}</td>
-            <td>
-              <button class="link" @click="emit('detail', o)">查看</button
-              ><template v-if="!lab"
-                ><button class="link" @click="emit('editImage', o)">投稿</button
-                ><button v-if="o.media" class="link" @click="withdraw(o, true)">举报</button
-                ><button v-if="o.media" class="link red-text" @click="withdraw(o)">撤回</button></template
-              >
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <table v-if="page === '用户权限'">
-        <thead>
-          <tr>
-            <th>账号标识</th>
-            <th>角色</th>
-            <th>管理校区</th>
-            <th>状态</th>
-            <th>操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="u in subset(people)" :key="u.user">
-            <td>{{ u.user }}</td>
-            <td>{{ role(u) }}</td>
-            <td>{{ u.scopes.join('、') || '—' }}</td>
-            <td>{{ u.enabled ? '启用' : '已停用' }}</td>
-            <td>
-              <button class="link" :disabled="u.user === actor?.user" @click="person(u)">修改权限</button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <table v-if="page === '操作日志'">
-        <thead>
-          <tr>
-            <th>日期与时间</th>
-            <th>操作</th>
-            <th>对象</th>
-            <th>操作人</th>
-            <th>修订</th>
-            <th>详情</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(e, n) in subset(logs)" :key="n">
-            <td>
-              {{ new Date(e.at).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' }) }} {{ time(e.at) }}
-            </td>
-            <td>{{ e.label }}</td>
-            <td>{{ e.target }}</td>
-            <td>{{ e.actor }}</td>
-            <td>v{{ e.version }}</td>
-            <td>
-              <button class="link" @click="emit('history', e)">
-                {{ e.previous || e.priorConfig ? '追踪与回退' : '查看记录' }}<ChevronRight :size="14" />
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <div v-if="total" class="pager">
-      共 {{ total }} 条<ElPagination
-        v-model:current-page="index"
-        layout="prev,pager,next"
-        background
-        :page-size="limit"
-        :total="total"
-        size="small"
-      />
-    </div>
+    <MediaSubmission v-if="usesService && page === '图片管理'" ref="submission" />
+    <AdminQueue v-if="showingQueue" :key="filter" />
+    <template v-else>
+      <p class="notice" v-if="!usesService && page === '用户权限'">
+        模拟账号管理员只管理角色、校区授权与停用状态。不能查看学生个人数据或审核目录。
+      </p>
+      <div v-if="!total" class="empty">
+        <Search />暂无符合条件的数据<button class="link" @click="resetFilter">清除筛选</button>
+      </div>
+      <div v-else class="scroll">
+        <table v-if="page === '食堂与窗口'">
+          <thead>
+            <tr>
+              <th>校区</th>
+              <th>食堂</th>
+              <th>楼层</th>
+              <th>窗口</th>
+              <th>菜品数</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(w, n) in subset(venues)" :key="n">
+              <td>{{ w.campus }}</td>
+              <td>{{ w.place }}</td>
+              <td>{{ w.floor || '未核实' }}</td>
+              <td>{{ w.stall || '待核实' }}</td>
+              <td>{{ w.windowId ? offers.filter((o) => o.windowId === w.windowId).length : '—' }}</td>
+              <td>
+                <button
+                  class="link"
+                  :disabled="!w.windowId || !dishFor(w) || (usesService && meal !== boot?.currentPeriod)"
+                  @click="openWindow(w)"
+                >
+                  {{ !w.windowId ? '窗口待核实' : dishFor(w) ? '变更营业状态' : '待添加菜品' }}
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <table v-if="page === '图片管理' && filter === '待审核'">
+          <thead>
+            <tr>
+              <th>菜品</th>
+              <th>绑定位置</th>
+              <th>类型</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="x in subset(images)" :key="x.id">
+              <td>
+                <span class="dish"><Photo :media="x.item.media || x.old?.media" />{{ x.item.name }}</span>
+              </td>
+              <td>{{ x.item.place }} · {{ x.item.stall }} · {{ x.item.spec }}</td>
+              <td>{{ x.item.media?.kind || '错图举报' }}</td>
+              <td><button class="link" @click="emit('inspect', x)">审核详情</button></td>
+            </tr>
+          </tbody>
+        </table>
+        <table v-if="page === '图片管理' && filter !== '待审核'">
+          <thead>
+            <tr>
+              <th>图片与菜品</th>
+              <th>绑定位置</th>
+              <th>状态</th>
+              <th>来源 / 作者</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="o in subset(media)" :key="o.id">
+              <td>
+                <button class="dish" @click="emit('detail', o)">
+                  <Photo :media="o.media" />{{ o.name }}
+                </button>
+              </td>
+              <td>{{ o.place }} · {{ o.stall }} · {{ o.spec }}</td>
+              <td>{{ o.media?.kind || '缺图' }}</td>
+              <td>{{ o.media?.author || '—' }}</td>
+              <td>
+                <button class="link" @click="emit('detail', o)">查看</button>
+                <button v-if="usesService" class="link" @click="submission?.open(o)">上传实拍</button>
+                <button v-if="usesService && o.media" class="link" @click="submission?.open(o, true)">
+                  错图反馈</button
+                ><template v-if="!usesService"
+                  ><button class="link" @click="emit('editImage', o)">投稿</button
+                  ><button v-if="o.media" class="link" @click="withdraw(o, true)">举报</button
+                  ><button v-if="o.media" class="link red-text" @click="withdraw(o)">撤回</button></template
+                >
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <table v-if="page === '用户权限'">
+          <thead>
+            <tr>
+              <th>账号标识</th>
+              <th>角色</th>
+              <th>管理校区</th>
+              <th>状态</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="u in subset(people)" :key="u.user">
+              <td>{{ u.user }}</td>
+              <td>{{ role(u) }}</td>
+              <td>{{ u.scopes.join('、') || '—' }}</td>
+              <td>{{ u.enabled ? '启用' : '已停用' }}</td>
+              <td>
+                <button class="link" :disabled="u.user === actor?.user" @click="person(u)">修改权限</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <table v-if="page === '操作日志'">
+          <thead>
+            <tr>
+              <th>日期与时间</th>
+              <th>操作</th>
+              <th>对象</th>
+              <th>操作人</th>
+              <th>修订</th>
+              <th>详情</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(e, n) in subset(logs)" :key="n">
+              <td>
+                {{ new Date(e.at).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' }) }}
+                {{ time(e.at) }}
+              </td>
+              <td>{{ e.label }}</td>
+              <td>{{ e.target }}</td>
+              <td>{{ e.actor }}</td>
+              <td>v{{ e.version }}</td>
+              <td>
+                <button class="link" @click="emit('history', e)">
+                  {{ e.previous || e.priorConfig ? '追踪与回退' : '查看记录' }}<ChevronRight :size="14" />
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-if="total" class="pager">
+        共 {{ total }} 条<ElPagination
+          v-model:current-page="index"
+          layout="prev,pager,next"
+          background
+          :page-size="limit"
+          :total="total"
+          size="small"
+        />
+      </div>
+    </template>
   </section>
   <ElDrawer
     :model-value="['修改权限', '添加窗口', '窗口营业变更', '撤回图片', '举报错图'].includes(drawer)"

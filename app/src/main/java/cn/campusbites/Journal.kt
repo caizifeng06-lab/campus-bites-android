@@ -83,17 +83,29 @@ private fun Receipt(row: J, detail: Boolean = false) {
     }
 }
 
+internal fun J.receiptOfferId(): String = when (s("source")) {
+    "推荐", "公开目录" -> s("offer")
+    else -> ""
+}
+
+@Composable
+private fun IllustratedReceipt(row: J, modifier: Modifier, detail: Boolean = false) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        RecallThumbnail(row, row.receiptOfferId(), if (detail) 96.dp else 76.dp)
+        Receipt(row, detail)
+    }
+}
+
 @Composable
 private fun Receipts(rows: List<J>, open: (String) -> Unit) {
     if (rows.isEmpty()) {
         Text("还没有符合条件的就餐记录。",Modifier.fillMaxWidth().background(Mint, corners).padding(16.dp))
     }
     for (row in rows) {
-        Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(corners)
+        IllustratedReceipt(row, Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(corners)
             .clickable(role = Role.Button, onClickLabel = "查看记录") { open(row.id()) }
-            .padding(horizontal = 4.dp, vertical = 8.dp)) {
-            Receipt(row)
-        }
+            .padding(horizontal = 4.dp, vertical = 8.dp))
         HorizontalDivider()
     }
 }
@@ -172,12 +184,23 @@ private fun Report(b: Bites, filter: ReportFilter, open: (String) -> Unit) {
     }
     Column(Modifier.fillMaxWidth().background(Mint,corners).padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text("吃过 "+report.i("count")+" 餐", style = MaterialTheme.typography.headlineSmall, color = Jade)
+        val imported=report.rows("orders").count{it.s("source")=="美团订单"}
+        Text("手录下单 "+(report.i("ordered")-imported)+" 笔",style=MaterialTheme.typography.titleSmall)
+        if(imported>0)Text("美团下单 $imported 笔",style=MaterialTheme.typography.titleSmall)
         Text("明确喜欢 "+report.i("liked")+" 餐", style = MaterialTheme.typography.titleSmall)
         Text("有反馈 "+report.i("feedback")+" 餐", style = MaterialTheme.typography.titleSmall)
         if (report.i("count") > report.i("unpriced")) Caption("已填金额合计 "+report.money())
         if (report.i("unpriced")>0) Caption(report.i("unpriced").toString()+" 餐未填金额")
     }
-    Caption("来自本人确认与手填记录。喜欢按明确评分统计，反馈按原因、备注或后续调整统计。")
+    Caption("仅统计已录入的数据。下单与吃过分开统计，频次不会写入口味档案。")
+    if(report.i("count")==0){
+        Caption("此范围暂无就餐记录")
+        Secondary("去记一餐",enabled=!b.busy){b.go(Route.Manual)}
+    }
+    if(!filter.liked) OrderBook(b,report)
+    if(b.undoId.isNotEmpty()) Secondary("撤销上次修改",enabled=!b.busy){
+        b.save("undo",obj("target" to b.undoId),"已撤销",Route.Report)
+    }
     Option("只看喜欢",filter.liked,!b.busy){ filter.liked = !filter.liked; filter.bucket = "" }
     Options(facets.values.toList(), facets.getValue(filter.group), !b.busy) { label ->
         filter.group = facets.entries.first { it.value == label }.key
@@ -194,6 +217,7 @@ private fun Report(b: Bites, filter: ReportFilter, open: (String) -> Unit) {
     }
     if (selected.isNotEmpty() || names.isEmpty()) {
         val fallback = when (filter.group) {
+            "day" -> "日期不明"
             "note" -> "未填原因"
             "category" -> "未分类"
             "source" -> "来源不明"
@@ -208,9 +232,35 @@ private fun FeedbackLog(b: Bites, open: (String) -> Unit) {
     Heading("反馈来源")
     Caption("只有确认过的调整会改变后续推荐。撤回反馈不会删除那一餐。")
     val suggestion = b.rank.o("feedbackSuggestion")
-    if (suggestion.s("action").isNotEmpty()) {
-        Text("待确认 · "+suggestion.s("action"),color = Jade,style = MaterialTheme.typography.titleMedium)
-        Caption("有 "+suggestion.strings("sources").size+" 次相同反馈。选择其中一餐编辑，确认后才会应用。")
+    val meals=b.me.rows("meals")
+    val sources=suggestion.strings("sources")
+    val source=meals.singleOrNull{it.id()==suggestion.s("mealId")}
+    val threshold=suggestion.opt("threshold") as? Int ?:0
+    val valid=suggestion.s("action")=="以后少油" && source!=null && source.id() in sources &&
+        source.s("action") in listOf("","仅记录") && suggestion.s("campus")==b.f.campus &&
+        suggestion.opt("config_version")==b.cfg.opt("config_version") &&
+        threshold>0 && sources.size>=threshold && sources.distinct().size==sources.size &&
+        sources.all{id->meals.any{it.id()==id && it.s("note")=="太油"}}
+    if(valid){
+        var confirm by remember(b.me,b.rank){mutableStateOf(false)}
+        val ready=!b.busy && b.uncertain==null
+        Column(Modifier.fillMaxWidth().background(Mint,corners).padding(14.dp),verticalArrangement=gap){
+            Text("待确认 · 以后少油",color=Jade,style=MaterialTheme.typography.titleMedium)
+            Caption("有 "+sources.size+" 餐标了太油。确认后优先推荐少油菜，忌口保持不变。")
+            if(!confirm){
+                Secondary("应用少油建议",enabled=ready){confirm=true}
+            }else{
+                Text("将调整关联到「"+source.s("name")+"」。可从这餐撤回。")
+                Primary("确认应用",enabled=ready){
+                    val proof=obj("sources" to sources,"campus" to b.f.campus,
+                        "config_version" to b.cfg.get("config_version"))
+                    b.save("feedback",obj("mealId" to source.id(),"action" to "以后少油",
+                        "confirmSuggestion" to proof),"已应用少油建议",Route.Feedback)
+                }
+                Secondary("取消",enabled=ready){confirm=false}
+            }
+        }
+        BackHandler(enabled=confirm && ready){confirm=false}
     }
     Receipts(b.me.rows("meals").filter { it.feedbackText().isNotBlank() },open)
 }
@@ -219,9 +269,17 @@ private fun FeedbackLog(b: Bites, open: (String) -> Unit) {
 private fun ReviewRow(b: Bites, row: J, edit: () -> Unit, close: () -> Unit) {
     var confirm by remember { mutableStateOf("") }
     Heading("记录详情")
-    Column(Modifier.fillMaxWidth().background(Mint,corners).padding(16.dp)) { Receipt(row,true) }
+    IllustratedReceipt(row, Modifier.fillMaxWidth().background(Mint,corners).padding(16.dp), detail = true)
     if (row.s("offer").isNotBlank()) Caption("菜名、规格和金额保留确认当时的快照。")
-    if (confirm.isNotBlank()) {
+    val other=b.me.rows("meals").firstOrNull{sameReceipt(row,it)}
+    if (confirm=="merge" && other!=null){
+        Text("两笔菜名、餐次、金额、来源与反馈相同。若确实为同一餐，保留当前记录，删除另一笔。")
+        Primary("确认合并",enabled=!b.busy){
+            b.save("meals",obj("id" to row.id(),"merge" to other.id()),"已合并为一餐",b.route)
+            close()
+        }
+        Secondary("取消",enabled=!b.busy){confirm=""}
+    } else if (confirm.isNotBlank()) {
         val remove = confirm=="meals"
         Text(if(remove) "这餐和关联反馈将从统计与推荐中移除。" else "将撤回这餐的评分、原因、备注与偏好调整，保留就餐记录。")
         Primary(if (remove) "确认删除" else "确认撤回", enabled = !b.busy) {
@@ -232,9 +290,16 @@ private fun ReviewRow(b: Bites, row: J, edit: () -> Unit, close: () -> Unit) {
         Secondary("取消", enabled = !b.busy) { confirm = "" }
     } else {
         Primary("编辑记录",enabled = !b.busy,action = edit)
+        if(other!=null)Secondary("合并重复记录",enabled=!b.busy){confirm="merge"}
+        if(row.s("action") in listOf("以后少油","只避开这道菜")){
+            Secondary("仅撤回推荐调整",enabled=!b.busy && b.uncertain==null){
+                b.save("feedback",obj("mealId" to row.id(),"action" to "仅记录"),"已撤回推荐调整",b.route)
+            }
+        }
         if (row.feedbackText().isNotEmpty()) Secondary("撤回反馈",enabled = !b.busy){confirm="feedback"}
         Secondary("删除记录",enabled = !b.busy){confirm="meals"}
         Secondary("返回列表",enabled = !b.busy,action = close)
+        ReceiptReviewLinks(b,row)
     }
 }
 
@@ -251,16 +316,37 @@ private fun cents(amount: String): Int? {
     return BigDecimal(amount).movePointRight(2).toInt().takeIf { it in 0..1_000_000 }
 }
 
+internal fun validEstimate(cfg:J,f:MealScope,result:J,fresh:Boolean):Boolean {
+    val samples=listOf("before","after") + if(fresh)listOf("next") else emptyList()
+    if(result.opt("base") !is Int || result.i("base")<0 || result.s("message").isBlank() || (!fresh && !result.isNull("next")))return false
+    return runCatching {
+        for(row in listOf(result)+samples.map{result.getJSONObject(it)}){
+            checkPins(cfg,row)
+            require(row.s("day")==f.day && row.s("period")==f.period && row.s("campus")==f.campus)
+            if(row!==result){
+                val count=row.getJSONArray("items").length()
+                require(count<=3 && row.s("state") in setOf("ok","filtered","pending","exhausted"))
+                require((row.s("state")=="ok")== (count>0))
+                row.rows().forEach{checkOffer(it,f,true)}
+            }
+        }
+        true
+    }.getOrDefault(false)
+}
+
 @Composable
 private fun Estimate(trial:J) {
     fun first(key:String):String {
         val result = trial.o(key)
         return result.rows().firstOrNull()?.s("name") ?: result.s("message").ifBlank { "暂无符合条件的菜" }
     }
-    Column(Modifier.fillMaxWidth().background(Mint,corners).padding(14.dp), verticalArrangement = gap) {
+    Column(Modifier.fillMaxWidth().background(Mint,corners).padding(horizontal=14.dp,vertical=10.dp),
+        verticalArrangement=Arrangement.spacedBy(6.dp)) {
         Text("云端试算 · 尚未保存",color = Jade,style = MaterialTheme.typography.titleMedium)
         Text("当前首选 · "+first("before"))
+        trial.o("before").rows().firstOrNull()?.strings("reasons")?.firstOrNull()?.let{Caption(it)}
         Text("同样条件下 · "+first("after"))
+        trial.o("after").rows().firstOrNull()?.strings("reasons")?.firstOrNull()?.let{Caption(it)}
         Caption(trial.s("message"))
         if (!trial.isNull("next")) {
             HorizontalDivider()
@@ -278,21 +364,24 @@ private fun Editor(b:Bites, offer:J?, previous:J?, scroll:ScrollState) {
     val device = LocalContext.current
     val focus = LocalFocusManager.current
     val old = previous ?: J()
-    var name by remember { mutableStateOf(old.s("name")) }
-    var price by remember { mutableStateOf(if(old.isNull("priceCents")) "" else old.money().removePrefix("¥")) }
-    var day by remember { mutableStateOf(previous?.s("day") ?: b.f.day) }
-    var period by remember { mutableStateOf(previous?.s("period") ?: b.f.period) }
-    var location by remember { mutableStateOf(old.s("location")) }
-    var spec by remember { mutableStateOf(old.s("spec")) }
-    var category by remember { mutableStateOf(old.s("category")) }
-    var rating by remember { mutableStateOf(old.s("rating")) }
-    var note by remember { mutableStateOf(old.s("note")) }
-    var action by remember { mutableStateOf(old.s("action")) }
-    var comment by remember { mutableStateOf(old.s("comment")) }
-    var keep by remember { mutableStateOf(true) }
-    var trial by remember { mutableStateOf<J?>(null) }
+    val draft=remember(b.epoch,b.f,b.me.i("revision"),offer?.id(),previous?.id()){b.editor(offer,previous)}
+    var name by draft.name
+    var pasted by draft.pasted
+    var price by draft.price
+    var day by draft.day
+    var period by draft.period
+    var location by draft.location
+    var spec by draft.spec
+    var category by draft.category
+    var rating by draft.rating
+    var note by draft.note
+    var action by draft.action
+    var comment by draft.comment
+    var keep by draft.keep
+    var trial by remember(draft,b.cfg) { mutableStateOf<J?>(null) }
     val fresh = offer!=null
-    val context = b.f.context(b.cfg,offer ?: obj("revision" to 0))
+    val context = if(offer==null)b.f.request().apply{pins.forEach{put(it,b.cfg.get(it))}}
+        else b.f.context(b.cfg,offer)
     val editingChoice = fresh && b.chosen?.id()==offer?.id()
     val data = obj("rating" to rating,"note" to note,"action" to action,"comment" to comment.trim())
     if(previous!=null) data.put("id",previous.id())
@@ -300,9 +389,16 @@ private fun Editor(b:Bites, offer:J?, previous:J?, scroll:ScrollState) {
         data.put("name",name.trim()).put("day",day.trim()).put("period",period)
             .put("location",location.trim()).put("spec",spec.trim()).put("category",category)
             .put("priceCents",cents(price) ?: J.NULL)
-        if(!editing) data.put("source","手填")
+        if(!editing) data.put("source",if(pasted)"粘贴" else "手填")
     } else if (offer!=null) data.put("offer",offer.id()).put("context",context)
-    fun preview(continueAvoiding:Boolean) {
+    fun commit(){
+        val after=if(editingChoice || (fresh && b.chosen==null)) MealScope(
+            campus=b.f.campus,day=b.f.day,period=b.f.period,exclude=if(keep) b.f.exclude else emptySet()
+        ) else null
+        b.save("meals",data,if(editing) "已更新记录" else "已记入就餐记录",
+            when { editing->b.route; manual->Route.Records;else->Route.Home },after)
+    }
+    fun preview(continueAvoiding:Boolean,simulate:Boolean=false) {
         focus.clearFocus()
         b.error=""
         if(manual) {
@@ -312,13 +408,17 @@ private fun Editor(b:Bites, offer:J?, previous:J?, scroll:ScrollState) {
                 b.error = "请按年-月-日填写日期，不能晚于今天";return
             }
             if(price.isNotEmpty() && cents(price)==null) { b.error = "请填写 0 至 10000 元以内金额，最多两位小数";return }
-            if(!editing) { trial = J();return }
         }
-        val body = obj("offer" to (offer?.id() ?: old.s("offer")), "context" to context,
+        if(!simulate || (manual && !editing)){
+            keep=continueAvoiding
+            trial=J()
+            return
+        }
+        val body = obj("base" to b.me.i("revision"),"offer" to (offer?.id() ?: old.s("offer")), "context" to context,
             "action" to action,"keep" to continueAvoiding,"rating" to rating,"note" to note)
         if(previous!=null) body.put("mealId",previous.id())
         b.fetch("/v2/preview",body) { result ->
-            if (result.isNull("before") || result.isNull("after") || (fresh && result.isNull("next"))) {
+            if (result.opt("base")!=b.me.opt("revision") || !validEstimate(b.cfg,b.f,result,fresh)) {
                 b.error="试算不完整，请重试"
             } else {
                 keep=continueAvoiding
@@ -329,16 +429,17 @@ private fun Editor(b:Bites, offer:J?, previous:J?, scroll:ScrollState) {
 
     val estimate = trial
     LaunchedEffect(estimate!=null){ scroll.scrollTo(0) }
-    if(estimate==null) {
+    if(estimate==null) return JournalPage(scroll) {
         Heading(when { editing -> "编辑记录";manual -> "手填记餐";else -> "确认吃过" })
         if(manual) {
-            JournalInput("菜名",name,enabled) { name=it }
+            JournalInput("菜名",name,enabled) { name=it;if(it.isEmpty())pasted=false }
             Secondary("粘贴菜名",enabled=enabled) {
                 val text=runCatching {
                     device.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip
                         ?.getItemAt(0)?.text?.toString()?.trim()
                 }.getOrNull().orEmpty()
-                if(text.isEmpty()) b.error="剪贴板暂无文字" else name=text
+                if(text.isEmpty()) b.error="剪贴板暂无文字" else if(text.length>100)b.error="菜名最多 100 字"
+                else {name=text;pasted=true;b.error=""}
             }
             JournalInput("日期 · 不确定可留空",day,enabled) { day=it }
             Options(b.cfg.strings("periods"),period,enabled) { period=it }
@@ -360,66 +461,89 @@ private fun Editor(b:Bites, offer:J?, previous:J?, scroll:ScrollState) {
         Options(b.cfg.strings("notes"),note,enabled){ note=if(note==it) "" else it }
         JournalInput("补充备注（可选）",comment,enabled){ if(it.length<=120) comment=it }
         Text("后续推荐",style=MaterialTheme.typography.titleMedium)
+        if(note=="太油")Caption("这次太油，想让它影响哪些推荐？")
         val actions=b.cfg.strings("actions").filter { !manual || it=="仅记录" || (editing && it=="以后少油") }
         Options(actions,action,enabled){action=if(action==it) "" else it }
         Caption(when(action){
             "只避开这道菜" -> "停止推荐这一道菜，不影响同类其他菜品。"
             "以后少油" -> "提高少油菜的排序。可在「我的」里的反馈来源撤回。"
-            else -> if (manual && !editing) "手填只记录。需要调整推荐时，请保存后编辑这餐。" else "默认仅记录，不影响后续推荐。"
+            else -> "仅记录，不改长期口味。近期吃过的菜会适当少推荐。"
         })
-        Primary("预览就餐记录",Modifier.fillMaxWidth(),enabled) { preview(keep) }
-        if (editing) Caption("确认保存后将重新计算报表与推荐。")
-        return
+        if(!manual){
+            Primary(if(editing)"保存反馈" else "保存这餐",Modifier.fillMaxWidth(),enabled) { commit() }
+        }
+        if(!manual || editing)Secondary("试算推荐变化",Modifier.fillMaxWidth(),enabled){preview(keep,true)}
+        if(manual) Primary("预览就餐记录",Modifier.fillMaxWidth(),enabled) { preview(keep) }
+        else TextButton({preview(keep)},enabled=enabled){Text("预览就餐记录")}
+        if (editing) Caption("保存后将重新计算报表与推荐。")
     }
     BackHandler(enabled=enabled){trial=null}
-    Heading("核对这餐")
     val receipt=J((offer ?: old).toString())
     if (offer!=null) receipt.put("day",day).put("period",period).put("source","推荐")
     data.keys().forEach { key -> if (key!="context") receipt.put(key,data.get(key)) }
-    Receipt(receipt,true)
-    if (fresh && b.f.exclude.isNotEmpty()) {
-        Text("临时避开 · "+b.f.exclude.joinToString("、"),style=MaterialTheme.typography.titleMedium)
-        Options(listOf("继续避开","仅本餐避开"),if(keep) "继续避开" else "仅本餐避开",enabled){
-            preview(it=="继续避开")
+    Column(Modifier.fillMaxSize().imePadding()){
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)
+            .padding(horizontal=18.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Heading("核对这餐")
+            Receipt(receipt,true)
+            if (fresh && b.f.exclude.isNotEmpty()) {
+                Text("临时避开 · "+b.f.exclude.joinToString("、"),style=MaterialTheme.typography.titleMedium)
+                Options(listOf("继续避开","仅本餐避开"),if(keep) "继续避开" else "仅本餐避开",enabled){
+                    preview(it=="继续避开",estimate.has("before"))
+                }
+                Caption("只调整本次使用的临时条件，不改变长期忌口。")
+            }
+            if (estimate.has("before")) Estimate(estimate)
+            else Caption(if(manual)"尚未写入。手填记录不会清空选定的菜和本餐条件。" else "尚未保存，反馈仅自己可见。")
         }
-        Caption("只调整本次使用的临时条件，不改变长期忌口。")
+        HorizontalDivider()
+        // Allow independent scrolling if a keyboard or accessibility setting constrains the action bar.
+        Row(Modifier.fillMaxWidth().heightIn(max=96.dp).verticalScroll(rememberScrollState())
+            .padding(horizontal=18.dp,vertical=8.dp),
+            horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
+            MealAction("继续修改",Modifier.weight(1f),enabled,primary=false,enlarged=true){ trial=null }
+            MealAction("确认保存",Modifier.weight(1f),enabled,primary=true,enlarged=true){commit()}
+        }
     }
-    if (estimate.has("before")) Estimate(estimate)
-    else Caption("尚未写入。手填记录不会清空选定的菜和本餐条件。")
-    Primary("确认保存",Modifier.fillMaxWidth(),enabled){
-        val after=if(editingChoice || (fresh && b.chosen==null)) MealScope(
-            campus=b.f.campus,day=b.f.day,period=b.f.period,exclude=if(keep) b.f.exclude else emptySet()
-        ) else null
-        b.save("meals",data,if(editing) "已更新记录" else "已记入就餐记录",
-            when { editing->b.route; manual->Route.Records;else->Route.Home },after)
+}
+
+@Composable
+private fun JournalPage(scroll:ScrollState,content:@Composable ColumnScope.()->Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal=18.dp,vertical=14.dp),
+        verticalArrangement=gap){
+        content()
+        Spacer(Modifier.height(16.dp))
     }
-    Secondary("继续修改",Modifier.fillMaxWidth(),enabled){ trial=null }
 }
 
 @Composable
 fun Journal(b:Bites) {
     val filter=remember(b.route){ReportFilter()}
     var date by remember(b.route,b.f.day){mutableStateOf("")}
-    var selected by remember(b.route,b.me.i("revision")) { mutableStateOf("") }
-    var editing by remember(b.route,selected) { mutableStateOf(false) }
+    val initial=remember(b.target){if(b.route==Route.Records)b.target.id else ""}
+    val initialRevision=remember(b.target){b.me.i("revision")}
+    var selected by remember(b.target) { mutableStateOf(initial) }
+    var editing by remember(b.target,selected,b.me.i("revision")) {
+        mutableStateOf(selected.isNotEmpty() && selected==initial && b.me.i("revision")==initialRevision)
+    }
     val row=b.me.rows("meals").firstOrNull{it.id()==selected}
-    fun close(){ if(editing) editing=false else selected="" }
+    fun close(){ b.discardDraft();if(editing) editing=false else selected="" }
     BackHandler(enabled=row!=null && !b.busy){close()}
     key(b.route,selected,editing,b.target.id,b.me.i("revision")){
         val scroll=remember{ScrollState(0)}
         val open:(String)->Unit={selected=it}
-        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal=18.dp,vertical=14.dp),
-            verticalArrangement=gap) {
-            when {
-                b.route==Route.Manual -> Editor(b,null,null,scroll)
-                b.route==Route.Eat -> b.target.item?.let { Editor(b,it,null,scroll) }
-                row!=null && editing -> Editor(b,null,row,scroll)
-                row!=null -> ReviewRow(b,row,{editing=true},::close)
-                b.route==Route.Report -> Report(b,filter,open)
-                b.route==Route.Feedback -> FeedbackLog(b,open)
-                else -> Timeline(b,date,{date=it},open)
+        when {
+            b.route==Route.Manual -> Editor(b,null,null,scroll)
+            b.route==Route.Eat -> b.target.item?.let { Editor(b,it,null,scroll) }
+            row!=null && editing -> Editor(b,null,row,scroll)
+            else -> JournalPage(scroll){
+                when {
+                    row!=null -> ReviewRow(b,row,{editing=true},::close)
+                    b.route==Route.Report -> Report(b,filter,open)
+                    b.route==Route.Feedback -> FeedbackLog(b,open)
+                    else -> Timeline(b,date,{date=it},open)
+                }
             }
-            Spacer(Modifier.height(16.dp))
         }
     }
 }

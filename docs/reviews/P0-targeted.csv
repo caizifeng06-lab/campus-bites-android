@@ -1,0 +1,133 @@
+﻿编号,原验收条件,R02 原判,定向结论,复验组,原修复,本次依据提交,组内实测摘要,相对 R03/tests 的证据,原 Issue
+US32-01,截至 P0 已纳入的能力。可变目录、媒体、配置、权重、评价、分享及私人数据由云端管理。,PASS,沿用 R02,,,,,,
+US32-02,正式包无种子菜品与业务图库，不在设备持久保存令牌或业务数据。,PASS,沿用 R02,,,,,,
+US32-03,断网提示重试，未知写入查回执，版本冲突重读，旧写入不能复活删除项。,PASS,沿用 R02,,,,,,
+US32-04,隔离库验证升级与回退，检查安装包、沙箱、日志、冷启和账号切换。,PASS,沿用 R02,,,,,,
+US27-01,冷启显示三个平行选择，注册后进入可跳过引导。,PASS,沿用 R02,,,,,,
+US27-02,游客可浏览、临时选餐、比较，写入和个人详情立即转登录。,PASS,沿用 R02,,,,,,
+US27-03,拒绝或返回不写资料，成功后回原目标，重新验证修订和权限。,PASS,沿用 R02,,,,,,
+US27-04,退出、过期、换号与进程重启无旧身份泄露，深链同样受限。,PASS,沿用 R02,,,,,,
+US06-01,首次注册一屏引导，可跳过，未填口味保持未知，保存后首屏显示来源。,FAIL,定向通过,01-entry-profile,c14c09a,d41f4db / dcf6fcb / f2592f0,空白提交先提示，继续填写无写入。待核对时锁定 12 元。清除、撤销和重登为 15、18、18 元。9 段录像均有多帧。,legacy/artifacts/ENTRY/details.json|focused/P0/R03/tests/welcome/raw/tests/welcome.json|clips-focus-welcome.csv|target-pending/tests/pending-writes.json,https://github.com/caizifeng06-lab/campus-bites-android/issues/6
+US06-02,区分自填偏好、明确忌口、近期反馈与待确认推测，显示各自来源。,PASS,沿用 R02,,,,,,
+US06-03,修改、清除和撤销后重新登录，按云端最新状态显示。,FAIL,定向通过,01-entry-profile,85e0ed7,d41f4db / dcf6fcb / f2592f0,空白提交先提示，继续填写无写入。待核对时锁定 12 元。清除、撤销和重登为 15、18、18 元。9 段录像均有多帧。,legacy/artifacts/ENTRY/details.json|focused/P0/R03/tests/welcome/raw/tests/welcome.json|clips-focus-welcome.csv|target-pending/tests/pending-writes.json,https://github.com/caizifeng06-lab/campus-bites-android/issues/56
+US06-04,本餐临时选择不覆盖长期偏好，明确忌口的优先级高于推荐分数。,PASS,沿用 R02,,,,,,
+US01-01,本期仅隔离演练、记录模板和可复现步骤。现场实测另列。隔离资料标明来源，试点另在一家核实 20–30 道菜，不冒充真实供应。,PASS,沿用 R02,,,,,,
+US01-02,餐次、窗口、规格、参考价、来源和核对时间可查，同名不同窗口分别显示。,PASS,沿用 R02,,,,,,
+US01-03,标明价格和供应的有效期，缺失、过期或冲突显示待核实。,FAIL,定向通过,02-supply,c14c09a,d41f4db / d5a09f4,60 秒到期。普通和仅改价两组严格避花生候选均为 1→0→0。过期写 409，旧账保留。,scoped-api/ttl-scan-current.log|scoped-api/supply-scoped.log|legacy/artifacts/PAIR/a-stale-expired.png|legacy/PAIR-2.json,https://github.com/caizifeng06-lab/campus-bites-android/issues/1
+US01-04,断网显示重试，禁止以缓存、样例或上一餐供应代替当餐核实。,PASS,沿用 R02,,,,,,
+US30-01,目标供给、图源、授权、类型、版本和有效期可查。,FAIL,定向通过,03-media,c14c09a,dcf6fcb / d5a09f4 / a256176 / a24a7dd,授权勾选、取消、撤图及到期路径已核对。拦截响应后首页与记录同步撤图。损坏授权下原图、缩图均 404，账本仍为 1 餐 9 元。,scoped-api/index.json|grant-integration.log|focused/P0/R03/tests/media/raw/tests/expiry-idle.json|target-adapt-02/tests/target-adapt.json|home-journal-expiry-02/tests/home-journal-expiry.json|clips-expiry-final.csv,https://github.com/caizifeng06-lab/campus-bites-android/issues/45
+US30-02,首图、备选、发现和记录均按授权取图，分别统计可选项与首屏覆盖率。,FAIL,定向通过,03-media,c14c09a,dcf6fcb / d5a09f4 / a256176 / a24a7dd,授权勾选、取消、撤图及到期路径已核对。拦截响应后首页与记录同步撤图。损坏授权下原图、缩图均 404，账本仍为 1 餐 9 元。,scoped-api/index.json|grant-integration.log|focused/P0/R03/tests/media/raw/tests/expiry-idle.json|target-adapt-02/tests/target-adapt.json|home-journal-expiry-02/tests/home-journal-expiry.json|clips-expiry-final.csv,https://github.com/caizifeng06-lab/campus-bites-android/issues/45
+US30-03,变更按版本刷新，撤图后无旧图内容和旧图请求。,FAIL,定向通过,03-media,c14c09a,dcf6fcb / d5a09f4 / a256176 / a24a7dd,授权勾选、取消、撤图及到期路径已核对。拦截响应后首页与记录同步撤图。损坏授权下原图、缩图均 404，账本仍为 1 餐 9 元。,scoped-api/index.json|grant-integration.log|focused/P0/R03/tests/media/raw/tests/expiry-idle.json|target-adapt-02/tests/target-adapt.json|home-journal-expiry-02/tests/home-journal-expiry.json|clips-expiry-final.csv,https://github.com/caizifeng06-lab/campus-bites-android/issues/45
+US30-04,无授权不发布，投稿需复核，无图有自然布局，客户端只用内存。,FAIL,定向通过,03-media,7d67a72,dcf6fcb / d5a09f4 / a256176 / a24a7dd,授权勾选、取消、撤图及到期路径已核对。拦截响应后首页与记录同步撤图。损坏授权下原图、缩图均 404，账本仍为 1 餐 9 元。,scoped-api/index.json|grant-integration.log|focused/P0/R03/tests/media/raw/tests/expiry-idle.json|target-adapt-02/tests/target-adapt.json|home-journal-expiry-02/tests/home-journal-expiry.json|clips-expiry-final.csv,https://github.com/caizifeng06-lab/campus-bites-android/issues/45
+US29-01,主验收 1440×3200、560 dpi、字号 1.0，标题 20–22 sp，正文 14–15 sp。,PASS,沿用 R02,,,,,,
+US29-02,白与暖灰为底，少量番茄红强调，主图约占可用首屏四分之一。,PASS,沿用 R02,,,,,,
+US29-03,默认首屏不滚动即可选定，热区至少 48 dp，无满屏青绿与文字墙。,PASS,沿用 R02,,,,,,
+US29-04,窄屏、宽屏及 1.3、2.0 字号能重排，弱网、缺图和读屏仍可完成。,FAIL,定向通过,04-adapt,e68dad7,d41f4db / f2592f0 / a24a7dd,两库焦点依次到菜名、价格、窗口、理由和主操作，选定后取消，零个人写入。390 dp 双倍字需上滑一次读完理由。宽屏分栏独立滚动。,legacy/artifacts/UI/matrix.json|target-layout/tests/layout.json|target-layout-02/tests/layout.json|target-layout-pixels.json|target-layout-02-pixels.json|clips-focus-access.csv,https://github.com/caizifeng06-lab/campus-bites-android/issues/48
+US28-01,默认列表按稳定门店去重，显示店图、地点、店分人数和核实状态。,PASS,沿用 R02,,,,,,
+US28-02,店内按窗口展示不同规格供给、菜图、价格和菜分，支持缺图。,PASS,沿用 R02,,,,,,
+US28-03,菜名搜索返回所属分店和命中项，可直达并返回原搜索位置。,PASS,沿用 R02,,,,,,
+US28-04,同名店不误合，停业、过期、未核实和真实在售分别呈现。,PASS,沿用 R02,,,,,,
+US02-01,先排除停售、未核实、缺价或超预算项，价格等于上限时保留。,FAIL,定向通过,02-supply,c14c09a,d41f4db / d5a09f4,60 秒到期。普通和仅改价两组严格避花生候选均为 1→0→0。过期写 409，旧账保留。,scoped-api/ttl-scan-current.log|scoped-api/supply-scoped.log|legacy/artifacts/PAIR/a-stale-expired.png|legacy/PAIR-2.json,https://github.com/caizifeng06-lab/campus-bites-android/issues/1
+US02-02,明确避开某食材时，含有或无法确认该食材的菜均排除，并提示现场核实。,FAIL,定向通过,02-supply,c14c09a,d41f4db / d5a09f4,60 秒到期。普通和仅改价两组严格避花生候选均为 1→0→0。过期写 409，旧账保留。,scoped-api/ttl-scan-current.log|scoped-api/supply-scoped.log|legacy/artifacts/PAIR/a-stale-expired.png|legacy/PAIR-2.json,https://github.com/caizifeng06-lab/campus-bites-android/issues/1
+US02-03,最多三项，主菜有可追溯理由。去除因子重排后确实降名才声明因果。,PASS,沿用 R02,,,,,,
+US02-04,明确要求不重复昨天时排除昨天确认吃过的菜，候选不足时按实际数量显示。,PASS,沿用 R02,,,,,,
+US07-01,预填常用食堂与预算，可改餐次和本餐条件，点选只生成本餐选择。,PASS,沿用 R02,,,,,,
+US07-02,换一批避免重复，耗尽后给出提示，允许手动换菜、取消或重新开始。,PASS,沿用 R02,,,,,,
+US07-03,空结果解释筛选原因，试算可调项，例如提高 2 元能增加哪道菜。,PASS,沿用 R02,,,,,,
+US07-04,用户明确同意才修改预算等条件，不放宽忌口，不用未知信息补足数量。,PASS,沿用 R02,,,,,,
+US03-01,跳过仅作用于本餐，保留预算、口味和忌口，不更新公共库存或个人喜好。,PASS,沿用 R02,,,,,,
+US03-02,合格项先选同一窗口，再依价格和编号排序，跨窗口时明确提示。,PASS,沿用 R02,,,,,,
+US03-03,15 元、清淡、避花生时跳过番茄滑蛋饭，应只剩 14 元香菇滑鸡饭。,PASS,沿用 R02,,,,,,
+US03-04,降到 12 元应为空，撤销跳过后恢复原菜，重置本餐清空临时排除。,PASS,沿用 R02,,,,,,
+US12-01,展示食堂、窗口、菜名、规格、价格、口味、来源、时间及匹配理由。,PASS,沿用 R02,,,,,,
+US12-02,同规格才比较参考差价，过期、缺价或份量不明时标注待核实。,PASS,沿用 R02,,,,,,
+US12-03,主动点击才复制菜名，不读取剪贴板或订单，可由学生自行到外卖平台搜索。,PASS,沿用 R02,,,,,,
+US12-04,复制不等于购买或就餐，不保证找到同款，应用不代下单、不支付。,PASS,沿用 R02,,,,,,
+US08-01,截至 P0 已纳入的能力。查看推荐历史，浏览、选择、计划、复制和下单都不直接算作吃过。,PASS,沿用 R02,,,,,,
+US08-02,支持手填或主动粘贴菜名，预览后保存，保留来源、餐次及日期。,PASS,沿用 R02,,,,,,
+US08-03,已选后一次点击记餐，不自动跳转试算或推下一餐。反馈、收藏、避雷自愿选择。,PASS,沿用 R02,,,,,,
+US08-04,截至 P0 已纳入的能力。支持编辑、撤销和删除，重登重算，删除后不再影响报表或排序。,PASS,沿用 R02,,,,,,
+US04-01,提供仅记录这次、只避开此菜、以后少推荐油腻三种范围，允许跳过。,PASS,沿用 R02,,,,,,
+US04-02,仅主动展开才展示同菜单的试算差异，普通记餐无需预览。,FAIL,定向通过,06-receipt,2a076cb,d41f4db / a256176 / f074cbb,390 dp 试算操作完整。主机直记 1 次、零试算。320 dp 双倍字确认 5 次主动试算、连续点两次只新增 1 餐，撤销后 0 餐。,legacy/artifacts/RECORD/record-keep.png|legacy/artifacts/SWAP/SWAP-05-meal-trial.png|target-receipt/tests/target-receipt.json|target-receipt-03/tests/target-receipt.json|clips-trial-final.csv,https://github.com/caizifeng06-lab/campus-bites-android/issues/4
+US04-03,确认前档案不变，确认后显示来源并允许撤回，后续独立设置不被覆盖。,PASS,沿用 R02,,,,,,
+US04-04,重复同类反馈只生成待确认建议，不能改变明确忌口。,PASS,沿用 R02,,,,,,
+US09-01,游客仅在线试选，个人功能跳登录。新设备登录直接读取本人云端资料。,PASS,沿用 R02,,,,,,
+US09-02,用两个账号测试越权读写，维护者只管理目录，私人档案默认不公开。,PASS,沿用 R02,,,,,,
+US09-03,断网明确重试，响应丢失先查回执，同号同内容去重，过时写入拒绝覆盖。,PASS,沿用 R02,,,,,,
+US09-04,退出清理内存，换号隔离，旧端重试与旧快照均不得复活已删资料。,PASS,沿用 R02,,,,,,
+US05-01,可组建维护小组，提交新增、暂停、关闭、重新营业以及价格变更建议。,PASS,沿用 R02,,,,,,
+US05-02,学生报告保留证据来源和餐次，未经审核不修改公共菜单。,PASS,沿用 R02,,,,,,
+US05-03,维护者可采纳或驳回，保留旧值、时间、理由和责任人，冲突需复核。,PASS,沿用 R02,,,,,,
+US05-04,发布后查询、推荐和比价读取同一版本，低热度不作为关闭依据。,PASS,沿用 R02,,,,,,
+US25-01,每个稳定分店单独计分，登录用户每店一份 1–5 星，游客可读。,PASS,沿用 R02,,,,,,
+US25-02,公开均分保留一位小数，附人数、各星分布和可见短评。,PASS,沿用 R02,,,,,,
+US25-03,5、5、4、4、2 得 4.0，末人改 5 得 4.6 且仍五人，撤回只剩四人。,PASS,沿用 R02,,,,,,
+US25-04,改分不增人，待审不计，举报恢复只计一次，不能影响其他分店。,PASS,沿用 R02,,,,,,
+US26-01,按稳定供给号隔离店、窗口和规格，登录后每人每菜一份 1–5 星。,PASS,沿用 R02,,,,,,
+US26-02,可改、可撤、可举报。私密反馈绝不转成公开评论。,PASS,沿用 R02,,,,,,
+US26-03,本人重复请求只计一次，旧版本冲突先重读，换号无权编辑。,FAIL,定向通过,07-ratings,784ad7b,dcf6fcb / a256176,旧稿 409 后重按零写。店铺首次重读 503 后仍锁定。再次读取 5 星，主动改为 3 星，总人数 5 不变。,focused/P0/R03/tests/offer_reviews/raw/tests/offer-reviews.json|target-review-conflict/tests/target-review-conflict.json|clips-focus-review-compare.csv,https://github.com/caizifeng06-lab/campus-bites-android/issues/60
+US26-04,少于五人不参与重排，菜分变化不改店分，另一端刷新可核实。,PASS,沿用 R02,,,,,,
+US10-01,本期实测独立演示入口、高清首屏、换菜、撤销、空态与重登，分离演示和固定回归数据。,PASS,沿用 R02,,,,,,
+US10-02,本期仅隔离演练、记录模板和可复现步骤。现场实测另列。邀请 5 至 10 位同学交替试用普通菜单和应用，记录耗时、合规完成率与失败原因。,PASS,沿用 R02,,,,,,
+US10-03,本期仅隔离演练、记录模板和可复现步骤。现场实测另列。记录选中率、确认就餐比例、再次使用和每餐核实耗时，说明分母及观察期。,PASS,沿用 R02,,,,,,
+US10-04,保留版本、测试证据和复盘结论，出现硬条件违规先修复再扩大试点。,PASS,沿用 R02,,,,,,
+TASK-CLOUD,保留许可和并行工作。列出调用主体、请求响应、分页、校区、版本、错误、回退差异和受控管理入口，旧私密评价不公开,PASS,沿用 R02,,,,,,
+TASK-DISK,包无业务种子和图库。令牌、档案、菜单、图像、草稿均不落盘，内存按身份清空,PASS,沿用 R02,,,,,,
+TASK-RACE,先查回执。同号同内容只写一次，冲突重读，旧写与快照不复活删除项，旧菜单不倒退,PASS,沿用 R02,,,,,,
+TASK-ENTRY,三入口平行。取消原地返回，成功重新授权并恢复原目标，旧19条深链逐条回放。录三种身份，邀请注册在 P1 补测,FAIL,定向通过,01-entry-profile,8ae2d26,d41f4db / dcf6fcb / f2592f0,空白提交先提示，继续填写无写入。待核对时锁定 12 元。清除、撤销和重登为 15、18、18 元。9 段录像均有多帧。,legacy/artifacts/ENTRY/details.json|focused/P0/R03/tests/welcome/raw/tests/welcome.json|clips-focus-welcome.csv|target-pending/tests/pending-writes.json,https://github.com/caizifeng06-lab/campus-bites-android/issues/6
+TASK-PROFILE,一屏可跳过。校区、常去地点、上限、偏爱、软硬限制、依据与隐私提示明确，未知保留。先拉档案再推荐，跳过不重复催，旧偏好不自动升级为忌口。保留 A1–A3,FAIL,定向通过,01-entry-profile,c14c09a,d41f4db / dcf6fcb / f2592f0,空白提交先提示，继续填写无写入。待核对时锁定 12 元。清除、撤销和重登为 15、18、18 元。9 段录像均有多帧。,legacy/artifacts/ENTRY/details.json|focused/P0/R03/tests/welcome/raw/tests/welcome.json|clips-focus-welcome.csv|target-pending/tests/pending-writes.json,https://github.com/caizifeng06-lab/campus-bites-android/issues/6
+TASK-SUPPLY,各库分开、入口与身份可辨。历史325校内和220周边，原始迁入当餐为零，待核价和已失效不作可售,PASS,沿用 R02,,,,,,
+TASK-PHOTO,本店实拍优先，同款标明来源。门头只用于对应店，无图仍可选，记录能凭照片找餐。按实际宽度取变体，约1300优先1440w，低清不伪装，限量内存，撤图后无旧请求,FAIL,定向通过,03-media,c14c09a,dcf6fcb / d5a09f4 / a256176 / a24a7dd,授权勾选、取消、撤图及到期路径已核对。拦截响应后首页与记录同步撤图。损坏授权下原图、缩图均 404，账本仍为 1 餐 9 元。,scoped-api/index.json|grant-integration.log|focused/P0/R03/tests/media/raw/tests/expiry-idle.json|target-adapt-02/tests/target-adapt.json|home-journal-expiry-02/tests/home-journal-expiry.json|clips-expiry-final.csv,https://github.com/caizifeng06-lab/campus-bites-android/issues/45
+TASK-COVERAGE,分别列分子分母，零分母写无样本。历史90图、116绑定、422缺图和7隔离示意单列，不能充作真实核价,PASS,沿用 R02,,,,,,
+TASK-DESIGN,列旧版保留项与采用依据。白与暖灰、深色正文、少量番茄红，无青绿整页、巨黑字、满页胶囊和多层边框。设计稿不代替 APK,PASS,沿用 R02,,,,,,
+TASK-HERO,主图约可用高度1/4，一主两备，菜名、价格、商家窗口、评分、核实时间和短理由清晰，主操作不滚动。退出刷新移出主视觉，无轮播教程和长浮层,PASS,沿用 R02,,,,,,
+TASK-TYPE,标题20–22、主菜18–20、列表15–16、正文14–15、辅助12–13 sp。边距16–20、组内6–10、组间16–24、按钮高48–52、图标20–24、热区至少48×48 dp,FAIL,定向通过,05-comparison,c14c09a,dcf6fcb / a256176 / a24a7dd,普通字号退出完整 50 dp，双倍字号下 320 和 600 dp 退出完整 64 dp，滚动前后位置不变。补测游客取消零写入及九组键盘。,compare-paired.jsonl|target-adapt-02/tests/target-adapt.json|target-adapt-03/tests/target-adapt.json|focused/P0/R03/tests/guest_compare/raw/tests/guest-compare.json|legacy/artifacts/UI/matrix.json,https://github.com/caizifeng06-lab/campus-bites-android/issues/51
+TASK-ADAPT,保留旧9组，宽屏列表加详情。长名、键盘、系统栏、返回滚动、大字重排、慢网、缺图和读屏均能完成，原 PNG 与参数可追溯,FAIL,定向通过,04-adapt,ac1e18d,d41f4db / f2592f0 / a24a7dd,两库焦点依次到菜名、价格、窗口、理由和主操作，选定后取消，零个人写入。390 dp 双倍字需上滑一次读完理由。宽屏分栏独立滚动。,legacy/artifacts/UI/matrix.json|target-layout/tests/layout.json|target-layout-02/tests/layout.json|target-layout-pixels.json|target-layout-02-pixels.json|clips-focus-access.csv,https://github.com/caizifeng06-lab/campus-bites-android/issues/48
+TASK-STORE,按稳定店号先聚合再分页。代表图、可选数、匹配数、有效价格范围、店分人数、命中1–2道及余数。按窗口、分类、规格查看，店内可选、藏、评、纠错，位置保持,PASS,沿用 R02,,,,,,
+TASK-FILTER,不合规入选0，未知配料不放行，不宣称过敏安全。收藏、置顶、评分、图片均不改变资格。避花生排除配料未知汤面,FAIL,定向通过,02-supply,c14c09a,d41f4db / d5a09f4,60 秒到期。普通和仅改价两组严格避花生候选均为 1→0→0。过期写 409，旧账保留。,scoped-api/ttl-scan-current.log|scoped-api/supply-scoped.log|legacy/artifacts/PAIR/a-stale-expired.png|legacy/PAIR-2.json,https://github.com/caizifeng06-lab/campus-bites-android/issues/1
+TASK-RANK,冻结请求版本和来源，命中去重、对比旧权重与新权重，平分稳定。解释可追溯100%，差额有基准，降名才写因果，未变有说明，游客不建档。理由可查可改可撤,PASS,沿用 R02,,,,,,
+TASK-QUICK,多2元能新增哪些菜可复算，点后才生效。无核实转参考，断网只重试，明确区分状态且不放宽忌口,PASS,沿用 R02,,,,,,
+TASK-SWAP,保留旧B。先同窗再按价格和稳定编号，跨窗明示。剩14元香菇滑鸡饭再为空，撤销恢复。跳过仅当餐，换批仅本次,PASS,沿用 R02,,,,,,
+TASK-COMPARE,显示来源、有效差额及同窗等实际区别。只主动复制，不自动读剪贴板，无支付和记账,PASS,沿用 R02,,,,,,
+TASK-PICK,正常选定1次，版本复核后显示地点，隐藏候选与评分，不记账。改价确认差额。普通记餐1次，零必填反馈，显示已记录与撤销，不跳试算或下一餐,PASS,沿用 R02,,,,,,
+TASK-JOURNAL,区分浏览、选择和吃过，手填先预览，来源餐次时间可查，删除后重新排序。收藏与避雷可撤销，确认就餐只影响近期去重,PASS,沿用 R02,,,,,,
+TASK-FEEDBACK,主动才展示同菜单试算，默认仅记录。确认才影响排序，说明来源及范围，撤销不覆盖独立设置。普通反馈不公开,PASS,沿用 R02,,,,,,
+TASK-REVIEW,待审仍12元，固定样本采纳8版至9版。本人收到结果，查旧值证据时间责任，目录、推荐和比较同版，不靠热度关店,PASS,沿用 R02,,,,,,
+TASK-TARGET,目标含分店窗口规格，店菜独立，每人每目标1份1–5星。改价不清分，实质替换新身份。匿名明示范围，自报非验单，私密转公开另选字段并确认,PASS,沿用 R02,,,,,,
+TASK-STARS,无样本明示。4.0变4.6仍5人，撤回剩4人只显示样本少。公开均分四舍五入1位，平滑先验3.5强度10时约3.67，无先验或小样本中性。店菜不互改，另一设备核对,PASS,沿用 R02,,,,,,
+TASK-TRENDS,五档分布、常见优缺点带分母、可见短评、趋势阈值和窗口可核对，默认前后30日各至少5人。无虚构好评，低样本不上榜,PASS,沿用 R02,,,,,,
+TASK-MODERATION,旧写409重读，待审撤回隐藏不计，恢复只一次，低分不单独隐藏。版本分布同事务，异常隔离有审计，第二端刷新一致，不公开UID及私史,FAIL,定向通过,07-ratings,784ad7b,dcf6fcb / a256176,旧稿 409 后重按零写。店铺首次重读 503 后仍锁定。再次读取 5 星，主动改为 3 星，总人数 5 不变。,focused/P0/R03/tests/offer_reviews/raw/tests/offer-reviews.json|target-review-conflict/tests/target-review-conflict.json|clips-focus-review-compare.csv,https://github.com/caizifeng06-lab/campus-bites-android/issues/60
+TASK-DEMO,固定七菜与展示多店分离。保存真实冷启动至餐后、再推荐、进店、双账号评分录像，核对解码效果、身份、有效期，禁止写生产,PASS,沿用 R02,,,,,,
+TASK-FIELD,仅演练。列入口、价格、日期、配料、可发布图占比目标80%，无提示成功且可复述因素目标80%，中位时间对照、放弃、前三选中、确认就餐、分享意愿、复用、维护耗时、分子分母及失败故事,PASS,沿用 R02,,,,,,
+TASK-ROUND,保留107映射和4项旧缺陷，按级别逐条预期与实测。缺陷查重留 URL、失败样本和复测，缺证不通过。工程体验真人上线分列，不碰日常设备和生产,PASS,沿用 R02,,,,,,
+TASK-OFFERSTATE,个人跳过不改变库存。售罄只在指定校区供给营业日餐次有效。未重核不自动出售。过期旧写入拒绝,FAIL,定向通过,02-supply,c14c09a,d41f4db / d5a09f4,60 秒到期。普通和仅改价两组严格避花生候选均为 1→0→0。过期写 409，旧账保留。,scoped-api/ttl-scan-current.log|scoped-api/supply-scoped.log|legacy/artifacts/PAIR/a-stale-expired.png|legacy/PAIR-2.json,https://github.com/caizifeng06-lab/campus-bites-android/issues/1
+TASK-PRICEPROOF,1000分旧账不变。供给规格场所及图片不串。仅原期限内有效的证据保留。未知或过期不得当安全,FAIL,定向通过,02-supply,c14c09a,d41f4db / d5a09f4,60 秒到期。普通和仅改价两组严格避花生候选均为 1→0→0。过期写 409，旧账保留。,scoped-api/ttl-scan-current.log|scoped-api/supply-scoped.log|legacy/artifacts/PAIR/a-stale-expired.png|legacy/PAIR-2.json,https://github.com/caizifeng06-lab/campus-bites-android/issues/1
+TASK-MEDIALIFE,大小格式解码授权及绑定齐全。拒绝错图自审跨校。旧地址失效。撤回刷新占位。恢复需重核。取消登录无写入,FAIL,定向通过,03-media,c14c09a,dcf6fcb / d5a09f4 / a256176 / a24a7dd,授权勾选、取消、撤图及到期路径已核对。拦截响应后首页与记录同步撤图。损坏授权下原图、缩图均 404，账本仍为 1 餐 9 元。,scoped-api/index.json|grant-integration.log|focused/P0/R03/tests/media/raw/tests/expiry-idle.json|target-adapt-02/tests/target-adapt.json|home-journal-expiry-02/tests/home-journal-expiry.json|clips-expiry-final.csv,https://github.com/caizifeng06-lab/campus-bites-android/issues/45
+OLD-BASE,记录基线提交、APK、79+15 项回归映射和旧失败复现,PASS,沿用 R02,,,,,,
+OLD-DESIGN,审查登录三入口、受限返回和四页原型，冻结验收清单,PASS,沿用 R02,,,,,,
+OLD-RUNNER,失败退出、证据缺失、恢复和重跑自测,PASS,沿用 R02,,,,,,
+OLD-MIG,545 条来源逐行对账、重复导入、异常回滚及删除状态,PASS,沿用 R02,,,,,,
+OLD-MEDIA,90 张参考照、116 个绑定、7 示意、422 缺图及授权,PASS,沿用 R02,,,,,,
+OLD-BOOT,服务脱离客户端工程和种子可重启、动态配置与回滚,PASS,沿用 R02,,,,,,
+OLD-CONSIST,菜价、图片、上下架、标签改后双端无发版可见,PASS,沿用 R02,,,,,,
+OLD-AUTH,注册登录、过期退出、重名、两种身份和维护校区,PASS,沿用 R02,,,,,,
+OLD-PRIVATE,旧云快照迁移，个人数据独立读写、所有权和删除防复活,PASS,沿用 R02,,,,,,
+OLD-RACE,超时核对、幂等、并发、版本冲突与迟到响应,PASS,沿用 R02,,,,,,
+OLD-RANK,云端筛选、排序、忌口未知、昨日、同窗口与反馈试算,PASS,沿用 R02,,,,,,
+OLD-REVIEW,审核前后、拒绝、自审、跨校区、停复业、过餐,PASS,沿用 R02,,,,,,
+OLD-UPGRADE,新装、覆盖升级、取消与清理、账号隔离和正式包无旧入口,PASS,沿用 R02,,,,,,
+OLD-ENTRY,冷启动三入口、注册、登录、取消和返回栈,FAIL,定向通过,01-entry-profile,c14c09a,d41f4db / dcf6fcb / f2592f0,空白提交先提示，继续填写无写入。待核对时锁定 12 元。清除、撤销和重登为 15、18、18 元。9 段录像均有多帧。,legacy/artifacts/ENTRY/details.json|focused/P0/R03/tests/welcome/raw/tests/welcome.json|clips-focus-welcome.csv|target-pending/tests/pending-writes.json,https://github.com/caizifeng06-lab/campus-bites-android/issues/49
+OLD-GUEST,游客公开路径及所有受限入口、深链和登录后复核,PASS,沿用 R02,,,,,,
+OLD-NODISK,应用私有目录、状态恢复、进程重启、无离线业务数据,PASS,沿用 R02,,,,,,
+OLD-PREF,保存与撤销维持本餐限制，默认预算变动与明确覆盖,PASS,沿用 R02,,,,,,
+OLD-SWAP,售罄两条标准路径及跨餐重置,FAIL,定向通过,06-receipt,2a076cb,d41f4db / a256176 / f074cbb,390 dp 试算操作完整。主机直记 1 次、零试算。320 dp 双倍字确认 5 次主动试算、连续点两次只新增 1 餐，撤销后 0 餐。,legacy/artifacts/RECORD/record-keep.png|legacy/artifacts/SWAP/SWAP-05-meal-trial.png|target-receipt/tests/target-receipt.json|target-receipt-03/tests/target-receipt.json|clips-trial-final.csv,https://github.com/caizifeng06-lab/campus-bites-android/issues/4
+OLD-RECORD,手填、记录、反馈、撤销、报表回查与删除重算,FAIL,定向通过,06-receipt,2a076cb,d41f4db / a256176 / f074cbb,390 dp 试算操作完整。主机直记 1 次、零试算。320 dp 双倍字确认 5 次主动试算、连续点两次只新增 1 餐，撤销后 0 餐。,legacy/artifacts/RECORD/record-keep.png|legacy/artifacts/SWAP/SWAP-05-meal-trial.png|target-receipt/tests/target-receipt.json|target-receipt-03/tests/target-receipt.json|clips-trial-final.csv,https://github.com/caizifeng06-lab/campus-bites-android/issues/4
+OLD-EMPTY,无网、无供应、无解、过期与可行动空态,PASS,沿用 R02,,,,,,
+OLD-UI,四页重设计、三宽三字号、键盘、系统栏与无障碍,FAIL,定向通过,05-comparison,ac1e18d,dcf6fcb / a256176 / a24a7dd,普通字号退出完整 50 dp，双倍字号下 320 和 600 dp 退出完整 64 dp，滚动前后位置不变。补测游客取消零写入及九组键盘。,compare-paired.jsonl|target-adapt-02/tests/target-adapt.json|target-adapt-03/tests/target-adapt.json|focused/P0/R03/tests/guest_compare/raw/tests/guest-compare.json|legacy/artifacts/UI/matrix.json,https://github.com/caizifeng06-lab/campus-bites-android/issues/48
+OLD-PAIR,两个独立 Android 客户端连接隔离 HTTPS，游客、学生、维护者,PASS,沿用 R02,,,,,,
+OLD-FAULT,弱网、响应丢失、各状态码及跨端冲突,FAIL,定向通过,08-pending-mark,ac1e18d,d41f4db / f2592f0,取消收藏断网、避雷响应丢失时禁用原按钮。按原单号核对后各写一次，另两账号不变。,legacy/FAULT-1.json|target-pending/tests/pending-writes.json|clips-focus-pending.csv,https://github.com/caizifeng06-lab/campus-bites-android/issues/8
+OLD-SUITE,干净副本完整回归、lint、构建签名和交付 APK 内容扫描,BLOCKED,原全量暂停,09-suite,,d41f4db / dcf6fcb,PAIR 和 FAULT 已过。单测与包检查分开留证，按最新范围中止 SUITE，未签发全量 HANDOFF。,legacy/PAIR-2.json|legacy/FAULT-1.json|target-apk/checked.json,https://github.com/caizifeng06-lab/campus-bites-android/issues/48
+OLD-HANDOFF,迁移回退、版本摘要、课程证据、已知风险和独立复验说明,BLOCKED,原全量暂停,09-suite,,d41f4db / dcf6fcb,PAIR 和 FAULT 已过。单测与包检查分开留证，按最新范围中止 SUITE，未签发全量 HANDOFF。,legacy/PAIR-2.json|legacy/FAULT-1.json|target-apk/checked.json,https://github.com/caizifeng06-lab/campus-bites-android/issues/48
+FIELD-US01-01,一家食堂至少两个窗口，20–30道菜的现场价格、配料、时间、来源和照片,FIELD_PENDING,FIELD_PENDING,,,,,,
+FIELD-US10-02,真实5–10名学生交叉平衡试用，记录无提示完成、耗时与失败原因,FIELD_PENDING,FIELD_PENDING,,,,,,
+FIELD-US10-03,真人选中率、确认比例、复用、维护耗时、分母与观察期,FIELD_PENDING,FIELD_PENDING,,,,,,

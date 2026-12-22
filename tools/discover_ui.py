@@ -56,15 +56,29 @@ def discover(clients, db, proxy, clock):
         ui.wait("菜品对比",15,True)
         ui.wait(verdict,10)
         ui.shot(screenshot)
+        from compare_exit import check_exit
+        check_exit(ui.nodes(),320)
         tap("结束对比")
         ui.wait("周边商家",15)
 
     launch(ui)
     login(ui)
     open_list()
+    ui.wait("进店",20)
+    assert any(r["path"]=="/v2/directory" and r["status"]==200 for r in requests[start:])
+    ui.shot("discovery-stores")
+    search("一食堂","一食堂")
+    tap("进店")
+    ui.wait("返回发现",15)
+    ui.wait("03 号窗口",15)
+    ui.shot("discovery-inside")
+    ui.back()
+    ui.wait("周边商家",15)
+    assert any(n["editable"]=="true" and n["text"]=="一食堂" for n in ui.nodes())
     search("咖喱鸡", "咖喱鸡盖浇饭")
     ui.wait("¥15",exact=True)
     ui.shot("discovery-search")
+    tap("筛选")
     tap("价格")
     tap("10元内")
     ui.wait("没有符合条件的菜品")
@@ -90,12 +104,17 @@ def discover(clients, db, proxy, clock):
     compare("番茄鸡蛋粿","番茄鸡蛋粿条","价格待核实","compare-unknown")
 
     search("麻婆豆","麻婆豆腐")
+    ui.wait(picture["author"],15)
+    tap("筛选")
+    tap("列表")
     tap("图文")
+    tap("收起筛选")
     ui.wait(picture["author"],15)
     assert any(r["path"]==picture["url"] and r["status"]==200 for r in requests[start:])
     ui.wait("肉沫麻婆豆腐",10,True)
     def missing_labels():
-        return sum("暂无可用图片" in n["text"] for n in ui.nodes())
+        # Keep the old 1 -> 2 missing count, with an accessible icon instead of a repeated sentence.
+        return sum("暂无可用图片" in n["content-desc"] for n in ui.nodes())
     assert missing_labels()==1
     ui.shot("discovery-licensed")
     with closing(server.connect(db)) as c,c:

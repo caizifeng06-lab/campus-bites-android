@@ -1,5 +1,7 @@
 # 食间 0.5.0 开发与复核
 
+> 主线已合入 2f1d1da，合入点 3c6778b。此目录保留 0.5.0 的原六阶段与 25 项工程检查。当前使用[独立复核](../next/05-原25项逐项复核.md)和[下一版分级验收](../next/执行规程.md)。
+
 [项目首页](../../README.md) · [总单 #46](https://github.com/caizifeng06-lab/campus-bites-android/issues/46) · [版本交接与课程证据](handoff.md) · [独立复验](review.md) · [后端联调](../../server/README.md)
 
 开发分支 `codex/campus-050` 从 [0.4.0](../第三轮迭代.md) 的 `1beef199e448b22560f57f55f451a0be9cc72ec7` 建立。本轮开发范围为联网 Android 客户端、云端服务、迁移及自动验收。原有本机副本、整包备份、离线回退和教学菜单只用于旧版对照。正式部署与真人试点单列。

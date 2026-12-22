@@ -49,6 +49,21 @@ def detail(conn, campus, day, period, uid):
     return row
 
 
+def rated_offers(conn, rows, places=None):
+    """Copy public response rows. Never add mutable scores to the source or to audit records."""
+    if __package__:
+        from . import reviews
+    else:
+        import reviews
+    rows = list(rows)
+    if not rows:
+        return []
+    scores = reviews.summaries(conn,"offer",[r["id"] for r in rows])
+    if places is None:
+        places = reviews.summaries(conn,"place",[r["placeId"] for r in rows])
+    return [dict(r,ratingSummary=scores[r["id"]],placeRatingSummary=places[r["placeId"]]) for r in rows]
+
+
 def compare(items):
     first,second=items
     valid = (first['spec'].strip() and first['spec']==second['spec']
@@ -57,6 +72,10 @@ def compare(items):
 
 
 def read(conn, path, query):
+    if __package__:
+        from . import reviews
+    else:
+        import reviews
     p=params(query)
     campus=p.get('campus')
     cfg,meta=context(conn,campus,p)
@@ -65,21 +84,27 @@ def read(conn, path, query):
             raise Problem(400,'bad_query')
         places={site:[] for site in cfg['campuses']}
         delivery=set()
-        rows=conn.execute("""SELECT DISTINCT p.campus,p.name,json_extract(o.seed,'$.kind'),
+        rows=conn.execute("""SELECT DISTINCT p.campus,p.name,p.id,json_extract(o.seed,'$.kind'),
                     json_extract(o.seed,'$.delivery')
                     FROM menu_places p JOIN menu_windows w ON w.place_id=p.id
                     JOIN menu_offers o ON o.window_id=w.id
                     LEFT JOIN menu_retired r ON r.offer_id=o.id
                     WHERE r.offer_id IS NULL ORDER BY p.campus,p.name""")
-        for site,name,kind,hint in rows:
+        ids={site:{} for site in places}
+        for site,name,pid,kind,hint in rows:
+            if kind=='校内' and site in places:
+                values=ids[site].setdefault(name,[])
+                if pid not in values:
+                    values.append(pid)
             if kind=='校内' and site in places and name not in places[site]:
                 places[site].append(name)
             if hint:
                 delivery.add((site,name))
         return {**cfg, **meta,'currentPeriod':policy.current_period(conn,campus),
-                'places':places.get(campus,[]),'placesByCampus':places,'deliveryPlaces':len(delivery)}
+                'rating_version':reviews.version(conn),
+                'places':places.get(campus,[]),'placesByCampus':places,'placeIdsByCampus':ids,'deliveryPlaces':len(delivery)}
 
-    allowed={'campus','day','period',*PINS}
+    allowed={'campus','day','period','rating_version',*PINS}
     if path == '/v1/menus':
         allowed.update(('q','kind','place','offset','limit','version','sort','category','stall'))
     elif path == '/v2/compare':
@@ -96,15 +121,24 @@ def read(conn, path, query):
     if 'period' in p and period not in cfg['periods']:
         raise Problem(400,'bad_query')
     meta.update(day=day,period=period)
+    meta['rating_version']=reviews.version(conn)
+    if 'rating_version' in p:
+        raw=p['rating_version']
+        if not raw.isascii() or not raw.isdecimal() or raw.startswith('0'):
+            raise Problem(400,'bad_query')
+        if raw!=str(meta['rating_version']):
+            raise Problem(409,'changed',**meta)
     if path == '/v1/catalog':
         return dict(meta, version=meta['catalog_version'],
-                    items=list(store.select_items(conn,campus,day,period)))
+                    items=rated_offers(conn,store.select_items(conn,campus,day,period)))
     if path.startswith('/v2/offers/'):
-        return dict(meta, item=detail(conn,campus,day,period,path[len('/v2/offers/'):]))
+        row=detail(conn,campus,day,period,path[len('/v2/offers/'):])
+        return dict(meta, item=rated_offers(conn,[row])[0])
     if path == '/v2/compare':
         if p.get('left')==p.get('right'):
             raise Problem(400,'two_offers_required')
-        return dict(meta,**compare([detail(conn,campus,day,period,p.get(k)) for k in ['left','right']]))
+        pair=[detail(conn,campus,day,period,p.get(k)) for k in ['left','right']]
+        return dict(meta,**compare(rated_offers(conn,pair)))
     if path != '/v1/menus':
         raise Problem(404,'unknown_endpoint')
     if ('kind' in p and p['kind'] not in cfg['placeTypes']) or ('sort' in p and p['sort'] not in cfg['sorts']):
@@ -131,9 +165,12 @@ def read(conn, path, query):
     # Expiry can invalidate a snapshot even if there were no writes.
     import hashlib
     import json
-    signature=[meta[k] for k in (*PINS,'day','period','campus')]
-    signature.append(sorted((k,v) for k,v in p.items() if k not in (*PINS,"offset","limit","version")))
-    signature.extend((r['id'],r['revision'],r['status'],r['verifiedAt']) for r in matches)
+    matches=rated_offers(conn,matches)
+    signature=[meta[k] for k in (*PINS,'rating_version','day','period','campus')]
+    signature.append(sorted((k,v) for k,v in p.items() if k not in (*PINS,"rating_version","offset","limit","version")))
+    signature.extend((r['id'],r['revision'],r['status'],r['verifiedAt'],r['ingredientState'],
+                      (r.get('media') or {}).get('url'),r['ratingSummary']['trend'],
+                      r['placeRatingSummary']['trend']) for r in matches)
     version=hashlib.sha256(json.dumps(signature).encode()).hexdigest()[:24]
     if 'version' in p and p['version']!=version:
         raise Problem(409,'changed',**meta)

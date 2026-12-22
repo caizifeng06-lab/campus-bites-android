@@ -249,7 +249,7 @@ def inspect_manifest(out, aapt, apk, debug):
         return run(out,Path(path).name+'.log',aapt,'dump','xmltree','--file',path,apk)
 
     badge=run(out,'badging.log',aapt,'dump','badging',apk)
-    require(badge.startswith("package: name='cn.campusbites' versionCode='5' versionName='0.5.0' ") and
+    require(badge.startswith("package: name='cn.campusbites' versionCode='6' versionName='0.6.0' ") and
             "minSdkVersion:'26'" in badge and "targetSdkVersion:'35'" in badge and
             "launchable-activity: name='cn.campusbites.MainActivity'" in badge, 'wrong app, version or SDK')
     permissions=set(re.findall(r"uses-permission: name='([^']+)'",badge))
@@ -428,7 +428,7 @@ def main():
     import migrate
     markers={row[field] for row in migrate.rows() for field in ('id','place','name','url') if len(row[field])>=2}
     debug=scan(out/'debug',tools,APK,True,markers)
-    require(debug['certificate']==signer,'0.4.0 and 0.5.0 signing identities differ')
+    require(debug['certificate']==signer,'0.4.0 and 0.6.0 signing identities differ')
     release=scan(out/'release',tools,UNSIGNED,False,markers)
     require(source()==(head,signature),'checkout changed during SUITE')
     audit=dict(commit=head,source=signature,preflight=args.preflight,tests=tests,devices=tested,
@@ -445,7 +445,7 @@ def main():
     os.replace(temp,candidate)
     save(out/'audit.json',audit)
     observed=(f"Android {tests['android']} + 服务端 {tests['backend']} + 统计自测 + 5 项审计反测通过，"
-              f"{tests['lint']} 零问题。0.5.0 (5) 继承 v2 签名，{len(tested)} 个设备用例均为 "
+              f"{tests['lint']} 零问题。0.6.0 (6) 继承 v2 签名，{len(tested)} 个设备用例均为 "
               f"{debug['sha256']}。调试与未签名正式配置、DEX、资源检查通过。")
     save(out/'result.json',dict(id='SUITE',count=sum(n for n in tests.values() if type(n)==int),
                                 skipped=0,observed=observed,apk=debug['sha256']))

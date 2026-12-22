@@ -135,6 +135,73 @@ class PrivateMigration(unittest.TestCase):
         self.assertFalse(any(legacy.migrated(self.c, uid) for uid in users))
         self.assertFalse(any(ledger.revision(self.c, uid) for uid in users))
 
+    def test_torn_restore_equal_revision_delete_wins_in_either_order(self):
+        # Two conflicting v1 receipts after a partial restore. An index scan
+        # or insertion order must not choose which snapshot is published.
+        c = self.c
+        for n in (1, 2):
+            uid = self.add(n, snapshot(meals=[meal()]))
+            raw = c.execute("SELECT snapshot FROM users WHERE uid=?", (uid,)).fetchone()[0]
+            operations = [("PUT", raw), ("DELETE", None)]
+            if n == 2:
+                operations.reverse()
+            for index, (op, value) in enumerate(operations):
+                digest = hashlib.sha256(json.dumps([op, 3, value]).encode()).digest()
+                c.execute("INSERT INTO receipts VALUES(?,?,?,4)", (f"private{n}", str(index), digest))
+        result = legacy.migrate(c)
+        self.assertEqual((result["deleted"], result["imported"]), (2, 0))
+        for n in (1, 2):
+            data = ledger.state(c, f"{n:032x}")
+            self.assertEqual((data["revision"], data["meals"]), (4, []))
+
+    def test_receipt_only_delete_survives_upgrade_and_snapshot_replay(self):
+        c = self.c
+        uid = self.add(1, revision=0)
+        digest = hashlib.sha256(json.dumps(["DELETE", 4, None]).encode()).digest()
+        c.execute("INSERT INTO receipts VALUES('private1','erase',?,5)", (digest,))
+        user = c.execute("SELECT * FROM users WHERE uid=?", (uid,)).fetchone()
+        with self.assertRaises(server.Problem) as err:
+            server.ready(c, user)
+        self.assertEqual(err.exception.status, 503)
+        self.assertEqual(legacy.migrate(c)["deleted"], 1)
+        server.ready(c, user)
+        c.execute("UPDATE users SET revision=4,snapshot=? WHERE uid=?",
+                  (json.dumps(snapshot(meals=[meal()])), uid))
+        self.assertEqual(legacy.migrate(c)["replayed"], 1)
+        data = ledger.state(c, uid)
+        self.assertEqual((data["revision"], data["meals"]), (5, []))
+        with self.assertRaises(server.Problem) as err:
+            ledger.mutate(c, uid, "profile", dict(base=0, requestId="stale_after_erase", data={"budget":15}))
+        self.assertEqual(err.exception.status, 409)
+
+    def test_incomplete_migration_marker_does_not_authorize_a_fresh_ledger(self):
+        uid = self.add(1, revision=5)
+        self.assertEqual(legacy.migrate(self.c)["deleted"], 1)
+        user = self.c.execute("SELECT * FROM users WHERE uid=?", (uid,)).fetchone()
+        server.ready(self.c, user)
+        self.c.execute("DELETE FROM profiles WHERE uid=?", (uid,))
+        self.c.execute("DELETE FROM ledger_heads WHERE uid=?", (uid,))
+        with self.assertRaises(server.Problem) as err:
+            server.ready(self.c, user)
+        self.assertEqual(err.exception.status, 503)
+        with self.assertRaisesRegex(RuntimeError, "Incomplete private ledger"):
+            legacy.migrate(self.c)
+
+    def test_only_a_matching_newer_put_can_supersede_a_delete(self):
+        c = self.c
+        deleted = hashlib.sha256(json.dumps(["DELETE", 2, None]).encode()).digest()
+        for n in (1, 2):
+            uid = self.add(n, snapshot(meals=[meal()]))
+            c.execute("INSERT INTO receipts VALUES(?,?,?,3)", (f"private{n}", "old", deleted))
+            if n == 1:
+                raw = c.execute("SELECT snapshot FROM users WHERE uid=?", (uid,)).fetchone()[0]
+                saved = hashlib.sha256(json.dumps(["PUT", 3, raw]).encode()).digest()
+                c.execute("INSERT INTO receipts VALUES('private1','new',?,4)", (saved,))
+        report = legacy.migrate(c)
+        self.assertEqual((report["imported"], report["quarantined"]), (1, 1))
+        self.assertEqual(len(ledger.state(c, f"{1:032x}")["meals"]), 1)
+        self.assertEqual(ledger.state(c, f"{2:032x}")["meals"], [])
+
     def test_atomic_failure_preview_and_redaction(self):
         c = self.c
         uid = self.add(1, snapshot(meals=[meal()]))

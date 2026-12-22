@@ -51,9 +51,10 @@ class MainActivity : ComponentActivity(){
                         key(state.epoch){
                             when(state.gate){
                                 Gate.Welcome->Welcome({state.auth()},{state.auth(true)},state::guest,state.signout)
-                                Gate.Login,Gate.Register->AuthPage(state.gate==Gate.Register,state.pending?.route?.title.orEmpty(),
+                                Gate.Login,Gate.Register->AuthPage(state.gate==Gate.Register,if(state.spokenReturn!=null)"本餐选餐" else state.pending?.route?.title.orEmpty(),
                                     state.busy,state.error,state::cancel,{state.auth(state.gate!=Gate.Register)},state::submit)
-                                Gate.App->AppRoot(state)
+                                Gate.App->CompositionLocalProvider(LocalServerTime provides state.cfg.optLong("server_time"),
+                                    LocalSnapshotStart provides state.clockStartMillis){AppRoot(state)}
                             }
                         }
                     }
@@ -67,7 +68,13 @@ class MainActivity : ComponentActivity(){
         val parts=uri.pathSegments
         if(parts.size !in 1..2)return
         val r=routeOf(parts.first())?:return
-        val id=parts.getOrNull(1)?.takeIf(::validId).orEmpty()
+        val raw=parts.getOrNull(1).orEmpty()
+        val id=when(r){
+            Route.Lists,Route.Plans -> raw.uppercase().takeIf{it.matches(Regex("[A-F0-9]{16}"))}
+            Route.Room -> raw.uppercase().takeIf{it.matches(Regex("[A-HJ-NP-Z2-9]{8}"))}
+            else -> raw.takeIf(::validId)
+        }.orEmpty()
+        if(raw.isNotEmpty() && id.isEmpty())return
         state.link(Target(r,id=id))
         setIntent(Intent(this,MainActivity::class.java))
     }
@@ -91,7 +98,7 @@ fun AppRoot(b:Bites){
     if(b.failed){
         Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
             Column(Modifier.padding(24.dp).verticalScroll(remember{ScrollState(0)}),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                if(b.busy){CircularProgressIndicator();Text("正在获取云端菜单…")} else{
+                if(b.busy){CircularProgressIndicator();Text("正在获取菜单…")} else{
                     Text(b.error,color=Ink)
                     Primary("重试"){b.refresh()}
                     Secondary("返回入口"){b.logout()}
@@ -100,9 +107,13 @@ fun AppRoot(b:Bites){
         }
         return
     }
+    if(b.onboarding){
+        FirstProfile(b.cfg,b.busy,b.error,b.uncertain?.let{task->{b.write(task)}},b::finishProfile)
+        return
+    }
     LaunchedEffect(b.cfg,b.menu){
         val snapshot=b.cfg
-        val delay=refreshAfter(snapshot,b.rank.rows()+b.menu)
+        val delay=refreshAfter(snapshot,b.rank.rows()+b.menu+b.me.rows("meals")+listOfNotNull(b.target.item,b.chosen))
         kotlinx.coroutines.delay(delay*1000L)
         while(b.busy)kotlinx.coroutines.delay(250)
         if(snapshot===b.cfg && b.gate==Gate.App) b.refresh()
@@ -110,23 +121,29 @@ fun AppRoot(b:Bites){
     Destinations(b.tab,{if(!b.busy)b.go(tabs[it])}){
         Column(Modifier.fillMaxSize()){
             if(b.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-            Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+            if(b.route!=Route.Home && b.route!=Route.Ai)Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
                 if(b.stack.size>1)IconButton(b::back,enabled=!b.busy){
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回",tint=Jade)
                 }else Text(if(b.member)"食间" else "游客",Modifier.padding(start=12.dp),
                     color=Jade,style=MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.weight(1f))
-                if(b.undoId.isNotEmpty())TextButton(b::undo,enabled=!b.busy && b.uncertain==null){Text("撤销修改")}
+                val community=b.route in listOf(Route.Groups,Route.Changes,Route.Correction,Route.Review,Route.Photo,Route.PlaceReviews,Route.WritePlace,Route.OfferReviews,Route.WriteOffer,Route.MyReviews,Route.RatingQueue)
+                if(!community && b.route!=Route.Report && b.undoId.isNotEmpty())TextButton(b::undo,enabled=!b.busy && b.uncertain==null){Text("撤销修改")}
                 if(!b.member)TextButton(b::logout){Text("退出")}
-                IconButton(b::refresh,enabled=!b.busy){Icon(Icons.Outlined.Refresh,"刷新",tint=Jade)}
+                if(b.route !in listOf(Route.Groups,Route.Changes,Route.Review,Route.PlaceReviews,Route.WritePlace,Route.OfferReviews,Route.WriteOffer,Route.MyReviews,Route.RatingQueue))IconButton(b::refresh,enabled=!b.busy){Icon(Icons.Outlined.Refresh,"刷新",tint=Jade)}
             }
             if(b.error.isNotBlank() || b.message.isNotBlank() || b.uncertain!=null){
                 Column(Modifier.fillMaxWidth().background(if(b.error.isBlank())Mint else MaterialTheme.colorScheme.errorContainer)
                     .padding(horizontal=18.dp,vertical=10.dp)){
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         if(b.error.isNotBlank())Icon(Icons.Outlined.WarningAmber,null,tint=MaterialTheme.colorScheme.error)
-                        Text(b.error.ifBlank{b.message},Modifier.semantics{liveRegion=LiveRegionMode.Polite},
+                        Text(b.error.ifBlank{
+                            if(b.uncertain!=null)"未确认保存结果，请核对后再操作" else b.message
+                        },Modifier.semantics{liveRegion=LiveRegionMode.Polite},
                             style=MaterialTheme.typography.bodySmall)
+                    }
+                    if(b.message=="已收藏" && b.error.isBlank())b.savedFavorite?.let{dish->
+                        TextButton({b.message="";b.savedFavorite=null;b.go(Route.Lists,dish)},enabled=!b.busy){Text("加入清单")}
                     }
                     val retry=b.uncertain
                     if(retry!=null)Secondary("核对并重试",enabled=!b.busy){b.write(retry)}

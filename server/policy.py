@@ -31,6 +31,12 @@ CREATE TABLE IF NOT EXISTS config_audit(
 );
 """
 
+# Legacy releases predate public place reviews. Project the defaults without
+# rewriting their immutable payload or changing any existing campus version.
+REVIEW_DEFAULTS = dict(reviewMinCount=5, reviewTrendDays=30, reviewPriorWeight=10,
+                       reviewRateLimit=10, reviewBurstLimit=20, reviewWeightPercent=70)
+
+
 def now():
     return int(time.time())
 
@@ -61,7 +67,9 @@ def get(conn, campus=None):
     _require(sites, "policy_uninitialized")
     campus = sites[0] if campus is None else campus
     version, payload, _ = _release(conn, campus, now())
-    return dict(json.loads(payload), config_version=version, schema_version=2,
+    cfg = REVIEW_DEFAULTS | json.loads(payload)
+    _validate_reviews(cfg)
+    return dict(cfg, config_version=version, schema_version=2,
                 campus=campus, campuses=sites)
 
 
@@ -83,9 +91,11 @@ def current_period(conn, campus=None):
     return _period(get(conn, campus), now())
 
 
-def expires(conn, campus, verified_at):
+def expires(conn, campus, verified_at, *, until_period_end=False, verified_version=0):
     """Earliest applicable expiry. Later edits cannot prolong an existing check."""
     cfg = get(conn, campus)
+    if type(verified_version) is not int or not 0 <= verified_version <= cfg["config_version"]:
+        return verified_at
     check_time = _local(cfg, verified_at)
     day = check_time.date().isoformat()
     period = _period(cfg, verified_at)
@@ -93,26 +103,35 @@ def expires(conn, campus, verified_at):
         return verified_at
     minutes = cfg["slots"][period][1] - check_time.hour * 60 - check_time.minute
     limit = verified_at + minutes * 60 - check_time.second
-    rows = conn.execute("""SELECT starts,payload FROM config_releases WHERE campus=? AND starts<?
-                           AND (ends IS NULL OR (ends>? AND ends>starts)) ORDER BY starts""",
-                        (campus, limit, verified_at))
+    # Releases and checks have second precision. Use the approval version to order
+    # ties, or the earliest possible version for legacy checks. An effective release
+    # replaced within its first second has a direct successor at that instant.
+    # Cancelled future intervals also have ends=starts, but no such successor.
+    rows = conn.execute("""SELECT r.starts,r.payload FROM config_releases r
+                           WHERE r.campus=? AND r.starts<? AND r.version>=?
+                           AND (r.ends IS NULL OR (r.ends>=? AND (r.ends>r.starts OR EXISTS(
+                               SELECT 1 FROM config_releases n WHERE n.campus=r.campus
+                               AND n.previous=r.version AND n.starts=r.ends))))
+                           ORDER BY r.starts,r.version""", (campus, limit, verified_version, verified_at))
     for starts, payload in rows:
         historical = json.loads(payload)
         if day in historical["holidays"] or any(
                 cfg[k] != historical[k] for k in ("slots", "utcOffset", "dayStart")):
             limit = min(limit, max(verified_at, starts))
-        else:
+        elif not until_period_end:
             limit = min(limit, max(starts, verified_at + historical["ttlSeconds"]))
     return limit
 
 
-def active(conn, campus, day, period, verified_at):
+def active(conn, campus, day, period, verified_at, *, until_period_end=False, verified_version=0):
     stamp = now()
     if type(verified_at) is not int or not 0 < verified_at <= stamp:
         return False
     cfg = get(conn, campus)
     return (period in cfg["periods"] and _period(cfg, verified_at) == period and
-            _local(cfg, verified_at).date().isoformat() == day and stamp < expires(conn, campus, verified_at))
+            _local(cfg, verified_at).date().isoformat() == day and
+            stamp < expires(conn, campus, verified_at, until_period_end=until_period_end,
+                            verified_version=verified_version))
 
 
 def _int(value, lo, hi):
@@ -129,7 +148,17 @@ def _keys(d, keys):
     _require(type(d) is dict and set(d) == set(keys), "invalid_object_keys")
 
 
+REVIEW_LIMITS = {"reviewMinCount": (5,2**31-1), "reviewTrendDays": (1,3650),
+                 "reviewWeightPercent": (0,100)}
+
+
+def _validate_reviews(cfg):
+    for key, initial in REVIEW_DEFAULTS.items():
+        _int(cfg.get(key,initial), *REVIEW_LIMITS.get(key,(1,2**31-1)))
+
+
 def _validate(conn, campus, cfg):
+    _validate_reviews(cfg)
     for k, lo, hi in (("minimumClient", 5, 100000), ("utcOffset", -720, 840), ("dayStart", 0, 1439),
                       ("ttlSeconds", 1, 86400), ("recentDays", 1, 90), ("feedbackThreshold", 2, 20), ("topN", 1, 3),
                       ("defaultBudget", 1, 500)):
@@ -214,7 +243,7 @@ def install(conn):
         return
     path = Path(__file__).resolve().parents[1] / "tools/defaults.json"
     data = json.loads(path.read_text(encoding="utf-8-sig"))
-    cfg = data["configuration"]
+    cfg = REVIEW_DEFAULTS | data["configuration"]
     for site in data["campuses"]:
         _text(site)
         _validate(conn, site, cfg)
@@ -242,7 +271,7 @@ def _check(conn, campus, base, patch, starts, ends):
     _int(base, 1, 2**62)
     version, old, _ = _release(conn, campus, stamp)
     _require(version == base, "version_conflict")
-    before = json.loads(old)
+    before = REVIEW_DEFAULTS | json.loads(old)
     _require(type(patch) is dict and patch and patch.keys() <= before.keys(), "unknown_config_keys")
     after = before | patch
     _validate(conn, campus, after)
@@ -355,7 +384,7 @@ def provision(conn, actor, reviewer, campus, base):
                                 AND (ends IS NULL OR ends>starts)""", (stamp,)).fetchone(), "pending_interval")
     version, template, _ = _release(conn, sites[0], stamp)
     _require(version == base, "version_conflict")
-    cfg = dict(json.loads(template), pins=[], announcement="", holidays=[])
+    cfg = dict(REVIEW_DEFAULTS | json.loads(template), pins=[], announcement="", holidays=[])
     _validate(conn, campus, cfg)
     conn.execute("INSERT INTO config_sites VALUES(?)", (campus,))
     conn.execute("INSERT INTO config_releases VALUES(?,1,?,NULL,NULL,?,NULL,?)",

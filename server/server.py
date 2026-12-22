@@ -20,8 +20,10 @@ from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 if __package__:
     from . import catalog_store, import_schema, media, policy, public_api, venue, ledger, legacy, ranking
+    from . import media_changes, directory, maintenance_groups, reviews, collections_api, companions, admin_api, order_import, meal_assistant
 else:
     import catalog_store, import_schema, media, policy, public_api, venue, ledger, legacy, ranking
+    import media_changes, directory, maintenance_groups, reviews, collections_api, companions, admin_api, order_import, meal_assistant
 
 Problem = catalog_store.Problem
 
@@ -38,13 +40,16 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS sessions (
     digest BLOB PRIMARY KEY, owner TEXT NOT NULL REFERENCES users(name), expires INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS admin_access(
+    uid TEXT PRIMARY KEY REFERENCES users(uid), enabled INTEGER NOT NULL, revision INTEGER NOT NULL
+);
 CREATE INDEX IF NOT EXISTS sessions_by_expiry ON sessions(expires);
 CREATE TABLE IF NOT EXISTS receipts (
     owner TEXT NOT NULL REFERENCES users(name), request_id TEXT NOT NULL,
     digest BLOB NOT NULL, revision INTEGER NOT NULL,
     PRIMARY KEY(owner, request_id)
 );
-"""
+""" + legacy.SCHEMA  # Session readiness also checks migration markers.
 
 
 def connect(path):
@@ -61,7 +66,12 @@ def initialize(path):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with closing(connect(path)) as conn, conn:
         conn.executescript("BEGIN IMMEDIATE;\n" + "\n".join((
-            SCHEMA, catalog_store.SCHEMA, import_schema.SCHEMA, media.SCHEMA, policy.SCHEMA, venue.SCHEMA, ledger.SCHEMA, legacy.SCHEMA)))
+            SCHEMA, catalog_store.SCHEMA, import_schema.SCHEMA, media.SCHEMA, policy.SCHEMA, venue.SCHEMA,
+            ledger.SCHEMA, maintenance_groups.SCHEMA, reviews.SCHEMA)))
+        reviews.migrate_targets(conn)
+        collections_api.install(conn)
+        companions.install(conn)
+        admin_api.install(conn)
 
 
 def credentials(name, password):
@@ -99,6 +109,8 @@ def login(conn, name, password):
     actual = derive(password, row["salt"] if row else bytes(16))
     if not row or not secrets.compare_digest(row["password_hash"], actual):
         raise Problem(401, "login_failed")
+    if not admin_api.access(conn,row["uid"])[0]:
+        raise Problem(401,"login_failed")
     ready(conn,row)
     secret = secrets.token_urlsafe(32)
     expires = int(time.time()) + SESSION_SECONDS
@@ -114,8 +126,12 @@ def require_fields(body, *names):
 
 
 def ready(conn,user):
-    if (user["snapshot"] is not None or user["revision"]>0) and not legacy.migrated(conn,user["uid"]):
+    has_legacy = (user["snapshot"] is not None or user["revision"] != 0 or
+                  conn.execute("SELECT 1 FROM receipts WHERE owner=? LIMIT 1", (user["name"],)).fetchone() or
+                  conn.execute("SELECT 1 FROM legacy_imports WHERE uid=?", (user["uid"],)).fetchone())
+    if has_legacy and not legacy.migrated(conn,user["uid"]):
         raise Problem(503,"migration_required")
+    ledger.check_snapshot(conn,user["uid"])
 
 
 def identity(conn,user):
@@ -152,6 +168,18 @@ class LoginLimit:
             self.buckets.pop((address,name),None)
 
 
+def session_user(conn,auth):
+    if not auth.startswith("Bearer "):
+        raise Problem(401, "session_expired")
+    digest = hashlib.sha256(auth[7:].encode()).digest()
+    user = conn.execute("""SELECT users.*,sessions.expires AS session_expiry,sessions.digest AS session_digest FROM sessions JOIN users ON sessions.owner=users.name
+                           WHERE digest=? AND typeof(expires)='integer' AND expires>?""",
+                        (digest, int(time.time()))).fetchone()
+    if user is None or not admin_api.access(conn,user["uid"])[0]:
+        raise Problem(401,"session_expired")
+    return user
+
+
 def route(conn, method, path, auth, body, query=""):
     if method == "POST" and path in ("/v1/register", "/v1/login"):
         require_fields(body, "user", "password")
@@ -162,36 +190,76 @@ def route(conn, method, path, auth, body, query=""):
 
     if not auth and method=="POST" and path=="/v2/selection":
         return ranking.select(conn,None,body)
-    if not auth.startswith("Bearer "):
-        raise Problem(401, "session_expired")
-    digest = hashlib.sha256(auth[7:].encode()).digest()
-    user = conn.execute("""SELECT users.* FROM sessions JOIN users ON sessions.owner=users.name
-                           WHERE digest=? AND expires>?""", (digest, int(time.time()))).fetchone()
-    if user is None:
-        raise Problem(401, "session_expired")
+    if not auth and method=="POST" and path=="/v2/selection/inspect":
+        return ranking.inspect_offers(conn,None,body)
+    if not auth and method=="POST" and path=="/v2/directory":
+        return directory.read(conn,None,body,query)
+    if not auth and method=="GET" and path.startswith("/v2/reviews/"):
+        return reviews.handle(conn,None,method,path,body,query)
+    user=session_user(conn,auth)
     if method == "POST" and path == "/v1/logout":
         require_fields(body)
-        conn.execute("DELETE FROM sessions WHERE digest=?", (digest,))
+        conn.execute("DELETE FROM sessions WHERE digest=?", (user["session_digest"],))
         return {"ok": True}
     if path.startswith("/v1/data/"):
         if path.removeprefix("/v1/data/")!=user["name"]:
             raise Problem(403,"forbidden")
         raise Problem(410,"upgrade_required")
     ready(conn,user)
+    if path.startswith("/v2/admin/"):
+        return admin_api.route(conn,user,method,path,body,query,user["session_expiry"])
+    area=path.split("/")[:3]
+    if area[:2]==["","v2"] and len(area)==3:
+        if area[2] in ("lists","plans"):
+            return collections_api.route(conn,user,method,path,body,query)
+        if area[2] in ("rooms","heat"):
+            return companions.route(conn,user,method,path,body,query)
+    if path.startswith("/v2/reviews/"):
+        return reviews.handle(conn,user,method,path,body,query)
+    if method=="POST" and path=="/v2/directory":
+        return directory.read(conn,user,body,query)
+    if path in ("/v2/media-missing","/v2/media-changes") or path.startswith("/v2/media-changes/"):
+        return media_changes.handle(conn,user,method,path,body,query)
+    if path=="/v2/groups" or path.startswith("/v2/groups/"):
+        return maintenance_groups.handle(conn,user,method,path,body,query)
     if path == "/v1/changes" or path.startswith("/v1/changes/"):
+        if query and (path.endswith(("/withdraw","/read")) or "groupId" in body):
+            raise Problem(400,"bad_query")
         return catalog_store.changes(conn, method, path, user, body)
+    if path=="/v2/ai/meal":
+        return meal_assistant.route(user,method,body,query)
+    if path=="/v2/ai/tools":
+        if __package__:
+            from . import ai_dispatch
+        else:
+            import ai_dispatch
+        return ai_dispatch.run(conn,user,method,body,query,lambda:session_user(conn,auth))
+    if path=="/v2/order-import":
+        return order_import.route(conn,user,method,body,query)
     if path == "/v2/me" or path.startswith("/v2/me/"):
         if public_api.params(query).keys() & {"user","uid","owner"} or body.keys() & {"uid","user","owner"}:
             raise Problem(403,"forbidden")
         data = ledger.handle(conn,user,method,path,body,query)
+        if method=="POST" and path=="/v2/me/meals" and not data.get("replay"):
+            companions.on_meal(conn,user,body,data)
         if path=="/v2/me":
             data.update(identity(conn,user))
-        _,meta=public_api.context(conn,data.get("profile",{}).get("campus") or None)
+        # Subresources and receipts do not carry a profile, and a replay
+        # may predate a campus switch. Read the current owner in this transaction.
+        _,meta=public_api.context(conn,ledger.profile_campus(conn,user["uid"]))
+        if method == "GET" and path in ("/v2/me", "/v2/me/meals"):
+            media.project_meals(conn, data["meals"], meta["media_version"])
+            ledger.project_places(conn,user["uid"],data["meals"])
         return {**meta,**data}
+    if path=="/v2/selection/inspect" and method=="POST":
+        return ranking.inspect_offers(conn,ledger.state(conn,user["uid"]),body)
     if path in ("/v2/selection","/v2/preview") and method=="POST":
         if body.keys() & {"uid","user","owner"}:
             raise Problem(403,"forbidden")
         state=ledger.state(conn,user["uid"])
+        state["profileRevision"]=conn.execute(
+            "SELECT coalesce(max(revision),0) FROM ledger_changes WHERE uid=? AND area='profile'",
+            (user["uid"],)).fetchone()[0]
         fn=ranking.select if path=="/v2/selection" else ranking.preview
         return fn(conn,state,body)
     raise Problem(404, "unknown_endpoint")
@@ -233,17 +301,22 @@ def application(db):
                 address=env.get("REMOTE_ADDR","")
                 limits.check(address,body["user"])
             with closing(connect(db)) as conn, conn:
-                conn.execute("BEGIN" if method=="GET" or path in ("/v2/selection","/v2/preview") else "BEGIN IMMEDIATE")
+                # Tool rounds own short reads and recheck the session after network I/O.
+                if path!="/v2/ai/tools":
+                    conn.execute("BEGIN" if method=="GET" or path in ("/v2/selection","/v2/preview","/v2/directory","/v2/selection/inspect","/v2/order-import","/v2/ai/meal") else "BEGIN IMMEDIATE")
                 if method == "GET" and path == "/health":
                     result = {"status": "ok", "initialized": bool(catalog_store.current(conn))}
                 elif method == "GET" and path.startswith("/v2/media/"):
-                    mime, data = media.fetch(conn,path)
+                    mime, data = media.fetch(conn,path,public=True)
                     start_response("200 OK", [("Content-Type",mime), ("Content-Length",str(len(data))),
                                              ("Cache-Control","no-store"),("X-Content-Type-Options","nosniff")])
                     return [data]
                 elif method == "GET" and (path in ("/v1/menus","/v1/catalog","/v2/bootstrap",
                                                     "/v2/compare") or path.startswith("/v2/offers/")):
                     result = public_api.read(conn,path,env.get("QUERY_STRING",""))
+                    if path=="/v2/bootstrap" and meal_assistant.engine.key:
+                        result["mealAssistant"]=dict(version=1,provider="DeepSeek",text=True,images=False,
+                                                     toolsVersion=1,conversationVersion=1)
                 else:
                     result = route(conn, method, path, env.get("HTTP_AUTHORIZATION",""), body,
                                    env.get("QUERY_STRING",""))

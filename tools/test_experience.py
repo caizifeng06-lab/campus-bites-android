@@ -31,7 +31,7 @@ class ExperienceTest(unittest.TestCase):
         self.assertIn(e.RANK,e.required(["server/ranking.py"]))
         self.assertIn(e.MEDIA,e.required(["server/media.py"]))
         self.assertIn(e.VISUAL,e.required(["app/src/main/res/values/styles.xml"]))
-        for path in [HOME, "tools/review.py", "server/test_ranking.py"]:
+        for path in [HOME, "tools/review.py", "tools/demo_catalog.py", "server/test_ranking.py"]:
             self.assertTrue({e.VISUAL,e.RANK,e.MEDIA} <= e.required([path]))
 
     def test_complete(self):

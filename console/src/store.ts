@@ -1,6 +1,6 @@
 import { computed, ref, reactive, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { HttpError, LabApi } from './api'
+import { HttpError, ServiceApi } from './api'
 import {
   allowed,
   decision,
@@ -12,18 +12,26 @@ import {
   type Change,
   type Offer,
 } from './domain'
-import { createDemo, demoNow, initial, makeUsers, simulateReview, type Entry, type Scenario } from './demo'
+import type { Entry, Scenario } from './demo'
 
-export const lab = __LAB__
-const api = __LAB__ ? new LabApi() : undefined
-function service() {
+export const usesService = __SERVICE__
+// Rollup removes this module (including all people, seed records and credits)
+// from a connected build; an unavailable API cannot switch data sources.
+const fixtures = __SERVICE__ ? undefined : await import('./demo')
+export const photos = fixtures?.photos ?? []
+function fixture() {
+  if (!fixtures) throw Error('当前环境不可用')
+  return fixtures
+}
+const api = __SERVICE__ ? new ServiceApi() : undefined
+export function service() {
   if (!api) throw Error('演示环境禁止调用服务')
   return api
 }
-export const users = ref<Account[]>(lab ? [] : makeUsers())
-export const actor = ref<Account | null>(lab ? null : users.value[0])
+export const users = ref<Account[]>(usesService ? [] : fixture().makeUsers())
+export const actor = ref<Account | null>(usesService ? null : users.value[0])
 export const site = ref('粤海'),
-  meal = ref(lab ? '' : '午餐'),
+  meal = ref(usesService ? '' : '午餐'),
   page = ref('工作台'),
   drawer = ref(''),
   busy = ref(false),
@@ -39,13 +47,18 @@ export const configDrafts = reactive<
   Record<string, { by: string; base: number; settings: Boot; reason: string }>
 >({})
 const demos = reactive(new Map<string, Scenario>())
-const live = ref<{ boot: Boot; changes: Change[]; offers: Offer[] }>()
+const live = ref<Awaited<ReturnType<ServiceApi['load']>>>()
+export const summary = computed(() => live.value?.summary)
+export const pendingPhotos = computed(() =>
+  usesService ? live.value?.pendingPhotos : photosWaiting.value.length,
+)
+export const managesUsers = computed(() => isAdmin.value || !!actor.value?.permissions?.includes('users'))
 let generation = 0
 const key = computed(() => site.value + '-' + meal.value)
 export const scene = computed(() => {
-  if (lab) throw Error('隔离联调禁用演示数据')
+  if (usesService) throw Error('当前环境不可用')
   if (!demos.has(key.value)) {
-    const s = createDemo(site.value, meal.value)
+    const s = fixture().createDemo(site.value, meal.value)
     const other = [...demos].find(([k]) => k.startsWith(site.value + '-'))?.[1]
     if (other) {
       s.boot = other.boot
@@ -55,11 +68,11 @@ export const scene = computed(() => {
   }
   return demos.get(key.value)!
 })
-export const boot = computed(() => (lab ? live.value?.boot : scene.value.boot))
-export const offers = computed(() => (lab ? live.value?.offers || [] : scene.value.offers))
+export const boot = computed(() => (usesService ? live.value?.boot : scene.value.boot))
+export const offers = computed(() => (usesService ? live.value?.offers || [] : scene.value.offers))
 export const changes = computed(() => {
   if (!canEdit.value) return []
-  if (lab) return (live.value?.changes || []).filter((x) => x.item.period === meal.value)
+  if (usesService) return (live.value?.changes || []).filter((x) => x.item.period === meal.value)
   return scene.value.changes.map((x) => ({
     ...x,
     mine: x.author === actor.value?.user,
@@ -100,7 +113,7 @@ export function eventsFor(x: Change): Entry[] {
 export const entries = computed(() =>
   isAdmin.value
     ? adminLogs.value
-    : lab
+    : usesService
       ? changes.value.flatMap(eventsFor).sort((a, b) => b.at - a.at)
       : [...demos]
           .filter(([k]) => k.startsWith(site.value + '-'))
@@ -115,7 +128,7 @@ export function record(
   reason: string,
   extra: Partial<Entry> = {},
 ) {
-  if (lab || !actor.value) return
+  if (usesService || !actor.value) return
   const logs = isAdmin.value ? adminLogs.value : scene.value.records
   logs.unshift({
     label,
@@ -124,7 +137,7 @@ export function record(
     after,
     reason,
     actor: actor.value.user,
-    at: demoNow(),
+    at: fixture().demoNow(),
     trace: crypto.randomUUID().slice(0, 8),
     version: scene.value.boot.catalog_version,
     ...extra,
@@ -136,7 +149,7 @@ export function show(id: string) {
 }
 export function go(name: string) {
   if (isAdmin.value && !['用户权限', '操作日志'].includes(name)) return
-  if (!isAdmin.value && name === '用户权限') return
+  if (!managesUsers.value && name === '用户权限') return
   page.value = name
   filter.value = '全部'
   query.value = ''
@@ -157,7 +170,7 @@ function clear() {
 }
 export async function signOut() {
   clear()
-  if (lab)
+  if (usesService)
     try {
       await service().logout()
     } catch {
@@ -165,21 +178,21 @@ export async function signOut() {
     }
 }
 export async function login(name: string, password = '') {
-  const a = lab
+  const a = usesService
     ? await service().login(name, password)
     : users.value.find((u) => u.user === name && u.enabled)
   if (!a || a.role === 'student') throw Error('未获得控制台权限')
   actor.value = a
   site.value = a.scopes[0] || '粤海'
-  meal.value = lab ? '' : '午餐'
+  meal.value = usesService ? '' : '午餐'
   go(a.role === 'admin' ? '用户权限' : '工作台')
-  if (lab) await refresh()
+  if (usesService) await refresh()
 }
 export async function refresh(notify = false) {
   show('')
   error.value = ''
   index.value = 1
-  if (!lab) {
+  if (!usesService) {
     if (notify) ElMessage.success('已刷新模拟视图')
     return
   }
@@ -187,24 +200,34 @@ export async function refresh(notify = false) {
   live.value = undefined
   busy.value = true
   try {
+    const session = await service().session()
+    if (nonce !== generation) return
+    if (
+      session.uid !== actor.value?.uid ||
+      session.authRevision !== actor.value.authRevision ||
+      !session.scopes.includes(site.value)
+    )
+      throw new HttpError(403, 'changed')
+    actor.value = { ...actor.value, permissions: session.permissions }
+    if (page.value === '用户权限' && !managesUsers.value) go('工作台')
     const snapshot = await service().load(site.value, meal.value)
     if (nonce !== generation) return
     live.value = snapshot
     meal.value = snapshot.period
-    if (notify) ElMessage.success('已重新读取隔离服务')
+    if (notify) ElMessage.success('数据已刷新')
   } catch (e) {
     if (nonce !== generation) return
-    if (e instanceof HttpError && e.status === 401) await signOut()
+    if (e instanceof HttpError && [401, 403].includes(e.status)) await signOut()
     error.value = (e as Error).message
   } finally {
     if (nonce === generation) busy.value = false
   }
 }
 export function demoReset() {
-  if (lab) return
+  if (usesService) return
   demos.clear()
   adminLogs.value = []
-  users.value = makeUsers()
+  users.value = fixture().makeUsers()
   Object.keys(configDrafts).forEach((k) => delete configDrafts[k])
   login('林晓')
   location.reload()
@@ -242,18 +265,18 @@ export async function confirmAction(title: string, summary: string, action: () =
   }
 }
 export function report(text: string) {
-  ElMessage.success((lab ? '隔离服务 · ' : '模拟 · ') + text)
+  ElMessage.success((usesService ? '' : '模拟 · ') + text)
 }
 export async function review(x: Change, ok: boolean, reason: string) {
   if (!actor.value || !reviewable(actor.value, x)) throw Error('无审核权限或不能审核本人申请')
-  if (lab && /[\r\n\t]/.test(reason)) throw Error('请使用单行审核依据')
-  if (!lab && x.old) phone(x.old)
+  if (usesService && /[\r\n\t]/.test(reason)) throw Error('请使用单行审核依据')
+  if (!usesService && x.old) phone(x.old)
   const session = generation
-  const result = lab
+  const result = usesService
     ? await service().review(x.id, ok, reason)
-    : simulateReview(scene.value, actor.value, x.id, ok, reason)
+    : fixture().simulateReview(scene.value, actor.value, x.id, ok, reason)
   if (session !== generation) return
-  if (!lab) {
+  if (!usesService) {
     const accepted = result.result === '已采纳'
     record(result.result + ' · ' + x.operation, x.item.name, describe(x), result.result, reason, {
       trace: x.id,
@@ -267,9 +290,9 @@ export async function review(x: Change, ok: boolean, reason: string) {
 }
 export async function requestChange(op: string, row: Offer, proof: string, asStudent = false) {
   if (!canEdit.value || !actor.value || !boot.value) throw Error('权限不足')
-  if (lab) {
+  if (usesService) {
     if (meal.value !== boot.value.currentPeriod) throw Error('请切换到当前餐次')
-    if (asStudent || op === photoOp) throw Error('此功能仅用于原型')
+    if (asStudent || op === photoOp) throw Error('请使用相应的申请入口')
     const id = crypto.randomUUID(),
       session = generation
     try {
@@ -289,7 +312,7 @@ export async function requestChange(op: string, row: Offer, proof: string, asStu
   } else {
     const old = offers.value.find((o) => o.id === row.id) || null
     if (old) phone(old)
-    scene.value.propose(op, row, old, proof, asStudent ? '学生' : actor.value.user, demoNow())
+    scene.value.propose(op, row, old, proof, asStudent ? '学生' : actor.value.user, fixture().demoNow())
     if (op === photoOp && !row.media) scene.value.records[0].label = '举报错图'
     show('')
   }
@@ -302,4 +325,4 @@ export function phone(o: Offer) {
   demoPhone[o.id] ??= { shown: o.price, history: o.price, version: o.revision }
   return demoPhone[o.id]
 }
-export const periods = computed(() => boot.value?.periods ?? (lab ? [] : initial.periods))
+export const periods = computed(() => boot.value?.periods ?? (usesService ? [] : fixture().initial.periods))

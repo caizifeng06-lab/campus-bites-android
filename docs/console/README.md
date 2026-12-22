@@ -1,5 +1,9 @@
 # 食间 · Web 管理控制台
 
+**联网版交接**　[13 项导航、真实构建与公网检查](../reviews/Console-connected.md) · [服务与站点配置](../../console/deploy/README.md)。联网候选使用同域 /console-api，静态原型不能调用接口。以下为原版交接和历史演示边界。
+
+> 分级交付沿用[双机协作记录](coordination.md)。Android 和共享 Python 服务含管理 API 由移动端工作树承接，Web 页面、交互和站点由控制台负责人独立维护。P0 先验证供给和媒体。P1 US31 需要真实 APK 与隔离浏览器共用临时库验证 10 元记餐和 11 元纠错。下列原型演示与隔离服务测试分别保留，不能替代跨端验收。
+
 [打开 HTTPS 原型](https://campus-admin.qianban.cloud/) · [管理接口与缺口](contracts.md) · [复测步骤](testing.md) · [前端源码](../../console/) · [本轮复核](../reviews/admin-console.md)
 
 当前目标是让维护者在午餐时段快速看清学生报告的价格差异，并在不改写旧消费的前提下纠正目录。公网只提供合成演示，任何人均可体验。无需输入账号，请勿填写真实信息。刷新浏览器重置本次演示。

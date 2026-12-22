@@ -1,6 +1,7 @@
 """Independent, ephemeral API 35 UiAutomation helper for CampusBites acceptance AVDs."""
 import atexit
 import base64
+from contextlib import contextmanager
 import functools
 import json
 import os
@@ -12,6 +13,7 @@ import subprocess as sp
 import tempfile
 import time
 import zipfile
+import zlib
 
 from lab import adb, avd_name
 
@@ -57,6 +59,7 @@ class UI:
     """Use as a context manager. Only reads cn.campusbites, no field payloads on the command line."""
     def __init__(self,serial,out):
         self.serial = serial
+        self.actions = {}
         self.out = Path(out)
         self.out.mkdir(exist_ok=True,parents=True)
         self.proc = self.port = self.sock = self.stream = None
@@ -133,17 +136,65 @@ class UI:
             self.installed = False
 
     def _rpc(self,op,**args):
-        self.sock.sendall((json.dumps(dict(args,op=op))+'\n').encode())
-        raw = self.stream.readline()
-        if not raw:
-            raise RuntimeError('UI probe disconnected')
-        result = json.loads(raw)
+        try:
+            self.sock.sendall((json.dumps(dict(args,op=op))+'\n').encode())
+            result=self._reply(op)
+        except (OSError,RuntimeError):
+            # An incomplete frame cannot delimit the next command. No replay.
+            self.stream.close()
+            self.sock.close()
+            raise
         if 'error' in result:
             raise RuntimeError('UI '+op+' failed: '+result['error'])
         return result['data']
 
+    def _reply(self,op):
+        raw = self.stream.readline()
+        if not raw.endswith(b'\n'):
+            raise RuntimeError('UI probe incomplete reply')
+        try:
+            result = json.loads(raw)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise RuntimeError('UI probe malformed reply') from None
+        if not isinstance(result,dict):
+            raise RuntimeError('UI probe unexpected reply')
+        if 'error' in result:
+            return result
+        if op=='shot':
+            size,crc=result.get('pngBytes'),result.get('crc32')
+            if (type(size) is not int or not 20<=size<=32*1024*1024 or
+                    type(crc) is not int or not 0<=crc<=0xffffffff):
+                raise RuntimeError('UI probe invalid frame header')
+            png=self.stream.read(size)
+            if (len(png)!=size or zlib.crc32(png)!=crc or
+                    not png.startswith(b'\x89PNG\r\n\x1a\n') or
+                    not png.endswith(b'\0\0\0\0IEND\xaeB\x60\x82')):
+                raise RuntimeError('UI probe incomplete or damaged frame')
+            # Maintain the existing host-side screenshot API.
+            return {'data':base64.b64encode(png).decode('ascii')}
+        if 'data' not in result:
+            raise RuntimeError('UI probe missing result')
+        return result
+
     def focus(self,label):
         return self._rpc("focus",label=label)
+
+    @contextmanager
+    def reading(self):
+        """Keep touch exploration on this probe connection until inspection ends."""
+        if not self._rpc('reading',enabled=True):
+            raise AssertionError('accessibility session already active')
+        try:
+            yield
+        finally:
+            if not self._rpc('reading',enabled=False):
+                raise AssertionError('accessibility session did not close')
+
+    def read_focus(self,label,*,button=False):
+        return self._rpc('readFocus',label=label,button=button)
+
+    def read_click(self,label):
+        return self._rpc('readClick',label=label)
 
     def nodes(self):
         return self._rpc('nodes')
@@ -166,6 +217,7 @@ class UI:
 
     def tap_xy(self,x,y):
         self._rpc('gesture',x=int(x),y=int(y),endX=int(x),endY=int(y),steps=0)
+        self.actions['tap'] = self.actions.get('tap',0)+1
         time.sleep(.15)
 
     def field(self,index,text):
@@ -191,10 +243,12 @@ class UI:
     def back(self):
         if not self._rpc('back'):
             raise RuntimeError('back action rejected')
+        self.actions['back'] = self.actions.get('back',0)+1
         time.sleep(.2)
 
     def swipe(self,x,y,end_x,end_y):
         self._rpc('gesture',x=int(x),y=int(y),endX=int(end_x),endY=int(end_y),steps=14)
+        self.actions['swipe'] = self.actions.get('swipe',0)+1
         time.sleep(.3)
 
     def scroll(self,reverse=False):

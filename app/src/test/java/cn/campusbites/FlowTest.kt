@@ -11,11 +11,12 @@ import org.robolectric.annotation.Config
 class FlowTest {
     @Test fun everyPrivateTargetIsGuarded() {
         for (r in Route.entries) {
-            if(r in listOf(Route.Home,Route.Discover,Route.Detail,Route.Compare)) assertFalse(r.locked)
+            if(r in listOf(Route.Home,Route.Discover,Route.Ai,Route.Detail,Route.Compare,Route.PlaceReviews,Route.OfferReviews)) assertFalse(r.locked)
             else assertTrue(r.name,r.locked)
             assertEquals(r,routeOf(r.link))
         }
         assertNull(routeOf("arbitrary"))
+        assertEquals(listOf(Route.Home,Route.Discover,Route.Ai,Route.Records,Route.Mine),tabs)
     }
     @Test fun explicitOverrideSurvivesProfileAndUndo() {
         val f=MealScope(campus="A",day="2026-12-21",period="p",budget=12,light=true,

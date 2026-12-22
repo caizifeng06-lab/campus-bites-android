@@ -7,8 +7,9 @@
     "dev": "vite --host 127.0.0.1",
     "lab": "vite --host 127.0.0.1 --mode lab",
     "build": "vue-tsc --noEmit && vite build",
+    "build:connected": "vue-tsc --noEmit && vite build --mode connected",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "vitest run tests/domain.test.ts",
+    "test": "vitest run tests/domain.test.ts src/routes.test.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {

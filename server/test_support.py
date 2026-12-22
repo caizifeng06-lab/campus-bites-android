@@ -31,3 +31,12 @@ def maintainers(conn):
         conn.execute("INSERT INTO users(name,uid,salt,password_hash,role) VALUES(?,?,X'00',X'00','maintainer')",
                      (actor,actor))
         conn.execute("INSERT INTO menu_scopes VALUES(?,?)",(actor,'粤海'))
+
+
+def assert_unrated_view(test, visible, frozen):
+    """Require both public projections without leaking either into immutable review snapshots."""
+    empty = dict(count=0,average=None,distribution=[],sample="暂无评分",tags=[],trend=None)
+    for name in ("ratingSummary","placeRatingSummary"):
+        test.assertNotIn(name,frozen)
+        test.assertEqual(visible[name],empty)
+    test.assertEqual(visible,dict(frozen,ratingSummary=empty,placeRatingSummary=empty))
