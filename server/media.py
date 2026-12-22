@@ -83,6 +83,13 @@ def inventory(conn, offer_id):
                 revision=row["revision"] if row else 0)
 
 
+def valid_grant_time(captured, submitted, expires):
+    # Restored SQLite INTEGER columns can also hold text or fractional seconds.
+    # Compare only integer timestamps. The lifetime starts at submission, not at review.
+    return (all(type(t) is int for t in (captured, submitted, expires)) and
+            0 < captured <= submitted < expires <= submitted + 366 * 86400)
+
+
 def _permitted(conn, offer_id, row):
     if row["status"] != "approved":
         return None
@@ -96,10 +103,15 @@ def _permitted(conn, offer_id, row):
     if (row["kind"],row["source"],row["terms"],row["license"]) != (
             "本店实拍","用户自摄","仅授权食间展示","作者授权") or not row["author"].strip():
         return None
-    grant = conn.execute("""SELECT captured,expires FROM media_changes
+    grant = conn.execute("""SELECT captured,at,expires,reviewed FROM media_changes
         WHERE offer=? AND asset=? AND operation='submit' AND state='approved'
-        AND owner<>reviewer AND expires>?""", (offer_id,row["asset"],policy.now())).fetchone()
-    return dict(validUntil=grant[1], capturedAt=grant[0]) if grant else None
+        AND owner<>reviewer""", (offer_id,row["asset"])).fetchone()
+    if grant:
+        captured, submitted, expires, reviewed = grant
+        if (valid_grant_time(captured, submitted, expires) and type(reviewed) is int and
+                submitted <= reviewed <= policy.now() < expires):
+            return dict(validUntil=expires, capturedAt=captured)
+    return None
 
 
 def lookup(conn, offer_id):

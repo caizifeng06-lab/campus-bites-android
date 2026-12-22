@@ -84,8 +84,7 @@ def _upload(c, key, photo, now):
     author = store.field(photo["author"], 32)
     require("<" not in author and ">" not in author)
     taken, end = photo["capturedAt"], photo["validUntil"]
-    require(type(taken) is int and type(end) is int and 0 < taken <= now < end <= now+366*86400,
-            "invalid_grant_time")
+    require(media.valid_grant_time(taken, now, end), "invalid_grant_time")
     variants = photo.get("variants", [])
     require(type(variants) is list and len(variants) <= 2)
     images = [jpeg(s) for s in [photo["jpeg"], *variants]]
@@ -162,9 +161,9 @@ def _view(c, user, row, *, detail=False):
     if row["operation"]=="submit":
         asset = c.execute("""SELECT a.author,a.kind,a.license,a.sha256,b.width,b.height
             FROM media_assets a JOIN media_blobs b USING(sha256) WHERE a.asset=?""",(row["asset"],)).fetchone()
-        if asset:
+        if asset and media.valid_grant_time(row["captured"], row["at"], row["expires"]):
             info.update(author=asset["author"], photo=dict(asset, capturedAt=row["captured"], validUntil=row["expires"]))
-            if detail and row["state"]=="pending" and policy.now() < row["expires"]:
+            if detail and row["state"]=="pending" and row["at"] <= policy.now() < row["expires"]:
                 def encoded(sha):
                     data = c.execute("SELECT payload FROM media_blobs WHERE sha256=?", (sha,)).fetchone()[0]
                     return base64.b64encode(data).decode()
@@ -222,8 +221,11 @@ def _review(c,user,row,body):
     now = policy.now()
     if body["ok"]:
         _check(c,target,row["base"],row["revision"])
-        if row["operation"]=="submit" and now >= row["expires"]:
-            raise Problem(409,"license_expired")
+        if row["operation"]=="submit":
+            if not media.valid_grant_time(row["captured"], row["at"], row["expires"]) or now < row["at"]:
+                raise Problem(409,"invalid_grant_time")
+            if now >= row["expires"]:
+                raise Problem(409,"license_expired")
     c.execute("""UPDATE media_changes SET state=?,reviewer=?,reviewed=?,explanation=? WHERE id=?""",
               (result,user["name"],now,reason,row["id"]))
     if not body["ok"]:
