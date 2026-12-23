@@ -27,6 +27,7 @@ android {
         applicationId 'cn.campusbites'
         minSdk 26
         targetSdk 35
+        buildConfigField 'boolean', 'COURSE_MENU', (project.findProperty('courseMenu') == 'true').toString()
         versionCode 6
         versionName '0.6.0'
         buildConfigField 'String', 'API_ROOT', '"https://api.qianban.cloud/campus-bites/"'

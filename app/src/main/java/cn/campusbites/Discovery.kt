@@ -31,7 +31,7 @@ internal fun J.authorizedPhoto(now:Long=0)=optJSONObject("media")?.takeIf {
     it.s("url").startsWith("/v2/media/"+id()+"/") && CloudApi.photoRef(it,now=now)!=null
 }
 
-internal fun J.active(b:Bites)=optString("supplyState","verified")=="verified" && s("status")=="供应" && s("period")==b.f.period &&
+internal fun J.active(b:Bites)=selectableSupply(legacy=true) && s("status")=="供应" && s("period")==b.f.period &&
     s("checked")==b.f.day && optLong("expiresAt")>b.cfg.optLong("server_time") && !isNull("priceCents")
 
 internal fun J.supplyNote()=when(s("supplyState")){
@@ -45,7 +45,16 @@ internal fun stampTime(seconds:Long,cfg:J,days:Boolean=false):String =
     Instant.ofEpochSecond(seconds).atOffset(ZoneOffset.ofTotalSeconds(cfg.i("utcOffset")*60))
         .format(DateTimeFormatter.ofPattern(if(days)"MM-dd HH:mm" else "HH:mm"))
 
-private fun J.sourceStamp(b:Bites):String {
+internal fun compareLocation(a:J,b:J):String = when {
+    a.s("windowId").isNotBlank() && b.s("windowId").isNotBlank() ->
+        if(a.s("windowId")==b.s("windowId")) "同一窗口" else "不同窗口"
+    a.s("placeId").isNotBlank() && b.s("placeId").isNotBlank() ->
+        if(a.s("placeId")==b.s("placeId")) "同一餐厅" else "不同餐厅"
+    else -> ""
+}
+
+internal fun J.sourceStamp(b:Bites):String {
+    if(isCourseQuote())return s("period")+" · "+s("supplySource")
     val verified=if(active(b)) {
         val stamp=Instant.ofEpochSecond(getLong("verifiedAt"))
             .atOffset(ZoneOffset.ofTotalSeconds(b.cfg.i("utcOffset")*60))
@@ -71,7 +80,7 @@ private fun OfferFacts(b:Bites,x:J,compact:Boolean){
     val ctx=LocalContext.current
     if(compact){
         if(picture!=null)CloudPhoto(picture,Modifier.fillMaxWidth().aspectRatio(1.3f))
-        else Text(x.s("category").ifBlank{"菜品"}+" · 暂无可用图片",style=MaterialTheme.typography.bodySmall,color=Muted)
+        else Text(x.s("category").ifBlank{"菜品"},style=MaterialTheme.typography.bodySmall,color=Muted)
         Text(x.s("name"),style=MaterialTheme.typography.titleMedium)
         Text((if(!x.active(b) && !x.isNull("priceCents"))"参考价 " else "")+x.money()+" · "+x.s("spec").ifEmpty{"规格不详"},
             color=Jade,fontWeight=FontWeight.SemiBold)
@@ -79,11 +88,11 @@ private fun OfferFacts(b:Bites,x:J,compact:Boolean){
         RatingEntry(b,x.optJSONObject("ratingSummary"),x.id(),compact=true)
     }
     RatingEntry(b,x.optJSONObject("placeRatingSummary"),x.s("placeId"),place=true,compact=true)
-    Text(x.sourceStamp(b),color=if(x.active(b))Jade else Muted,style=MaterialTheme.typography.bodySmall)
+    if(!compact || !x.isCourseQuote())Text(x.sourceStamp(b),color=if(x.active(b))Jade else Muted,style=MaterialTheme.typography.bodySmall)
     if(!x.active(b))Text("尚未核实为本餐供应",color=Muted,style=MaterialTheme.typography.bodySmall)
     if(!compact){
         val until=x.optLong(if(x.active(b))"expiresAt" else "lastExpiresAt")
-        if(until>0)Text((if(x.active(b))"价格与供应有效至 " else "上次有效期至 ")+stampTime(until,b.cfg,true),
+        if(until>0 && !x.isCourseQuote())Text((if(x.active(b))"价格与供应有效至 " else "上次有效期至 ")+stampTime(until,b.cfg,true),
             color=Muted,style=MaterialTheme.typography.bodySmall)
         if(x.s("status")=="售罄" && x.optLong("expiresAt")>0)
             Text("本餐售罄至 "+stampTime(x.optLong("expiresAt"),b.cfg),color=Muted,style=MaterialTheme.typography.bodySmall)
@@ -97,7 +106,7 @@ private fun OfferFacts(b:Bites,x:J,compact:Boolean){
             }
             Text(note,color=Muted,style=MaterialTheme.typography.bodySmall)
         }
-        if(x.s("supplySource").isNotEmpty())
+        if(x.s("supplySource").isNotEmpty() && !x.isCourseQuote())
             Text("供应依据 · "+x.s("supplySource").originText(),color=Muted,style=MaterialTheme.typography.bodySmall)
         if(!x.isNull("referencePriceCents") && x.active(b) && x.i("referencePriceCents")!=x.i("priceCents"))
             Text("资料参考价 "+obj("priceCents" to x.i("referencePriceCents")).money(),color=Muted,style=MaterialTheme.typography.bodySmall)
@@ -184,7 +193,7 @@ private fun Details(b:Bites,x:J){
                         Text(it.originText(),Modifier.align(Alignment.CenterVertically),color=Muted,
                             style=MaterialTheme.typography.labelSmall)
                     }
-                    if(active)Text("已核实不含 · "+x.strings("knownFree").joinToString("、").ifBlank{"暂无证据"},
+                    if(active && !x.isCourseQuote())Text("已核实不含 · "+x.strings("knownFree").joinToString("、").ifBlank{"暂无证据"},
                         Modifier.align(Alignment.CenterVertically),style=MaterialTheme.typography.bodySmall,color=Muted)
                 }
                 when{
@@ -261,10 +270,9 @@ private fun ComparePage(b:Bites){
             Text("菜品对比",Modifier.semantics{heading()},style=MaterialTheme.typography.headlineMedium)
             Text(explanation,Modifier.fillMaxWidth().background(Mint,RoundedCornerShape(12.dp)).padding(12.dp),color=Jade)
             if(!b.comparison.isNull("differenceCents")){
-                val location=if(pair[0].s("windowId").isNotBlank() && pair[0].s("windowId")==pair[1].s("windowId"))
-                    "同一窗口" else if(pair.any{it.s("windowId").isBlank()})"窗口待核实" else "不同窗口"
+                val location=compareLocation(pair[0],pair[1])
                 val price=if(cents==0L)"价格相同" else pair[if(cents<0)0 else 1].s("name")+" 更便宜"
-                Text("$location · $price",style=MaterialTheme.typography.bodyMedium)
+                Text(listOf(location,price).filter(String::isNotBlank).joinToString(" · "),style=MaterialTheme.typography.bodyMedium)
             }
             BoxWithConstraints(Modifier.fillMaxWidth()){
                 val sideBySide=maxWidth>=340.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale<=1.35f

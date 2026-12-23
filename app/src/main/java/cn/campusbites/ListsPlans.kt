@@ -426,7 +426,8 @@ private fun SlotInfo(slot:J,checked:Boolean){
                 if(slot.s("reason").isNotEmpty())Text(slot.s("reason"),color=MaterialTheme.colorScheme.error)
                 if(detail.id().isNotEmpty()){
                     if(!detail.isNull("priceCents"))Text(detail.money())
-                    Caption(detail.s("supplySource").ifEmpty{detail.s("source")}.originText()+" · "+stamp(detail.optLong("verifiedAt")))
+                    val source=detail.s("supplySource").ifEmpty{detail.s("source")}.originText()
+                    Caption(if(source=="课程参考")source else source+" · "+stamp(detail.optLong("verifiedAt")))
                 }
             }
         }
@@ -560,7 +561,10 @@ private fun PlanEditor(s:Library){
         if(s.dirty)Secondary("保存每日菜单",enabled=s.ready && validPlan(doc) && doc.s("title").isNotBlank()){s.save()}
         TextButton({s.ask="清空各餐"},enabled=s.ready && slots.any{!it.optBoolean("locked")}){Text("清空各餐")}
     }
-    if(checked)Text("已核实 "+doc.i("available")+" 餐 · 合计 "+obj("priceCents" to doc.i("totalCents")).money())
+    if(checked){
+        val label=if(slots.any{it.o("detail").s("supplySource")=="课程参考"})"已安排 " else "已核实 "
+        Text(label+doc.i("available")+" 餐 · 合计 "+obj("priceCents" to doc.i("totalCents")).money())
+    }
     else Caption("有待核实的安排，修改后请重新复核。")
     slots.forEach{slot->PlanSlot(s,slot,checked)}
 }

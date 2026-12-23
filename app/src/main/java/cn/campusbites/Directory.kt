@@ -476,7 +476,8 @@ private fun StoreSummary(b:Bites,place:J,searching:Boolean){
             color=Muted,style=MaterialTheme.typography.bodySmall)
     }
     if(!hasPrice && available>0)FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-        Caption("${scope}本餐已核实 $available 道 · 符合条件 $matched 道")
+        val label=if(place.i("courseAvailable")>0)"本餐可选" else "本餐已核实"
+        Caption("$scope$label $available 道 · 符合条件 $matched 道")
         priceRange(place).takeIf{it.isNotBlank()}?.let{Text(it,color=Ink,style=MaterialTheme.typography.titleSmall)}
     }
     Caption("$campus · $location")

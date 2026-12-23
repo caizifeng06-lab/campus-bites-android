@@ -47,14 +47,24 @@ internal fun validQuote(x:J):Boolean {
     return yuan.toString().toBigDecimalOrNull()?.compareTo(BigDecimal.valueOf(cents.toLong(),2))==0
 }
 
+// The course projection is a priced choice, never evidence of a supply or ingredient check.
+internal fun J.isCourseQuote()=s("supplyState")=="course" && s("supplySource")=="课程参考" &&
+    s("kind")=="校内" && s("status")=="供应" && (opt("verifiedAt")==0 || opt("verifiedAt")==0L) &&
+    s("ingredientState")=="unknown" && optJSONArray("knownFree")?.length()==0 &&
+    !isNull("priceCents") && validQuote(this) && optLong("expiresAt")>0
+
+internal fun J.selectableSupply(legacy:Boolean=false)=isCourseQuote() ||
+    (if(legacy)optString("supplyState","verified") else s("supplyState"))=="verified"
+
 fun checkOffer(x:J,f:MealScope,active:Boolean){
     if(!x.isNull("media") && !x.o("media").s("url").startsWith("/v2/media/"+x.id()+"/")) x.put("media",J.NULL)
     if (!validId(x.id()) || x.s("name").isBlank() || x.s("place").isBlank() ||
         x.s("campus")!=f.campus || x.s("source").isBlank() || x.s("kind").isBlank() ||
         x.s("status").isBlank() || x.opt("revision") !is Int || x.i("revision")<0 ||
         !validQuote(x) ||
-        (active && (x.s("status")!="供应" || x.optString("supplyState","verified")!="verified" || x.s("checked")!=f.day || x.s("period")!=f.period ||
-            x.isNull("priceCents") || x.optLong("verifiedAt")<=0 || x.optLong("expiresAt")<=x.optLong("verifiedAt"))))
+        (x.s("supplyState")=="course" && !x.isCourseQuote()) ||
+        (active && (x.s("status")!="供应" || !x.selectableSupply(legacy=true) || x.s("checked")!=f.day || x.s("period")!=f.period ||
+            x.isNull("priceCents") || (!x.isCourseQuote() && x.optLong("verifiedAt")<=0) || x.optLong("expiresAt")<=x.optLong("verifiedAt"))))
         throw CloudError(0,"invalid_response")
 }
 

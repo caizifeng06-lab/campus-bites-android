@@ -36,7 +36,7 @@ internal class MealDraft(
         val item=if(offer==null)null else data.rank.rows().firstOrNull{it.id()==offer.id()}
             ?: data.checkedChoice ?: return null
         if(!belongs(data.me,data.scope,item,row))return null
-        if(item!=null && (item.s("status")!="供应" || item.s("supplyState")!="verified" ||
+        if(item!=null && (item.s("status")!="供应" || !item.selectableSupply() ||
                 item.optLong("expiresAt")<=data.cfg.optLong("server_time")))return null
         return when{
             row!=null -> Target(Route.Records,id=meal)

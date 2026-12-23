@@ -360,7 +360,8 @@ private fun SelectedMeal(b:Bites,item:J,height:Dp,photo:Boolean,adjust:()->Unit)
     }
     RatingEntry(b,item.optJSONObject("ratingSummary"),item.id(),compact=true)
     RatingEntry(b,item.optJSONObject("placeRatingSummary"),item.s("placeId"),place=true,compact=true)
-    Text(listOf(item.s("period"),stampTime(item.optLong("verifiedAt"),b.cfg)+" 核实").filter{it.isNotBlank()}.joinToString(" · "),
+    Text(if(item.isCourseQuote())(listOf(item.s("period"))+item.strings("tags")).joinToString(" · ") else
+        listOf(item.s("period"),stampTime(item.optLong("verifiedAt"),b.cfg)+" 核实").filter{it.isNotBlank()}.joinToString(" · "),
         color=Muted,style=MaterialTheme.typography.bodySmall)
 }
 
@@ -493,7 +494,7 @@ internal fun ReasonDialog(b:Bites,item:J,close:()->Unit,adjust:()->Unit){
                 Text(source+" "+effective.amountText()+" 元 · "+b.f.period)
                 val avoids=effective.strings("avoids")
                 if(avoids.isNotEmpty())Text("已排除含有 "+avoids.joinToString("、")+" 或配料不明的菜")
-                if(effective.optBoolean("strict"))Text("只看已核实不辣的菜")
+                if(effective.optBoolean("strict"))Text(if(item.isCourseQuote())"只看标注不辣的菜" else "只看已核实不辣的菜")
                 if(effective.optBoolean("light"))Text("只看清淡的菜")
                 if(effective.optBoolean("yesterday"))
                     Text("已按昨天的 "+b.rank.i("yesterdayRecords")+" 条就餐记录排除重复")

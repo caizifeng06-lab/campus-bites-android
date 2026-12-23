@@ -112,7 +112,7 @@ fun readItem(cfg:J,f:MealScope,id:String):J {
 internal fun validDifference(rows:List<J>,amount:Any?,now:Long):Boolean {
     if(rows.size!=2 || rows[0].id()==rows[1].id())return false
     val same=rows.first().s("spec").isNotBlank() && rows.first().s("spec")==rows.last().s("spec")
-    if(!same || rows.any{ it.s("status")!="供应" || it.s("supplyState")!="verified" ||
+    if(!same || rows.any{ it.s("status")!="供应" || !it.selectableSupply() ||
             it.optLong("expiresAt")<=now || it.isNull("priceCents") })return amount===J.NULL
     return amount is Int && amount==rows.first().i("priceCents")-rows.last().i("priceCents")
 }

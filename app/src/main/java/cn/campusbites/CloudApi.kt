@@ -71,6 +71,9 @@ object CloudApi {
         if (start != generation) throw CloudError(0,"superseded")
     }
 
+    internal fun menuPath(path: String, course: Boolean): String =
+        if (!course) path else path + (if ('?' in path) "&" else "?") + "cbMenu=course-v1"
+
     internal fun endpoint(path: String): URL {
         if (!route.matches(path.substringBefore('?')) || path.any { it.code < 33 || it=='#' || it=='\\' })
             throw CloudError(0,"bad_path")
@@ -156,7 +159,7 @@ object CloudApi {
     }
 
     private fun exchange(path: String, body: ByteArray?, token: String?, image: Boolean, method:String="POST"): ByteArray {
-        val c = endpoint(path).openConnection(Proxy.NO_PROXY) as HttpsURLConnection
+        val c = endpoint(menuPath(path, BuildConfig.COURSE_MENU && !image)).openConnection(Proxy.NO_PROXY) as HttpsURLConnection
         try {
             c.useCaches = false
             c.instanceFollowRedirects = false
