@@ -288,6 +288,12 @@ def application(db):
     def handle(env, start_response):
         try:
             method, path = env["REQUEST_METHOD"], env["PATH_INFO"]
+            # The public gateway forwards the query but drops custom headers.
+            parts = env.get("QUERY_STRING", "").split("&")
+            markers = [part for part in parts if part.partition("=")[0] == "cbMenu"]
+            if markers and markers != ["cbMenu=course-v1"]:
+                raise Problem(400, "bad_fields")
+            query = "&".join(part for part in parts if part not in markers)
             length = int(env.get("CONTENT_LENGTH") or 0)
             if not 0 <= length <= MAX_BODY:
                 raise Problem(413, "too_large")
@@ -309,7 +315,7 @@ def application(db):
                 # Only opt-in student menu surfaces. No moderation, catalogue
                 # changes, review decisions or administrative operations.
                 conn.course_menu = (
-                    env.get("HTTP_X_CAMPUSBITES_MENU") == "course-v1" and (
+                    bool(markers) and (
                         path in ("/v1/menus", "/v1/catalog", "/v2/selection", "/v2/selection/inspect",
                                  "/v2/preview", "/v2/directory", "/v2/compare", "/v2/ai/tools") or
                         path.startswith(("/v2/offers/", "/v2/me/", "/v2/plans", "/v2/lists",
@@ -328,13 +334,13 @@ def application(db):
                     return [data]
                 elif method == "GET" and (path in ("/v1/menus","/v1/catalog","/v2/bootstrap",
                                                     "/v2/compare") or path.startswith("/v2/offers/")):
-                    result = public_api.read(conn,path,env.get("QUERY_STRING",""))
+                    result = public_api.read(conn,path,query)
                     if path=="/v2/bootstrap" and meal_assistant.engine.key:
                         result["mealAssistant"]=dict(version=1,provider="DeepSeek",text=True,images=False,
                                                      toolsVersion=1,conversationVersion=1)
                 else:
                     result = route(conn, method, path, env.get("HTTP_AUTHORIZATION",""), body,
-                                   env.get("QUERY_STRING",""))
+                                   query)
             if signing:
                 limits.success(address,body["user"])
             status = 200

@@ -25,7 +25,7 @@ class CourseMenu(TestCase):
         env = dict(REQUEST_METHOD="POST" if raw else "GET", PATH_INFO=path, QUERY_STRING=query,
                    CONTENT_LENGTH=str(len(raw)), CONTENT_TYPE="application/json")
         if course:
-            env["HTTP_X_CAMPUSBITES_MENU"] = "course-v1"
+            env["QUERY_STRING"] += ("&" if query else "") + "cbMenu=course-v1"
         if token:
             env["HTTP_AUTHORIZATION"] = "Bearer "+token
         env["wsgi.input"] = BytesIO(raw)
@@ -50,6 +50,11 @@ class CourseMenu(TestCase):
         self.assertEqual(normal,self.call("/v2/selection", LUNCH, course=False))
         with closing(server.connect(self.db)) as c:
             self.assertEqual(c.execute("SELECT COUNT(*) FROM menu_checks").fetchone()[0],0)
+
+    def test_gateway_rejects_invalid_and_repeated_menu_parameters(self):
+        for query in ("cbMenu=v2","cbMenu=course-v1&cbMenu=course-v1"):
+            self.call("/v2/selection?"+query,LUNCH,course=False,code=400)
+        self.assertEqual(self.call("/v2/selection",LUNCH,course=False)["state"],"pending")
 
     def test_menu_detail_price_boundaries_and_discovery(self):
         for cents in (949,950,951):
