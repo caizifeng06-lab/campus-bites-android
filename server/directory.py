@@ -46,7 +46,7 @@ def _matches_filter(item, body):
             return False
     if body.get("onlyImages") and not item["media"]:
         return False
-    if body.get("onlyActive") and item["supplyState"] != "verified":
+    if body.get("onlyActive") and item["supplyState"] not in ("verified", "course"):
         return False
     if body.get("delivery") and not item.get("delivery"):
         return False
@@ -63,7 +63,7 @@ def _sort_key(item, sort):
         return value is None, (value or 0) * (1 if sort == "价格升序" else -1), item["id"]
     if sort == "核实时间":
         return -item["verifiedAt"], item["id"]
-    return not item["matches"], item["supplyState"] != "verified", item["id"]
+    return not item["matches"], item["supplyState"] not in ("verified", "course"), item["id"]
 
 
 def _window_key(item):
@@ -90,26 +90,27 @@ def _card(items, hits, summary):
     counts = Counter(row["supplyState"] for row in items)
     # A whole-window action can affect several offers. Count offers throughout.
     reasons = Counter((row["supplyState"], row["status"]) for row in items)
-    prices = [row["priceCents"] for row in items if row["supplyState"] == "verified"]
+    prices = [row["priceCents"] for row in items if row["supplyState"] in ("verified", "course")]
     windows = {}
     for row in items:
         key = _window_key(row)
         window = windows.setdefault(key,dict(windowId=row["windowId"], stall=row["stall"], total=0,
                                              available=0, matched=0))
         window["total"] += 1
-        window["available"] += row["supplyState"] == "verified"
+        window["available"] += row["supplyState"] in ("verified", "course")
         window["matched"] += row["matches"]
     # The cover describes this place, never a replacement for a missing dish photograph.
     covers = []
     candidates = sorted((r for r in items if r["media"]), key=lambda r:(
-        r["media"]["kind"] != "本店实拍", r["supplyState"] != "verified", r["id"]))
+        r["media"]["kind"] != "本店实拍", r["supplyState"] not in ("verified", "course"), r["id"]))
     for row in candidates:
         if not any(photo["sha256"]==row["media"]["sha256"] for photo in covers):
             covers.append(row["media"])
         if len(covers) == 2:
             break
     return dict(placeId=first["placeId"], place=first["place"], campus=first["campus"], kind=first["kind"],
-                total=len(items), available=counts["verified"], matched=sum(r["matches"] for r in items),
+                total=len(items), available=counts["verified"] + counts["course"],
+                courseAvailable=counts["course"], matched=sum(r["matches"] for r in items),
                 pending=counts["pending"], expired=counts["expired"], closed=counts["closed"],
                 unavailable=counts["unavailable"], conflict=counts["conflict"],
                 closedOffers=reasons["closed", "窗口关闭"], pausedWindowOffers=reasons["closed", "窗口暂停"],

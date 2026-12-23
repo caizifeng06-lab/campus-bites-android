@@ -52,8 +52,13 @@ CREATE TABLE IF NOT EXISTS receipts (
 """ + legacy.SCHEMA  # Session readiness also checks migration markers.
 
 
+class RequestConnection(sqlite3.Connection):
+    # One connection per request. Never change a global flag on the shared server.
+    course_menu = False
+
+
 def connect(path):
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, factory=RequestConnection)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA secure_delete=ON")
@@ -301,6 +306,16 @@ def application(db):
                 address=env.get("REMOTE_ADDR","")
                 limits.check(address,body["user"])
             with closing(connect(db)) as conn, conn:
+                # Only opt-in student menu surfaces. No moderation, catalogue
+                # changes, review decisions or administrative operations.
+                conn.course_menu = (
+                    env.get("HTTP_X_CAMPUSBITES_MENU") == "course-v1" and (
+                        path in ("/v1/menus", "/v1/catalog", "/v2/selection", "/v2/selection/inspect",
+                                 "/v2/preview", "/v2/directory", "/v2/compare", "/v2/ai/tools") or
+                        path.startswith(("/v2/offers/", "/v2/me/", "/v2/plans", "/v2/lists",
+                                         "/v2/rooms", "/v2/heat"))
+                    )
+                )
                 # Tool rounds own short reads and recheck the session after network I/O.
                 if path!="/v2/ai/tools":
                     conn.execute("BEGIN" if method=="GET" or path in ("/v2/selection","/v2/preview","/v2/directory","/v2/selection/inspect","/v2/order-import","/v2/ai/meal") else "BEGIN IMMEDIATE")
