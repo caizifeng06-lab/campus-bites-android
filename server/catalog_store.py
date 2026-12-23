@@ -68,9 +68,9 @@ class Problem(Exception):
 
 
 if __package__:
-    from . import policy, media, venue, maintenance_groups
+    from . import policy, media, venue, maintenance_groups, course_dishes
 else:
-    import policy, media, venue, maintenance_groups
+    import policy, media, venue, maintenance_groups, course_dishes
 
 
 def migrate_epochs(conn):
@@ -280,6 +280,19 @@ def select_items(conn, campus, day, period, uid=None, include_nearby=False):
         item.update(revision=row["revision"], placeId=row["pid"], windowId=window,
                     epoch=row["epoch"], media=photo)
         _supply(conn, row, item, day, period)
+        # Imported references start at revision zero. Never override a maintainer decision.
+        if getattr(conn, "course_menu", False) and row["revision"] == 0:
+            quote = course_dishes.sample(item, period)
+            if quote:
+                now = policy.now()
+                local = policy._local(cfg, now)
+                if day == local.date().isoformat() and period in cfg["periods"]:
+                    cents, tags = quote
+                    expiry = now + 86400 - (local.hour*3600 + local.minute*60 + local.second)
+                    item.update(status="供应", supplyState="course", supplySource="课程参考",
+                                spec=item["spec"] or "单份",
+                                priceCents=cents, price=cents/100, checked=day, period=period,
+                                expiresAt=expiry, tags=[tag for tag in tags if tag in cfg["tags"]])
         yield item
 
 

@@ -52,8 +52,13 @@ CREATE TABLE IF NOT EXISTS receipts (
 """ + legacy.SCHEMA  # Session readiness also checks migration markers.
 
 
+class RequestConnection(sqlite3.Connection):
+    # One connection per request. Never change a global flag on the shared server.
+    course_menu = False
+
+
 def connect(path):
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, factory=RequestConnection)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA secure_delete=ON")
@@ -283,6 +288,12 @@ def application(db):
     def handle(env, start_response):
         try:
             method, path = env["REQUEST_METHOD"], env["PATH_INFO"]
+            # The public gateway forwards the query but drops custom headers.
+            parts = env.get("QUERY_STRING", "").split("&")
+            markers = [part for part in parts if part.partition("=")[0] == "cbMenu"]
+            if markers and markers != ["cbMenu=course-v1"]:
+                raise Problem(400, "bad_fields")
+            query = "&".join(part for part in parts if part not in markers)
             length = int(env.get("CONTENT_LENGTH") or 0)
             if not 0 <= length <= MAX_BODY:
                 raise Problem(413, "too_large")
@@ -301,6 +312,16 @@ def application(db):
                 address=env.get("REMOTE_ADDR","")
                 limits.check(address,body["user"])
             with closing(connect(db)) as conn, conn:
+                # Only opt-in student menu surfaces. No moderation, catalogue
+                # changes, review decisions or administrative operations.
+                conn.course_menu = (
+                    bool(markers) and (
+                        path in ("/v1/menus", "/v1/catalog", "/v2/selection", "/v2/selection/inspect",
+                                 "/v2/preview", "/v2/directory", "/v2/compare", "/v2/ai/tools") or
+                        path.startswith(("/v2/offers/", "/v2/me/", "/v2/plans", "/v2/lists",
+                                         "/v2/rooms", "/v2/heat"))
+                    )
+                )
                 # Tool rounds own short reads and recheck the session after network I/O.
                 if path!="/v2/ai/tools":
                     conn.execute("BEGIN" if method=="GET" or path in ("/v2/selection","/v2/preview","/v2/directory","/v2/selection/inspect","/v2/order-import","/v2/ai/meal") else "BEGIN IMMEDIATE")
@@ -313,13 +334,13 @@ def application(db):
                     return [data]
                 elif method == "GET" and (path in ("/v1/menus","/v1/catalog","/v2/bootstrap",
                                                     "/v2/compare") or path.startswith("/v2/offers/")):
-                    result = public_api.read(conn,path,env.get("QUERY_STRING",""))
+                    result = public_api.read(conn,path,query)
                     if path=="/v2/bootstrap" and meal_assistant.engine.key:
                         result["mealAssistant"]=dict(version=1,provider="DeepSeek",text=True,images=False,
                                                      toolsVersion=1,conversationVersion=1)
                 else:
                     result = route(conn, method, path, env.get("HTTP_AUTHORIZATION",""), body,
-                                   env.get("QUERY_STRING",""))
+                                   query)
             if signing:
                 limits.success(address,body["user"])
             status = 200
