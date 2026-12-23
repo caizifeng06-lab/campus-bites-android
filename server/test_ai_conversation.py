@@ -29,6 +29,29 @@ class Conversation(unittest.TestCase):
     def first(self):
         return self.chat("推荐两道菜",tool("search_meals",dict(limit=2)),tool("show_results",{}))
 
+    def test_original_prompt_preserves_authenticated_history_even_if_tool_omits_filters(self):
+        import ledger
+        uid=self.conn.execute("SELECT uid FROM users WHERE name=?",("teststudent",)).fetchone()[0]
+        scope=self.scope|dict(budgetCents=2500)
+        prompt="今天想吃清淡一点，预算20元，不要昨天吃过的。"
+        yesterday=fixture.f.FIXTURE[0][0]
+        ledger.mutate(self.conn,uid,"meals",dict(base=0,requestId=str(uuid4()),data=dict(
+            name=yesterday,source="手填",day="2026-12-20",period="午餐",priceCents=1000,category="饭类")))
+        self.conn.commit()
+        before=ledger.state(self.conn,uid)
+        def select(**options):
+            return server.route(self.conn,"POST","/v2/selection",self.token,scope|options)
+        self.assertIn(yesterday,[r["name"] for r in select(light=True)["items"]])
+        home=select(light=True,yesterday=True,budgetCents=2000)
+        self.assertTrue(home["items"])
+        for query in (dict(limit=3),dict(limit=3,budgetCents=2000,light=True,yesterday=True)):
+            result=self.chat(prompt,tool("search_meals",query),tool("show_results",{}),scope=scope)
+            for key in ("budgetCents","light","yesterday"):
+                self.assertEqual(result["scope"][key],home["effective"][key])
+            self.assertEqual([r["id"] for r in result["items"]],[r["id"] for r in home["items"]])
+            self.assertNotIn(yesterday,[r["name"] for r in result["items"]])
+            self.assertEqual(ledger.state(self.conn,uid),before)
+
     def test_double_dislike_with_higher_spoken_budget(self):
         self.conn.execute("UPDATE menu_checks SET tags=? WHERE offer_id=?",
                           (json.dumps(["不辣","家常"]),fixture.f.uid(5)))
