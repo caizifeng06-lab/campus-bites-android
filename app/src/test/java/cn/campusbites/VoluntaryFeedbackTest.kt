@@ -26,6 +26,27 @@ class VoluntaryFeedbackTest{
         return b
     }
     private fun tap(text:String)=ui.onNodeWithText(text).performScrollTo().performClick()
+    @Test fun aFeelingAloneDefaultsToRecordOnly(){
+        start()
+        tap("太油")
+        ui.onNodeWithText("仅记录").assertIsSelected()
+        tap("以后少油")
+        tap("以后少油")
+        ui.onNodeWithText("仅记录").assertIsSelected()
+    }
+    @Test fun rejectOrphanedOrWrongVersionCounterfactual(){
+        val scope=MealScope("甲","2026-12-21","午餐")
+        val row=obj("campus" to scope.campus,"day" to scope.day,"period" to scope.period,
+            "schema_version" to 2,"catalog_version" to 4,"media_version" to 1,"config_version" to 2,
+            "state" to "filtered","items" to emptyList<String>())
+        val payload=J(row.toString()).put("base",2).put("before",row).put("after",row)
+            .put("next",row).put("message","暂无匹配")
+        assertTrue(validEstimate(row,scope,payload,true))
+        payload.put("recordOnly",row)
+        assertFalse(validEstimate(row,scope,payload,true))
+        payload.put("effect",obj("version" to 999))
+        assertFalse(validEstimate(row,scope,payload,true))
+    }
     @Test fun privateFeedbackHasLocalReviewAndOptionalTrial(){
         val b=start()
         tap("太油")

@@ -66,7 +66,7 @@ python server/server.py --db $db grant-campus curator --campus 丽湖
 | GET /v2/media/{id}/{revision}/{sha256} | 公开且有授权的当前图片，撤回或换图后旧 URL 失效 |
 | POST /v1/register、/v1/login、/v1/logout | 注册和登录接收 user、password。退出携带令牌与空对象 |
 | POST /v2/selection | 公开试选。登录后加入档案与历史条件。confirm 再核对供给 |
-| POST /v2/preview | 本人反馈试算，不写就餐记录 |
+| POST /v2/preview | [本人反馈试算与同餐对照](feedback-preview.md)，不写就餐记录 |
 | GET /v2/me | 本人身份、权限、资料及当前版本 |
 | GET 或 POST /v2/me/{resource} | 本人的 profile、marks、meals、feedback、history。另有 GET report、POST undo |
 | GET /v2/me/requests/{requestId} | 本人核对超时请求的回执 |

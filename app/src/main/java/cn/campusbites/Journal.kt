@@ -449,9 +449,37 @@ private fun cents(amount: String): Int? {
 }
 
 internal fun validEstimate(cfg:J,f:MealScope,result:J,fresh:Boolean):Boolean {
-    val samples=listOf("before","after") + if(fresh)listOf("next") else emptyList()
+    val split=result.has("effect") || result.has("recordOnly")
+    val samples=listOfNotNull("before","after","next".takeIf{fresh},"recordOnly".takeIf{split})
     if(result.opt("base") !is Int || result.i("base")<0 || result.s("message").isBlank() || (!fresh && !result.isNull("next")))return false
     return runCatching {
+        if(split){
+            val effect=result.getJSONObject("effect")
+            require(effect.opt("version")==1 && effect.s("mode")==if(fresh)"create" else "edit")
+            require(effect.s("summary").isNotBlank() && effect.s("action") in setOf("仅记录","以后少油","只避开这道菜"))
+            for((key,pair) in listOf("record" to ("before" to "recordOnly"),"feedback" to ("recordOnly" to "after"))){
+                val change=effect.getJSONObject(key)
+                val from=result.getJSONObject(pair.first).rows()
+                val to=result.getJSONObject(pair.second).rows()
+                val slot=(0 until maxOf(from.size,to.size)).firstOrNull{from.getOrNull(it)?.id()!=to.getOrNull(it)?.id()}
+                require(change.s("message").isNotBlank())
+                if(slot==null)require(change.isNull("index")) else {
+                    require(change.opt("index")==slot+1)
+                    for((field,rows) in listOf("from" to from,"to" to to)){
+                        val dish=rows.getOrNull(slot)
+                        if(dish==null)require(change.isNull(field))
+                        else require(change.getJSONObject(field).id()==dish.id())
+                    }
+                }
+                require(when(change.s("kind")){
+                    "first" -> slot==0 && to.isNotEmpty()
+                    "alternatives" -> slot!=null && slot>0
+                    "empty" -> to.isEmpty()
+                    "excluded","unchanged","insufficient" -> slot==null
+                    else -> false
+                })
+            }
+        }
         for(row in listOf(result)+samples.map{result.getJSONObject(it)}){
             checkPins(cfg,row)
             require(row.s("day")==f.day && row.s("period")==f.period && row.s("campus")==f.campus)
@@ -475,11 +503,37 @@ private fun Estimate(trial:J) {
     Column(Modifier.fillMaxWidth().background(Mint,corners).padding(horizontal=14.dp,vertical=10.dp),
         verticalArrangement=Arrangement.spacedBy(6.dp)) {
         Text("云端试算 · 尚未保存",color = Jade,style = MaterialTheme.typography.titleMedium)
-        Text("当前首选 · "+first("before"))
-        trial.o("before").rows().firstOrNull()?.strings("reasons")?.firstOrNull()?.let{Caption(it)}
-        Text("同样条件下 · "+first("after"))
-        trial.o("after").rows().firstOrNull()?.strings("reasons")?.firstOrNull()?.let{Caption(it)}
-        Caption(trial.s("message"))
+        val effect=trial.optJSONObject("effect")
+        if(effect==null){
+            Text("当前首选 · "+first("before"))
+            Text("同样条件下 · "+first("after"))
+            Caption("这是合并后的变化，无法单独判断这次反馈的影响。")
+        }else{
+            val editing=effect.s("mode")=="edit"
+            val summary=effect.s("summary")
+            Text(summary,style=MaterialTheme.typography.titleMedium)
+            val record=effect.o("record").s("message")
+            if(record!=summary)Caption(record)
+            var expanded by remember(trial){mutableStateOf(false)}
+            OutlinedButton({expanded=!expanded},modifier=Modifier.heightIn(min=48.dp)){
+                Text(if(expanded)"收起对照" else "查看三步对照")
+            }
+            if(expanded){
+                fun detail(key:String):String{
+                    val row=trial.o(key).rows().firstOrNull() ?: return first(key)
+                    return listOf(row.s("name"),row.location(),row.s("spec"),row.money())
+                        .filter{it.isNotBlank()}.joinToString(" · ")
+                }
+                HorizontalDivider()
+                Text("当前首选 · "+first("before"))
+                Caption(detail("before"))
+                Text((if(editing)"去掉这条记录的推荐影响" else "仅记录这餐")+" · "+first("recordOnly"))
+                Caption(detail("recordOnly"))
+                Text("同样条件下 · "+first("after"))
+                Caption(detail("after"))
+                effect.o("feedback").s("message").takeIf{it!=summary}?.let{Caption(it)}
+            }
+        }
         if (!trial.isNull("next")) {
             HorizontalDivider()
             Text("结束本餐后 · "+first("next"),color = Jade,style = MaterialTheme.typography.titleMedium)
@@ -550,7 +604,11 @@ private fun Editor(b:Bites, offer:J?, previous:J?, scroll:ScrollState) {
             "action" to action,"keep" to continueAvoiding,"rating" to rating,"note" to note)
         if(previous!=null) body.put("mealId",previous.id())
         b.fetch("/v2/preview",body) { result ->
-            if (result.opt("base")!=b.me.opt("revision") || !validEstimate(b.cfg,b.f,result,fresh)) {
+            val effect=result.optJSONObject("effect")
+            val mismatch=effect!=null && (effect.s("offer")!=body.s("offer") ||
+                effect.s("mealId")!=body.s("mealId") || effect.s("action")!=body.s("action").ifBlank{"仅记录"})
+            if (mismatch || result.opt("base")!=b.me.opt("revision") || !validEstimate(b.cfg,b.f,result,fresh)) {
+                trial=null
                 b.error="试算不完整，请重试"
             } else {
                 keep=continueAvoiding
@@ -591,16 +649,20 @@ private fun Editor(b:Bites, offer:J?, previous:J?, scroll:ScrollState) {
         Caption("可跳过，重选可取消。评分和原因不会自动修改口味档案。")
         Options(b.cfg.strings("ratings"),rating,enabled){ rating=if(rating==it) "" else it }
         Options(b.cfg.strings("notes"),note,enabled){ note=if(note==it) "" else it }
-        JournalInput("补充备注（可选）",comment,enabled){ if(it.length<=120) comment=it }
         Text("后续推荐",style=MaterialTheme.typography.titleMedium)
         if(note=="太油")Caption("这次太油，想让它影响哪些推荐？")
         val actions=b.cfg.strings("actions").filter { !manual || it=="仅记录" || (editing && it=="以后少油") }
-        Options(actions,action,enabled){action=if(action==it) "" else it }
+        Options(actions,action.ifBlank{"仅记录"},enabled){action=if(action==it) "" else it }
+        if(manual){
+            Option("只避开这道菜",false,false){}
+            Caption("手填记录没有对应的菜单菜品，无法只避开这一道。")
+        }
         Caption(when(action){
             "只避开这道菜" -> "停止推荐这一道菜，不影响同类其他菜品。"
-            "以后少油" -> "提高少油菜的排序。可在「我的」里的反馈来源撤回。"
+            "以后少油" -> "优先考虑少油菜，顺序可能不变。可在「我的」里撤回。"
             else -> "仅记录，不改长期口味。近期吃过的菜会适当少推荐。"
         })
+        JournalInput("补充备注（可选）",comment,enabled){ if(it.length<=120) comment=it }
         if(!manual){
             Primary(if(editing)"保存反馈" else "保存这餐",Modifier.fillMaxWidth(),enabled) { commit() }
         }

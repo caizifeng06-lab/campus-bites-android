@@ -156,6 +156,7 @@ def trial(ui,db,proxy,rec,case):
         scroll=ui.actions.get('swipe',0)
         if action=='试算推荐变化':
             scroll_body(ui,initial)
+        findtap(ui,'查看三步对照')
         receipt.see(ui,'云端试算 · 尚未保存','当前首选 · '+receipt.NAME,
                     '同样条件下 · '+receipt.NAME,'结束本餐后 · '+expected,LAST)
         scroll_body(ui,initial)

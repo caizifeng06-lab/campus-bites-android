@@ -520,6 +520,10 @@ internal fun ReasonDialog(b:Bites,item:J,close:()->Unit,adjust:()->Unit){
                     if(factors.isEmpty())Text("匹配程度相同时，优先选价格较低的菜。",style=MaterialTheme.typography.bodySmall,color=Muted)
                 }
                 }
+                if(b.member && factors.any{it.s("source")=="feedback" && it.s("key")=="lessOil"}){
+                    val sources=b.feedbackSources()
+                    ActiveFeedback(b,sources,sources.oil,onSubmitted=close)
+                }
                 ChoiceGroup{
                     HomeLink("调整本餐",b){close();adjust()}
                     if(b.member){

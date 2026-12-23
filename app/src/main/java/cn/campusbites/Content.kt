@@ -100,7 +100,10 @@ internal fun lastEffect(row:J,rank:J):String {
         return "没有将这次反馈用于调整本餐偏好。你可以先试算，再决定是否保存。"
     val top=rank.rows().firstOrNull() ?: return "已启用少油偏好，本餐还没有可比较的候选。"
     val factor=top.rows("factors").firstOrNull{it.s("key")=="lessOil" && it.s("source")=="feedback"}
-    return if(top.i("rank")==1 && factor?.optBoolean("promoted")==true && factor.i("withoutRank")>1)
+    val total=rank.opt("total") as? Int
+    if(total==1)return "已启用少油偏好。本餐仅有一道符合条件，无法比较名次。"
+    return if(top.i("rank")==1 && factor?.optBoolean("promoted")==true && factor.i("withoutRank")>1 &&
+        (total==null || factor.i("withoutRank")<=total))
         "优先少油，首选是"+top.s("name")+"。去掉少油偏好，这道菜会排第 "+factor.i("withoutRank")+" 位。"
     else "已启用少油偏好，本餐暂无证据表明它改变了首选。"
 }
@@ -112,9 +115,6 @@ private fun Account(b:Bites){
     val scope=info.strings("scopes")
     val profile=info.o("profile")
     val ready=!b.busy && b.uncertain==null
-    val last=info.rows("meals").filter { m->m.id().isNotBlank() &&
-        (listOf("note","rating","comment").any { m.s(it).isNotBlank() } || m.s("action") in listOf("以后少油","只避开这道菜"))
-    }.maxByOrNull{it.optLong("at")}
     Column(Modifier.fillMaxSize().verticalScroll(b.scroll()).padding(horizontal=16.dp),
         verticalArrangement=Arrangement.spacedBy(12.dp)){
         BrandBar(b)
@@ -140,21 +140,7 @@ private fun Account(b:Bites){
                     color=Spice,style=MaterialTheme.typography.labelMedium)
             }
         }
-        Text("上次反馈的影响",Modifier.semantics{heading()},style=MaterialTheme.typography.titleLarge)
-        PlanCard{
-            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                AiSpark(Modifier.size(18.dp))
-                Text(if(last==null)"这顿吃得怎么样？" else listOf(last.s("name"),last.s("note"),last.s("rating"))
-                    .filter{it.isNotBlank()}.joinToString(" · "),style=MaterialTheme.typography.titleMedium)
-            }
-            Text(if(last==null)"吃过后记下感受，再决定是否调整推荐。" else lastEffect(last,b.rank),
-                Modifier.padding(vertical=10.dp),style=MaterialTheme.typography.bodyMedium,color=Muted)
-            if(last==null)Secondary("查看用餐记录",Modifier.fillMaxWidth(),ready){b.go(Route.Records)}
-            else {
-                Secondary("编辑并试算",Modifier.fillMaxWidth(),ready){b.open(Target(Route.Records,id=last.id()))}
-                AccountLine("查看来源与撤回",Icons.Outlined.History,enabled=ready){b.go(Route.Feedback)}
-            }
-        }
+        FeedbackCard(b)
         PlanCard(padding=10.dp){
         AccountLine("我的清单",Icons.AutoMirrored.Outlined.List,"查看收藏、管理分享"){b.go(Route.Lists)}
         HorizontalDivider(color=DividerA)

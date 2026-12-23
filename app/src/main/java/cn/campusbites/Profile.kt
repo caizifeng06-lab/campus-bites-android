@@ -202,20 +202,21 @@ fun Profile(b: Bites) {
             }
             ProfileAction("取消"){clear=false}
         }
-        val feedback = b.me.rows("meals").filter { it.s("action").isNotEmpty() && it.s("action") != "仅记录" }
-        val suggestion = b.rank.o("feedbackSuggestion")
-        if (feedback.isNotEmpty() || suggestion.s("action").isNotEmpty()) {
+        val sources=b.feedbackSources()
+        if (sources.active.isNotEmpty() || sources.pendingCount>0 || sources.unmatched) {
             HorizontalDivider()
             ChoiceLabel("近期反馈", "来自已确认的就餐记录，独立于长期忌口。")
-            feedback.take(3).forEach { row ->
+            sources.active.forEach { row ->
                 Text(listOf(row.s("day"), row.s("name"), row.s("action")).filter { it.isNotEmpty() }
                     .joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
+                val context=listOf(row.s("period"),row.s("location"),row.s("spec")).filter{it.isNotBlank()}
+                if(context.isNotEmpty())Text(context.joinToString(" · "),color=Muted,style=MaterialTheme.typography.bodySmall)
             }
-            if (suggestion.s("action").isNotEmpty()) {
-                Text("待确认建议 · " + suggestion.s("action") + "（来自 " +
-                    suggestion.strings("sources").size + " 条记录）", color = Jade)
+            if (sources.unmatched) Text("部分调整还需刷新核对。",color=Muted)
+            if (sources.pendingCount>0) {
+                Text("待确认建议 · 以后少油（来自 "+sources.pendingCount+" 条记录）", color = Jade)
             }
-            Secondary("查看反馈来源", Modifier.fillMaxWidth(), !b.busy) { b.go(Route.Feedback) }
+            Secondary("查看反馈来源", Modifier.fillMaxWidth(), enabled) { b.go(Route.Feedback) }
         }
         Spacer(Modifier.height(12.dp))
     }

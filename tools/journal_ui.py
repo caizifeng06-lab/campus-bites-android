@@ -190,6 +190,7 @@ def _record(ui,db,clock,segments,capture):
         start=len(requests)
         tap(action)
         see("云端试算 · 尚未保存")
+        tap("查看三步对照")
         see("当前首选 · 番茄滑蛋饭")
         see("同样条件下 · 番茄滑蛋饭")
         see("结束本餐后 · "+forecast)

@@ -624,6 +624,13 @@ class Bites:ViewModel(){
         val c=cfg
         val want=f
         val key=session
+        // Saving a meal deliberately skips ranking. Keep account controls accessible
+        // if the independent refresh fails, but never infer active preferences locally.
+        if(needsFeedbackSnapshot(r)){
+            show(dest)
+            refresh()
+            return
+        }
         if(r==Route.Feedback){
             val selected=chosen
             work({loadSnapshot(key,want,false,selected=selected)}){p->

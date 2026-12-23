@@ -472,6 +472,11 @@ def _trial(rows, meta, f, signals, batch, key, value):
 
 
 def select(conn, state, body, *, meal_priority=()):
+    return _selection(conn, state, body, meal_priority=meal_priority)[0]
+
+
+def _selection(conn, state, body, *, meal_priority=(), snapshot=None):
+    """Keep all eligible rows for comparisons without publishing the hidden candidates."""
     confirming = type(body) is dict and body.get("action") == "confirm"
     cfg, meta, f = _request(conn, state, body, require_version=confirming)
     previous = None
@@ -482,7 +487,12 @@ def select(conn, state, body, *, meal_priority=()):
         choices = [_eligible(conn, body.get("offer", body.get("previous")), cfg, meta, state, f, body, "meals")]
         status = "ok"
     else:
-        rows = list(store.select_items(conn, meta["campus"], meta["day"], meta["period"]))
+        if snapshot is None:
+            rows = list(store.select_items(conn, meta["campus"], meta["day"], meta["period"]))
+        else:
+            # The caller holds a single read transaction. Freeze the clock and
+            # supply projection as well, including image and ingredient expiry.
+            meta, rows = snapshot
         signals = _signals(cfg, meta, state, rows)
         requested = frozenset(meal_priority).intersection(f["softLikes"])
         signals["mealPriority"] = requested
@@ -561,7 +571,7 @@ def select(conn, state, body, *, meal_priority=()):
                 feedbackSuggestion=feedback_suggestion(state, cfg),
                 failures=dict(failures), reasons=items[0]["reasons"] if items else list(failures),
                 suggestion=suggestion, trials=trials, message=cfg["empty"].get(status, ""),
-                ingredientHint=cfg["ingredientHint"] if f["avoids"] else "")
+                ingredientHint=cfg["ingredientHint"] if f["avoids"] else ""), choices
 
 
 def inspect_offers(conn,state,body):
@@ -601,6 +611,89 @@ def inspect_offers(conn,state,body):
     return dict(meta,items=result)
 
 
+def _visible_change(start, end):
+    """The card reports the first changed slot, never an apparent shift by name."""
+    def offer(row):
+        return {k:row[k] for k in ("id", "name", "place", "placeId", "stall", "windowId", "spec", "priceCents")}
+
+    old, new = start["items"], end["items"]
+    change = {"from":None, "to":None, "index":None}
+    for i in range(max(len(old), len(new))):
+        left = offer(old[i]) if i < len(old) else None
+        right = offer(new[i]) if i < len(new) else None
+        if left == right:
+            continue
+        change.update({"from":left, "to":right, "index":i+1})
+        if not new:
+            break
+        same_name = left and right and left["name"] == right["name"]
+        def label(item):
+            if not same_name:
+                return item["name"]
+            return item["name"] + "（" + " · ".join(
+                item[k] for k in ("place", "stall", "spec") if item[k]) + "）"
+        slot = "首选" if not i else f"首选未变，第 {i} 个备选"
+        if left and right:
+            text = slot + "从" + label(left) + "换成" + label(right) + "。"
+        elif left:
+            text = slot + "不再显示" + label(left) + "。"
+        else:
+            text = slot + "是" + label(right) + "。"
+        return dict(change, kind="alternatives" if i else "first", message=text)
+    if not new:
+        return dict(change, kind="empty", message="本餐没有符合条件的菜。")
+    if end["total"] == 1:
+        return dict(change, kind="unchanged", message="只有一道菜符合条件，无法比较名次。")
+    return dict(change, kind="unchanged", message="当前显示的顺序未变。")
+
+
+def _feedback_effect(original, proposed, before, record_only, after, eligible, blocked):
+    """Compare A→B (record or remove a prior scope) and B→C (scope only)."""
+    old = (original or {}).get("action") or "仅记录"
+    action = proposed.get("action") or "仅记录"
+    record = _visible_change(before, record_only)
+    feedback = _visible_change(record_only, after)
+    remaining = record_only["effective"]["lessOilSources"]
+    if original is None:
+        prefix = "只记这餐，"
+    elif old == "以后少油":
+        prefix = "撤掉这次少油选择后，" + ("其他少油选择仍生效，" if remaining else "")
+    elif old == "只避开这道菜":
+        prefix = "撤掉这次避开设置后，"
+        if proposed["offer"] in blocked:
+            prefix += "单独设置的避雷仍生效，"
+        elif any(s["offer"] == proposed["offer"] for s in record_only["effective"]["avoidedMealSources"]):
+            prefix += "其他记录仍会避开这道菜，"
+    else:
+        prefix = "保留原就餐记录，"
+    record["message"] = prefix + record["message"]
+
+    if action == "只避开这道菜":
+        # Compare all eligible IDs, including a confirmed dish below the fold.
+        if not any(r["id"] == proposed["offer"] for r in eligible):
+            feedback.update(kind="excluded", message="已设置，本餐本来就不在候选中。")
+        else:
+            if feedback["kind"] == "unchanged":
+                feedback["kind"] = "excluded"
+            feedback["message"] = "排除这道菜后，" + feedback["message"]
+    elif action == "以后少油":
+        if remaining:
+            feedback["message"] = "其他记录的少油偏好仍生效，" + feedback["message"]
+        elif feedback["kind"] == "unchanged" and len(eligible) > 1 and not any(
+                "少油" in row["tags"] for row in eligible):
+            feedback.update(kind="insufficient", message="候选菜缺少少油标签，无法据此区分。")
+        else:
+            feedback["message"] = "优先少油后，" + feedback["message"]
+    else:
+        feedback["message"] = "这次感受只作记录，不额外调整推荐。"
+    summary = record["message"] if action == "仅记录" else feedback["message"]
+    if original and action == old and action != "仅记录":
+        summary = "保留原来的选择，" + ("推荐顺序未变。" if after["items"] else "本餐没有符合条件的菜。")
+    return dict(version=1, mode="edit" if original else "create", action=action,
+                mealId=proposed.get("id"), offer=proposed["offer"], summary=summary,
+                record=record, feedback=feedback, remainingLessOilSources=remaining)
+
+
 def preview(conn, state, body):
     if state is None:
         raise Problem(401, "login_required")
@@ -622,32 +715,35 @@ def preview(conn, state, body):
     for key, choices in (("rating", "ratings"), ("note", "notes")):
         _check(body.get(key, "") == "" or body[key] in cfg[choices])
     meals = list(state["meals"])
+    item = None
     if meal_id is not None:
         item = next((m for m in meals if m["id"] == meal_id), None)
         if item is None or item["offer"] != body.get("offer", item["offer"]):
             raise Problem(404, "unknown_meal")
         if not item["offer"] and action == "只避开这道菜":
             raise Problem(400, "missing_offer")
-        meals[meals.index(item)] = item | {k:body[k] for k in ("rating","note","action") if k in body}
+        index = meals.index(item)
+        meals[index] = item | {k:body[k] for k in ("rating","note","action") if k in body}
     else:
         row = _eligible(conn, body.get("offer"), cfg, meta, state, f, context, "meals")
+        index = len(meals)
         meals.append(dict(offer=row["id"], name=row["name"], category=row["category"], spec=row["spec"],
-                          day=meta["day"], action=action, note=body.get("note", "")))
+                          day=meta["day"], action=action, note=body.get("note", ""), rating=body.get("rating","")))
+    proposed = meals[index]
     updated = dict(state, meals=meals)
-    # A trial ranks the same supply twice. Neither call mutates history or user preferences.
+    control = meals.copy()
+    control[index] = dict(proposed, action="仅记录")
+    rows = list(store.select_items(conn, meta["campus"], meta["day"], meta["period"]))
+    snapshot = (meta, rows)
     query = dict(context, action="rank")
-    before = select(conn, state, query)
-    after = select(conn, updated, query)
+    before, _ = _selection(conn, state, query, snapshot=snapshot)
+    record_only, eligible = _selection(conn, dict(state, meals=control), query, snapshot=snapshot)
+    after, _ = _selection(conn, updated, query, snapshot=snapshot)
+    effect = _feedback_effect(item, proposed, before, record_only, after, eligible, state.get("blocked", []))
     forecast = None
     if meal_id is None:
         next_query = {k:meta[k] for k in ("campus", "day", "period", *api.PINS)}
-        forecast = select(conn, updated, dict(next_query, exclude=f["exclude"] if keep else []))
-    def first(result):
-        return result["items"][0]["id"] if result["items"] else None
-    if not after["items"]:
-        explanation = after["message"]
-    elif first(before) == first(after):
-        explanation = "首选未变，仍符合本餐条件。" + "、".join(after["reasons"])
-    else:
-        explanation = "调整后首选变化。" + "、".join(after["reasons"])
-    return dict(meta, base=state.get("revision",0), before=before, after=after, next=forecast, message=explanation)
+        next_query["exclude"] = f["exclude"] if keep else []
+        forecast, _ = _selection(conn, updated, next_query, snapshot=snapshot)
+    return dict(meta, base=state.get("revision",0), before=before, recordOnly=record_only,
+                after=after, next=forecast, message=effect["summary"], effect=effect)
