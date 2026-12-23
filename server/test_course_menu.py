@@ -74,6 +74,18 @@ class CourseMenu(TestCase):
             self.assertEqual(store["available"],store["courseAvailable"])
         self.assertFalse(self.call("/v2/selection",dict(LUNCH,exclude=["花生"]))["items"])
 
+    def test_compare_course_portions_without_changing_source_spec(self):
+        page=self.call("/v2/selection",LUNCH)
+        first,second=page["items"][:2]
+        query=urlencode(dict(campus=LUNCH["campus"],day=LUNCH["day"],period=LUNCH["period"],
+                             left=first["id"],right=second["id"]))
+        pair=self.call("/v2/compare?"+query)
+        self.assertEqual([item["spec"] for item in pair["items"]],["单份","单份"])
+        self.assertEqual(pair["differenceCents"],-100)
+        original=self.call("/v2/compare?"+query,course=False)
+        self.assertIsNone(original["differenceCents"])
+        self.assertEqual(original["items"][0]["spec"],"")
+
     def test_tool_search_and_confirm_use_the_same_dishes(self):
         with closing(server.connect(self.db)) as c,c:
             password=uuid4().hex

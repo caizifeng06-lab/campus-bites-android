@@ -290,6 +290,7 @@ def select_items(conn, campus, day, period, uid=None, include_nearby=False):
                     cents, tags = quote
                     expiry = now + 86400 - (local.hour*3600 + local.minute*60 + local.second)
                     item.update(status="供应", supplyState="course", supplySource="课程参考",
+                                spec=item["spec"] or "单份",
                                 priceCents=cents, price=cents/100, checked=day, period=period,
                                 expiresAt=expiry, tags=[tag for tag in tags if tag in cfg["tags"]])
         yield item
